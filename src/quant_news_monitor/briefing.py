@@ -353,7 +353,7 @@ class BriefingMonitor:
         report_id = str(record["id"])
         if record["market"] not in REPORT_MARKETS or record["kind"] not in {"morning", "close"} or not report_id or any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in report_id):
             raise ValueError("报告标识无效，无法导出 PDF")
-        filename = f"STock-{record['market']}-{day.isoformat()}-{record['kind']}-{report_id}-slides-v1.pdf"
+        filename = f"STock-{record['market']}-{day.isoformat()}-{record['kind']}-{report_id}-digest-v2.pdf"
         return self.path.parent / "reports" / f"{day.year:04d}" / f"{day.month:02d}" / filename
 
     def _pdf_metadata(self, record, row):
@@ -398,7 +398,9 @@ class BriefingMonitor:
         for item in (report or {}).get("news", []):
             if item.get("signal") == "unknown" and item.get("analysis") == "证据或分析时点不足，方向待核实":
                 item["analysis"] = _preliminary_news(item)
-        return {**self._summary(row, pdf), "report": report}
+        from .briefing_digest import build_digest
+        return {**self._summary(row, pdf), "report": report,
+                "digest": build_digest(report) if report else None}
 
     def export_pdf(self, report_id):
         report_id = str(report_id)

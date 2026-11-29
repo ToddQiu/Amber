@@ -290,6 +290,9 @@ window.Briefings = (() => {
     if(!report){body.append(node('p','quiet-note',loading?'正在读取所选报告…':record?.error || (record?statuses[record.status] || '报告尚未生成':'选择早报或晚报，生成后在这里阅读四地市场重点。')));evidence.append(node('p','quiet-note','本期分析与来源尚未生成。'));if(pdfError)evidence.append(node('p','briefing-error',`PDF导出：${pdfError}`));return;}
     const zone=report.window?.timezone || 'Asia/Shanghai';
     const narrative=report.narrative, refs=evidenceById(narrative);
+    if(record.digest && window.BriefingDeck?.preview){
+      body.append(window.BriefingDeck.preview(record.digest));
+    }else{
     if(report.sentiment_snapshot){
       if(window.BriefingDeck)body.append(window.BriefingDeck.metrics(report));
       else renderSections(body,[report.sentiment_snapshot],refs,zone,true);
@@ -334,6 +337,7 @@ window.Briefings = (() => {
     }
     if(list.children.length)body.append(list);else body.append(node('p','quiet-note','窗口内暂无可核验的重点新闻或标的依据。'));
     }
+    }
     body.append(node('p','briefing-preview-meta',`生成于 ${stamp(report.generated_at,zone)} · 行情与新闻时点以各项来源为准`));
     if(loading)body.append(node('p','quiet-note','正在更新本期记录…'));
     body.scrollTop=scroll;
@@ -354,7 +358,7 @@ window.Briefings = (() => {
     q('briefing-pdf-status').textContent=record?pdfStatuses[status] || 'PDF状态待确认':'PDF随报告生成';
     q('briefing-pdf-status').title=ready?[pdf.filename,pdf.exported_at?`导出于 ${stamp(pdf.exported_at)}`:''].filter(Boolean).join(' · '):'';
     if(status==='failed'){const why=node('button','text-button','PDF失败 · 查看原因');why.type='button';why.addEventListener('click',()=>{q('briefing-evidence').hidden=false;q('briefing-evidence').open=true;});q('briefing-pdf-status').replaceChildren(why);}
-    button.disabled=!record||!completed||busy;button.hidden=ready;button.textContent=busy?'导出中…':status==='failed'?'重试PDF':'生成演示版PDF';
+    button.disabled=!record||!completed||busy;button.hidden=ready;button.textContent=busy?'导出中…':status==='failed'?'重试PDF':'生成精简PDF';
     view.hidden=download.hidden=!ready;
     if(ready){const url='/api/briefings/pdf?'+new URLSearchParams({id:record.id});view.href=url;view.target='_blank';view.rel='noopener noreferrer';download.href=url+'&download=1';download.download=pdf.filename || 'STock-report.pdf';}
     else{view.removeAttribute('href');download.removeAttribute('href');download.removeAttribute('download');}

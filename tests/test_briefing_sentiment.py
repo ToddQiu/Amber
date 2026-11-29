@@ -98,7 +98,7 @@ class SentimentReportTests(TestCase):
                 path = write_briefing_pdf(record, Path(root) / f"{front}.pdf")
                 reader = PdfReader(path)
                 text = "".join(page.extract_text() for page in reader.pages)
-                for value in ("生成时情绪快照", "59.3", "9.67", "2026-11-22 14:12:48", "2026-11-21 07:59:52"):
+                for value in ("休市情绪", "59.3", "9.67", "2026-11-22 14:12:48", "2026-11-21 07:59:52"):
                     self.assertIn(value, text)
                 fonts = [font.get_object() for page in reader.pages for font in page["/Resources"]["/Font"].get_object().values()]
                 kai = [font for font in fonts if "Kai" in str(font.get("/BaseFont"))]

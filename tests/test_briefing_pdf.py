@@ -67,171 +67,158 @@ def narrative_record():
 
 
 class PdfRenderTests(unittest.TestCase):
-    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
-    def test_front_page_labels_historical_close_with_its_actual_date(self):
-        from pypdf import PdfReader
-        record = frozen_record()
-        record["report"]["front_page"] = {"markets": [{
-            "label": "上证指数", "status": "partial", "session_date": "2026-11-06",
-            "price": 3655.83, "change_pct": -.67, "source": "Yahoo Finance · 历史收盘参考",
-        }]}
-        with TemporaryDirectory() as directory:
-            output = write_briefing_pdf(record, Path(directory) / "fallback.pdf")
-            content = "".join(page.extract_text() for page in PdfReader(output).pages)
-        for expected in ("2026-11-06", "3,655.83", "历史收盘参考"):
-            self.assertIn(expected, content.replace("\n", ""))
-
-    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
-    def test_report_renders_market_analysis_sections_and_frozen_narrative_review(self):
-        from pypdf import PdfReader
-
+    def market_record(self, kind="close"):
         record = narrative_record()
+        record.update(market="GLOBAL", kind=kind, revision=2)
         report = record["report"]
-        report.update(market="GLOBAL", front_page={"markets": [
-            {"label": "韩国综合指数", "status": "ready", "session_date": "2026-11-09", "price": 5018.85, "change_pct": -.81}
-        ], "market_analysis": [{"text": "收盘分化待核对", "refs": ["Q1"]}]},
-            sections=[{"title": "产业与行业动态", "rows": [{"title": "订单公告", "detail": "交付节奏变化", "refs": ["N1"]}]}],
-            us_update=[{"title": "美股分时行情", "rows": [{"title": "QQQ 盘前", "detail": "151.00 USD"}]},
-                       {"title": "美股已发布财报", "rows": [{"title": "业绩披露样本", "url": "https://example.test/results"}]}],
-            narrative_review={"note": "依冻结观点回看", "items": [{
-                "origin_date": "2026-11-06", "origin_kind": "morning", "event": "此前订单假说", "sector": "芯片",
-                "target": "KR:005930.KS", "name": "三星电子", "signal": "bullish", "validation": "核对先前方向",
-                "intraday": {"status": "aligned", "change_pct": 2, "reason": "盘中方向一致", "source": "盘中样本",
-                             "source_url": "https://example.test/intraday"},
-                "next_day": {"status": "opposed", "change_pct": -1, "reason": "收盘走势反转",
-                             "relative_change_pct": -1.5, "benchmark_change_pct": .5, "benchmark_name": "韩国宽基",
-                             "benchmark_source": "指数样本", "benchmark_source_url": "https://example.test/benchmark"},
-                "week": {"status": "pending", "reason": "一周观察未到期"},
-                "followup": [{"title": "订单进展报道", "source": "公司资料", "url": "https://example.test/updates"}],
-                "pricing": {"status": "pending", "reason": "等待定价依据"},
-            }]}, market_detail={
-                "activity": [{"market": "CN", "name": "沪深市场", "session_date": "2026-11-09", "turnover": 900_000_000,
-                              "currency": "CNY", "main_net_flow": None, "note": "资金流来源暂缺"}],
-                "analysis": [{"text": "量能需要后续交易日验证", "refs": ["Q1"]}],
-                "sectors": [{"market": "CN", "name": "半导体板块", "change_pct": 2.3, "rank": 1}],
-                "leaders": [{"market": "CN", "name": "龙头样本", "symbol": "600000.SS", "change_pct": 4, "sector": "半导体"}],
-            })
-        report["narrative"]["hypotheses"] = [{"event": "当前订单公告", "sector": "存储", "signal": "bullish",
-                                                  "impact": "供需改善预期", "validation": "交付是否兑现", "refs": ["N1"]}]
-        with TemporaryDirectory() as directory:
-            output = write_briefing_pdf(record, Path(directory) / "extended.pdf")
-            reader = PdfReader(output)
-            first = reader.pages[0].extract_text()
-            content = "\n".join(page.extract_text() for page in reader.pages)
-            urls = [annotation.get_object()["/A"]["/URI"] for page in reader.pages
-                    for annotation in page.get("/Annots", []) if "/A" in annotation.get_object()]
-        self.assertLess(content.index("韩国综合指数"), content.index("收盘分化待核对"))
-        self.assertLess(content.index("收盘分化待核对"), content.index("持仓组合涨跌"))
-        for expected in ("产业与行业动态", "交付节奏变化", "当前订单公告", "利好", "供需改善预期", "此前订单假说", "收盘走势反转", "韩国宽基", "-1.50",
-                         "一周观察未到期", "订单进展报道", "等待定价依据", "资金流来源暂缺", "量能需要后续交易日验证", "半导体板块", "龙头样本"):
-            self.assertIn(expected, content)
-        self.assertIn("https://example.test/intraday", urls)
-        self.assertIn("https://example.test/results", urls)
-        self.assertIn("151.00 USD", content)
-        self.assertIn("https://example.test/updates", urls)
-        self.assertIn("https://example.test/benchmark", urls)
+        report.update(market="GLOBAL", kind=kind, title="全球市场综合" + ("早报" if kind == "morning" else "晚报"))
+        report["front_page"] = {
+            "markets": [
+                {"label": name, "market": market, "symbol": symbol, "price": price, "change_pct": change,
+                 "session_date": "2026-11-09", "status": "ready", "source": "冻结行情",
+                 "source_url": "https://example.test/quotes/" + market}
+                for name, market, symbol, price, change in [
+                    ("沪深300", "CN", "000300.SS", 4000.25, 1.24),
+                    ("恒生指数", "HK", "^HSI", 21000.75, -.65),
+                    ("标普500", "US", "^GSPC", 6000.5, 2.1),
+                    ("韩国综合指数", "KR", "^KS11", 3000.1, -.3),
+                ]
+            ],
+            "events": [{
+                "title": "美联储宣布降息25个基点", "summary": "融资成本下降，银行和地产板块受到关注。",
+                "source": "央行公告", "url": "https://example.test/fed",
+                "published_at": "2026-11-09T03:00:00+00:00",
+            }],
+        }
+        return record
 
-    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
-    def test_global_pdf_contains_four_markets_but_not_full_news_dump(self):
-        from pypdf import PdfReader
-        record = narrative_record()
-        record.update(market="GLOBAL", revision=2)
-        report = record["report"]
-        report.update(market="GLOBAL", title="全球市场综合早报", markets=[
-            {"market": market, "name": name, "phase": "盘前", "quote_session_date": "2026-11-06"}
-            for market, name in [("CN", "A股"), ("US", "美股"), ("HK", "港股"), ("KR", "韩股")]])
-        report["narrative"]["market_views"] = [
-            {"market": market, "summary": name+"主线", "drivers": name+"驱动待验证", "watch": "后续盈利披露", "refs": ["N1"]}
-            for market, name in [("CN", "A股"), ("US", "美股"), ("HK", "港股"), ("KR", "韩股")]]
-        report["news"] = [dict(report["news"][0], title="未引用的全量新闻"+str(i)) for i in range(200)]
-        original = copy.deepcopy(record)
-        with TemporaryDirectory() as directory:
-            output = write_briefing_pdf(record, Path(directory) / "global.pdf")
-            reader = PdfReader(output)
-            text = "\n".join(page.extract_text() for page in reader.pages)
-            for expected in ("第2版", "A股主线", "美股主线", "港股主线", "韩股主线", "订单更新公告", "行情核对"):
-                self.assertIn(expected, text)
-            self.assertNotIn("未引用的全量新闻", text)
-            for page in reader.pages:
-                self.assertAlmostEqual(float(page.mediabox.width) / float(page.mediabox.height), 16 / 9)
-            self.assertTrue(reader.outline)
-        self.assertEqual(record, original)
-
-    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
-    def test_narrative_leads_pdf_and_keeps_reasoning_counterevidence_and_links(self):
-        from pypdf import PdfReader
-        record = narrative_record()
-        untouched = copy.deepcopy(record)
-        with TemporaryDirectory() as directory:
-            output = write_briefing_pdf(record, Path(directory) / "narrative.pdf")
-            with output.open("rb") as stream:
-                reader = PdfReader(stream)
-                pages = [page.extract_text() for page in reader.pages]
-                links = [annotation.get_object()["/A"]["/URI"] for page in reader.pages for annotation in page.get("/Annots", []) if "/A" in annotation.get_object()]
-        self.assertEqual(record, untouched)
-        content = "".join(pages)
-        self.assertIn(record["report"]["narrative"]["headline"], pages[0])
-        self.assertNotIn("附录：行情", pages[0])
-        for expected in ("传导逻辑", "另一种解释", "反向证据", "如何验证", "持仓对订单兑现", "重点观察", "下一交易日观察什么", "支持主线", "削弱主线", "本次推理的缺口", "叙事引用索引", "[Q1]", "[N1]", "[E1]", "2026-11-09T12:00:00+09:00"):
-            self.assertIn(expected, content)
-        self.assertIn("https://example.test/news?id=1&kind=notice", links)
-        self.assertFalse(any(str(url).startswith("javascript:") for url in links))
-        self.assertLess(content.index("如何验证"), content.index("附录：行情"))
-
-    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
-    def test_rules_narrative_is_labelled_limited_and_legacy_has_no_added_narrative(self):
-        from pypdf import PdfReader
-        record = narrative_record()
-        record["report"]["narrative"].update(mode="evidence_rules", status="limited")
-        record["report"].update(kind="morning")
-        with TemporaryDirectory() as directory:
-            path = write_briefing_pdf(record, Path(directory) / "limited.pdf")
-            with path.open("rb") as stream:
-                content = "".join(page.extract_text() for page in PdfReader(stream).pages)
-            self.assertIn("有限证据归纳", content)
-            self.assertIn("今天验证什么", content)
-            path = write_briefing_pdf(frozen_record(), Path(directory) / "legacy.pdf")
-            with path.open("rb") as stream:
-                legacy = "".join(page.extract_text() for page in PdfReader(stream).pages)
-            self.assertNotIn("叙事研判", legacy)
-            self.assertNotIn("附录：行情", legacy)
-
-    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
-    def test_pdf_keeps_chinese_english_hangul_sections_times_and_safe_links(self):
+    def read_pdf(self, record):
+        from io import BytesIO
         from pypdf import PdfReader
         with TemporaryDirectory() as directory:
-            output = Path(directory) / "sample.pdf"
-            original = frozen_record()
-            untouched = copy.deepcopy(original)
-            write_briefing_pdf(original, output)
-            self.assertEqual(original, untouched)
-            with output.open("rb") as stream:
-                reader = PdfReader(stream)
-                content = "".join(page.extract_text() for page in reader.pages)
-                links = [annotation.get_object()["/A"]["/URI"] for page in reader.pages for annotation in page.get("/Annots", []) if "/A" in annotation.get_object()]
-            for expected in ("收盘晚报", "English", "삼성전자", "分析依据", "前收盘", "+1.67%", "-1.20%", "新闻与分析证据", "异动记录", "财报日程", "当日盘前观点核对", "数据来源与完整性", "缺失数据与使用边界", "2026-11-09T12:02:00+09:00", "不执行标记", "未接入完整结构化来源"):
-                self.assertIn(expected, content)
-            self.assertIn("https://example.test/news?id=1&kind=notice", links)
-            self.assertIn("https://example.test/investors", links)
-            self.assertFalse(any(str(url).startswith("javascript:") for url in links))
+            path = write_briefing_pdf(record, Path(directory) / "report.pdf")
             self.assertFalse(list(Path(directory).glob("*.tmp")))
+            return PdfReader(BytesIO(path.read_bytes()))
 
     @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
-    def test_long_analysis_and_multiple_news_pages_are_not_truncated(self):
-        from pypdf import PdfReader
-        record = frozen_record()
-        record["report"]["focus"][0]["reason"] = "长段分析不应截断，保持分页。" * 300 + "分析结尾标记"
-        record["report"]["news"] *= 20
-        record["report"]["news"][-1] = {**record["report"]["news"][-1], "title": "最后新闻标记"}
-        with TemporaryDirectory() as directory:
-            path = write_briefing_pdf(record, Path(directory) / "long.pdf")
-            with path.open("rb") as stream:
-                reader = PdfReader(stream)
-                self.assertGreater(len(reader.pages), 4)
-                content = "".join("".join(page.extract_text().split()) for page in reader.pages)
-            self.assertIn("分析结尾标记", content)
-            self.assertIn("最后新闻标记", content)
-            self.assertIn("样本数据仅用于", content)
+    def test_first_page_is_market_information_not_a_separate_cover(self):
+        record = self.market_record()
+        untouched = copy.deepcopy(record)
+        reader = self.read_pdf(record)
+        first = "".join(reader.pages[0].extract_text().split())
+        for expected in ("沪深300", "恒生指数", "标普500", "韩国综合指数", "4,000.25", "6,000.5", "+1.24%", "-0.65%"):
+            self.assertIn(expected, first)
+        self.assertGreaterEqual(len(reader.pages), 2)
+        self.assertLessEqual(len(reader.pages), 3)
+        for page in reader.pages:
+            self.assertAlmostEqual(float(page.mediabox.width) / float(page.mediabox.height), 16 / 9)
+        self.assertEqual(record, untouched)
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
+    def test_morning_prioritizes_overnight_us_and_evening_prioritizes_local_markets(self):
+        for kind, earlier, later in (("morning", "标普500", "沪深300"), ("close", "沪深300", "标普500")):
+            with self.subTest(kind=kind):
+                reader = self.read_pdf(self.market_record(kind))
+                first = "".join(reader.pages[0].extract_text().split())
+                self.assertLess(first.index(earlier), first.index(later))
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
+    def test_historical_quote_dates_and_missing_values_remain_truthful(self):
+        record = self.market_record()
+        record["report"]["front_page"]["markets"] = [
+            {"label": "历史收盘样本", "market": "CN", "status": "partial", "session_date": "2026-11-06",
+             "price": 3655.83, "change_pct": -.67, "source": "历史收盘参考"},
+            {"label": "道琼斯指数", "market": "US", "status": "unavailable", "session_date": None,
+             "price": None, "change_pct": None, "source": "行情源"},
+        ]
+        reader = self.read_pdf(record)
+        first = "".join(reader.pages[0].extract_text().split())
+        for expected in ("2026-11-06", "3,655.83", "-0.67%", "历史收盘参考", "道琼斯指数", "—"):
+            self.assertIn(expected, first)
+        self.assertNotIn("0.00%", first)
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
+    def test_frozen_scores_data_times_and_embedded_kai_font_share_market_page(self):
+        record = self.market_record()
+        record["report"]["sentiment_snapshot"] = {
+            "market_mood": {"score": 59.3, "label": "中性", "as_of": "2026-11-09T06:45:12+00:00"},
+            "cnn": {"score": 9.67, "rating": "极度恐惧", "source_time": "2026-11-08T23:59:52+00:00"},
+        }
+        untouched = copy.deepcopy(record)
+        reader = self.read_pdf(record)
+        first = "".join(reader.pages[0].extract_text().split())
+        for expected in ("59.3", "9.67", "2026-11-09", "14:45:12", "07:59:52", "CNN"):
+            self.assertIn(expected, first)
+        fonts = [font.get_object() for page in reader.pages for font in page["/Resources"]["/Font"].get_object().values()]
+        kai = [font for font in fonts if "Kai" in str(font.get("/BaseFont"))]
+        self.assertTrue(kai, [font.get("/BaseFont") for font in fonts])
+        self.assertTrue(all("/FontFile2" in font["/FontDescriptor"] for font in kai))
+        self.assertEqual(record, untouched)
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
+    def test_sources_are_clickable_but_unsafe_urls_are_never_pdf_links(self):
+        record = self.market_record()
+        record["report"]["front_page"]["events"].append({
+            "title": "央行宣布调整政策利率", "summary": "政策变化影响融资条件。",
+            "source": "不安全链接样本", "url": "javascript:alert(1)",
+            "published_at": "2026-11-09T04:00:00+00:00",
+        })
+        reader = self.read_pdf(record)
+        content = "".join(page.extract_text() for page in reader.pages)
+        links = [str(annotation.get_object()["/A"]["/URI"]) for page in reader.pages
+                 for annotation in page.get("/Annots", []) if "/A" in annotation.get_object()
+                 and "/URI" in annotation.get_object()["/A"]]
+        self.assertIn("美联储宣布降息", content)
+        self.assertIn("央行公告", content)
+        self.assertIn("https://example.test/fed", links)
+        self.assertFalse(any(url.startswith("javascript:") for url in links))
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
+    def test_long_archive_does_not_expand_digest_or_mutate_saved_information(self):
+        record = self.market_record()
+        report = record["report"]
+        report["front_page"]["events"] = [{
+            "title": f"央行宣布政策调整第{i}项",
+            "summary": "利率变化影响企业融资成本和资产估值。" * 40,
+            "source": "央行公告", "url": f"https://example.test/policy/{i}",
+            "published_at": "2026-11-09T03:00:00+00:00",
+        } for i in range(30)]
+        report["news"] = [{**report["news"][0], "title": "完整档案新闻标记" + str(i)} for i in range(200)]
+        report["narrative_review"] = {"items": [{"event": "历史验证档案标记", "week": {"status": "pending"}}] * 60}
+        report["sections"] = [{"title": "历史原始档案", "rows": [{"title": "原始档案结尾标记", "detail": "冗长分析。" * 2000}]}]
+        untouched = copy.deepcopy(record)
+        reader = self.read_pdf(record)
+        content = "".join(page.extract_text() for page in reader.pages)
+        self.assertLessEqual(len(reader.pages), 3)
+        self.assertLessEqual(content.count("央行宣布政策调整第"), 5)
+        for excluded in ("完整档案新闻标记", "历史验证档案标记", "原始档案结尾标记", "叙事引用索引"):
+            self.assertNotIn(excluded, content)
+        self.assertEqual(record, untouched)
+        # Paragraph origins must stay on the page even with deliberately long input.
+        for page in reader.pages:
+            width, height = float(page.mediabox.width), float(page.mediabox.height)
+            def visit(text, cm, tm, font, size):
+                if not text.strip():
+                    return
+                x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+                y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+                self.assertGreaterEqual(x, -1)
+                self.assertLessEqual(x, width + 1)
+                self.assertGreaterEqual(y, -1)
+                self.assertLessEqual(y, height + 1)
+            page.extract_text(visitor_text=visit)
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
+    def test_optional_page_is_not_created_for_empty_watchlists_or_portfolios(self):
+        record = self.market_record()
+        report = record["report"]
+        report.pop("narrative")
+        report["earnings"] = []
+        report["front_page"]["portfolios"] = []
+        report["market_detail"] = {"sectors": []}
+        reader = self.read_pdf(record)
+        self.assertLessEqual(len(reader.pages), 2)
+        self.assertIn("沪深300", reader.pages[0].extract_text())
 
     def test_missing_font_and_write_error_leave_no_partial_pdf(self):
         with TemporaryDirectory() as directory:
@@ -290,7 +277,7 @@ class PdfMonitorTests(unittest.TestCase):
         report_id = self.insert()
         saved = self.monitor.get(report_id)["report"]
         new_path = self.monitor._pdf_path(self.monitor.get(report_id))
-        old_path = new_path.with_name(new_path.name.replace("-slides-v1.pdf", ".pdf"))
+        old_path = new_path.with_name(new_path.name.replace("-digest-v2.pdf", "-slides-v1.pdf"))
         old_path.parent.mkdir(parents=True, exist_ok=True)
         old_path.write_bytes(b"previous-layout")
         with self.monitor._db() as db:
