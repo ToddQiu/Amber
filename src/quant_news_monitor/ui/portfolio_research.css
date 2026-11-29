@@ -61,7 +61,7 @@
 .portfolio-research .pr-performance-stat small { display:block; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
 .portfolio-research .pr-performance-stat .pr-positive,.portfolio-research .pr-positive { color:var(--positive); }
 .portfolio-research .pr-performance-stat .pr-negative,.portfolio-research .pr-negative { color:var(--negative); }
-.portfolio-research .pr-correlation-matrix td { text-align:center; font-variant-numeric:tabular-nums; }
+.portfolio-research .pr-correlation-matrix th,.portfolio-research .pr-correlation-matrix td { text-align:center; font-variant-numeric:tabular-nums; }
 .portfolio-research .pr-correlation-matrix th:first-child,.portfolio-research .pr-correlation-matrix td:first-child { text-align:left; }
 #pr-performance-error { color:var(--danger); }
 @media(max-width:1000px) { .portfolio-research .pr-performance-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
@@ -123,7 +123,7 @@
 #portfolio-insights .pr-quality dd { margin:0; font-variant-numeric:tabular-nums; }
 #portfolio-insights .pr-scroll table { min-width:0; }
 #portfolio-insights th,#portfolio-insights td { padding:8px 10px; }
-#portfolio-insights .pr-overview-grid td:not(:first-child),#portfolio-insights .pr-overview-grid th:not(:first-child),#portfolio-insights .pr-bands td:last-child { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+#portfolio-insights .pr-overview-grid td:not(:first-child),#portfolio-insights .pr-overview-grid th:not(:first-child),#portfolio-insights .pr-bands td:last-child,#portfolio-insights .pr-bands th:last-child { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
 #portfolio-insights .pr-bands { gap:20px; }
 #portfolio-insights .pr-bands .pr-scroll { max-height:220px; overflow:auto; }
 #portfolio-insights details { padding:10px 0; }

@@ -130,7 +130,7 @@
     const details=document.createElement('details');details.className='st-daily-table';
     details.append(node('summary',`每日明细 · ${rows.length} 期`));
     const scroll=node('div','','st-results-scroll'),table=node('table','','st-results-table'),head=document.createElement('thead'),tr=document.createElement('tr');
-    for(const label of ['日期',...columns.map(c=>c.name)]){const th=node('th',label);th.scope='col';tr.append(th);}head.append(tr);table.append(head);
+    for(const [index,label] of ['日期',...columns.map(c=>c.name)].entries()){const th=node('th',label,index?'st-number':'');th.scope='col';tr.append(th);}head.append(tr);table.append(head);
     const body=document.createElement('tbody');
     for(const row of [...rows].reverse()){const tr=document.createElement('tr');tr.append(node('td',row.date));for(const c of columns)tr.append(node('td',number(row[c.key]),'st-number'));body.append(tr);}table.append(body);scroll.append(table);details.append(scroll);return details;
   }

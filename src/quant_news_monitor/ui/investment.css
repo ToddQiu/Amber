@@ -40,6 +40,7 @@
 .investment-table td:first-child { min-width:158px; }
 .investment-table small { display:block; color:#637083; margin-top:5px; }
 .investment-table .money { white-space:nowrap; text-align:right; }
+.investment-table th.money .investment-sort { flex-direction:row-reverse; }
 .investment-section { padding:18px 0; border-top:1px solid #d8dfe8; }
 .investment-section h3 { margin:0 0 10px; font-size:18px; }
 .investment-section summary { cursor:pointer; font-weight:700; padding:10px 0; }
