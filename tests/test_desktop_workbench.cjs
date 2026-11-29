@@ -6,17 +6,31 @@ const vm=require('node:vm');
 
 function setup() {
   class Element {
-    constructor(){this.children=[];this.dataset={};this.style={};this.value='';this.classList={toggle(){}};}
-    append(...nodes){this.children.push(...nodes);}
-    replaceChildren(...nodes){this.children=nodes;}
-    setAttribute(key,value){this[key]=value;}
+    constructor(tag='div'){this.nodeType=1;this.nodeName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this._attributes={};this._text='';this.classList={toggle(){}};Object.defineProperty(this,'parentNode',{value:null,writable:true});}
+    get textContent(){return this._text;} set textContent(value){this._text=String(value);this.children=[];}
+    get childNodes(){
+      if(!this._text)return this.children;
+      if(!this._textNode){const owner=this;this._textNode={nodeType:3,nodeName:'#text',get nodeValue(){return owner._text;},set nodeValue(value){owner._text=value;},remove(){owner._text='';},replaceWith(node){owner._text='';owner.children.unshift(node);node.parentNode=owner;}};}
+      return [this._textNode,...this.children];
+    }
+    get attributes(){return Object.entries({...this._attributes,...Object.fromEntries(['className','title','type','href'].filter(key=>this[key]!==undefined).map(key=>[key==='className'?'class':key,String(this[key])]))}).map(([name,value])=>({name,value}));}
+    hasAttribute(key){return this.attributes.some(row=>row.name===key);}
+    getAttribute(key){return this.attributes.find(row=>row.name===key)?.value ?? null;}
+    removeAttribute(key){delete this._attributes[key];delete this[key==='class'?'className':key];}
+    append(...nodes){nodes.forEach(node=>{node.parentNode=this;this.children.push(node);});}
+    replaceChildren(...nodes){this.children.forEach(node=>node.parentNode=null);this.children=[];this._text='';this.append(...nodes);}
+    replaceWith(node){const index=this.parentNode.children.indexOf(this);this.parentNode.children[index]=node;node.parentNode=this.parentNode;this.parentNode=null;}
+    remove(){this.parentNode?.children.splice(this.parentNode.children.indexOf(this),1);this.parentNode=null;}
+    setAttribute(key,value){this._attributes[key]=String(value);this[key==='class'?'className':key]=value;}
+    querySelector(selector){return this.querySelectorAll(selector)[0]||null;}
+    querySelectorAll(selector){return this.children.flatMap(node=>[...((selector.startsWith('.')?node.className?.split(' ').includes(selector.slice(1)):node.nodeName?.toLowerCase()===selector)?[node]:[]),...(node.querySelectorAll?.(selector)||[])]);}
     addEventListener(key,handler){this[key]=handler;}
     showModal(){this.open=true;}
   }
   const nodes=new Map(), buttons=[new Element(),new Element()], storage=new Map();
   const context=vm.createContext({console,Date,URLSearchParams,
     localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},window:{},
-    document:{addEventListener(){},createElement:()=>new Element(),createElementNS:()=>new Element(),
+    document:{addEventListener(){},createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),
       querySelectorAll:selector=>selector==='[data-movement-sort]'?buttons:[],
       getElementById(id){if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);}}});
   const run=code=>vm.runInContext(code,context);

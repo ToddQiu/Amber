@@ -316,6 +316,9 @@ function renderOverviewIndices() {
   const focused = document.activeElement?.closest?.("[data-overview-index]")?.dataset.overviewIndex;
   const scroll = container.scrollLeft, snapshot = indicesState.data;
   const quotes = Array.isArray(snapshot?.quotes) ? snapshot.quotes : [];
+  const existing=new Map([...container.querySelectorAll('[data-overview-index]')].map(button=>[button.dataset.overviewIndex,button]));
+  const text=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+  const attr=(node,key,value)=>{if(node.getAttribute(key)!==value)node.setAttribute(key,value);};
   const buttons = selectedIndices().map(definition => {
     const original = quotes.find(item => item.id === definition.id && item.symbol === definition.symbol && item.instrument_type === "INDEX") || {};
     const reference = indexReference(definition, original), row = reference || original, item = indexChartItem(definition, original), unavailableReference = indexReferenceUnavailable(definition, original);
@@ -326,26 +329,39 @@ function renderOverviewIndices() {
     const status = !priced ? "实时源缺失" : reference ? "盘外报价" :
       ({closed:"休市",break:"午休",delayed:"延迟",available:"已报价",live:"实时"}[row.status] || "待确认");
     const time = indexTime(row.quote_time, "Asia/Shanghai");
-    const button = el("button", "overview-index"); button.type = "button"; button.dataset.overviewIndex = definition.id;
-    const name = el("span", "overview-index-name", definition.id === "sox" && (reference || unavailableReference) ? "SOXX 半导体 ETF" : reference ? `${definition.id === "nasdaq100" ? "纳指100" : "纳指"}参考 · ${item.name}` : definition.name);
-    const values = el("span", "overview-index-values");
-    values.append(el("strong", "", priced ? `${indexNumber(row.price)}${reference?.unit === "USD" ? " 美元" : ""}` : "--"),
-      el("strong", change == null || change === 0 ? "neutral" : change > 0 ? "positive" : "negative", change == null ? "--" : `${indexNumber(change, true)}%`));
-    button.append(name, values, el("small", "overview-index-time", priced && time !== "--" ? `${status} · ${time.slice(5,19)}` : status));
+    let button=existing.get(definition.id);
+    if(!button){
+      button=el("button", "overview-index");button.type="button";button.dataset.overviewIndex=definition.id;
+      const values=el("span","overview-index-values");values.append(el("strong"),el("strong"));
+      button.append(el("span","overview-index-name"),values,el("small","overview-index-time"));
+      button.addEventListener("click",()=>{
+        setView("indices");
+        const heading=document.getElementById(`index-heading-${definition.id}`);
+        if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});heading.scrollIntoView({block:"nearest",inline:"center"});}
+      });
+    }
+    const name=button.querySelector('.overview-index-name'),values=button.querySelector('.overview-index-values');
+    text(name,definition.id === "sox" && (reference || unavailableReference) ? "SOXX 半导体 ETF" : reference ? `${definition.id === "nasdaq100" ? "纳指100" : "纳指"}参考 · ${item.name}` : definition.name);
+    text(values.children[0],priced ? `${indexNumber(row.price)}${reference?.unit === "USD" ? " 美元" : ""}` : "--");
+    text(values.children[1],change == null ? "--" : `${indexNumber(change, true)}%`);
+    attr(values.children[1],'class',change == null || change === 0 ? "neutral" : change > 0 ? "positive" : "negative");
+    text(button.querySelector('.overview-index-time'),priced && time !== "--" ? `${status} · ${time.slice(5,19)}` : status);
     const baseline = reference ? row.baseline_label || "较参考标的前收盘" : "较前收盘";
-    button.title = `${definition.name} (${definition.symbol})${reference ? `\n${item.name} · 盘外参考\n指数末次 ${indexNumber(original.price)} 点 · ${indexTime(original.quote_time, "Asia/Shanghai")}` : ""}\n${status} · 报价时间（东八区）${time}\n涨跌幅${baseline}；打开指数监测${unavailableReference ? `\n${unavailableReference.detail}` : ""}`;
-    button.setAttribute("aria-label", `${reference ? name.textContent : definition.name}，${priced ? indexNumber(row.price) + (item.unit === "USD" ? "美元" : "点") : "报价未取得"}，${baseline} ${change == null ? "涨跌幅未取得" : indexNumber(change, true) + "%"}，${status}，打开指数监测`);
-    button.addEventListener("click", () => {
-      setView("indices");
-      const heading = document.getElementById(`index-heading-${definition.id}`);
-      if (heading) { heading.tabIndex = -1; heading.focus({preventScroll:true}); heading.scrollIntoView({block:"nearest",inline:"center"}); }
-    });
+    attr(button,'title',`${definition.name} (${definition.symbol})${reference ? `\n${item.name} · 盘外参考\n指数末次 ${indexNumber(original.price)} 点 · ${indexTime(original.quote_time, "Asia/Shanghai")}` : ""}\n${status} · 报价时间（东八区）${time}\n涨跌幅${baseline}；打开指数监测${unavailableReference ? `\n${unavailableReference.detail}` : ""}`);
+    attr(button,"aria-label",`${reference ? name.textContent : definition.name}，${priced ? indexNumber(row.price) + (item.unit === "USD" ? "美元" : "点") : "报价未取得"}，${baseline} ${change == null ? "涨跌幅未取得" : indexNumber(change, true) + "%"}，${status}，打开指数监测`);
     return button;
   });
-  container.replaceChildren(...buttons);
-  if (!buttons.length) container.append(el("span", "quiet-note", "未选择指数"));
+  if(buttons.length){
+    if(container.children.length!==buttons.length||buttons.some((button,index)=>container.children[index]!==button))container.replaceChildren(...buttons);
+  }else if(container.textContent!=="未选择指数")container.replaceChildren(el("span","quiet-note","未选择指数"));
   container.scrollLeft = scroll;
-  if (focused) buttons.find(button => button.dataset.overviewIndex === focused)?.focus({preventScroll:true});
+  if (focused&&!container.contains(document.activeElement)) buttons.find(button => button.dataset.overviewIndex === focused)?.focus({preventScroll:true});
+}
+
+function renderIndexPendingState() {
+  const grid=document.getElementById('indices-grid'),refresh=document.getElementById('indices-refresh');
+  if(grid)grid.setAttribute('aria-busy',String(Boolean(indicesState.pending)));
+  if(refresh){refresh.disabled=Boolean(indicesState.pending);refresh.setAttribute('aria-busy',String(Boolean(indicesState.pending)));}
 }
 
 function renderIndices(data) {
@@ -404,6 +420,6 @@ function refreshIndices({silent = false} = {}) {
       quotes: indicesState.data.quotes.map(row => ({...row, restored_from_cache: true}))};
     return indicesState.data;
   }).finally(() => { indicesState.pending = null; renderIndices(); });
-  renderIndices();
+  renderIndexPendingState();
   return indicesState.pending;
 }

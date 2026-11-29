@@ -9,7 +9,10 @@ class Element {
     this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.style = {}; this.handlers = {};
     this.textContent = ''; this.classList = {toggle() {}, add() {}, remove() {}};
   }
-  append(...nodes) { nodes.forEach(node => { node.parent = this; this.children.push(node); }); }
+  append(...nodes) { nodes.forEach(node => {
+    if (node.tag === 'fragment') { this.append(...node.children); node.children = []; }
+    else { node.parent = this; this.children.push(node); }
+  }); }
   prepend(...nodes) { nodes.forEach(node => { node.parent = this; }); this.children.unshift(...nodes); }
   contains(node) { return walk(this).includes(node); }
   after(node) { const index = this.parent.children.indexOf(this); node.parent = this.parent; this.parent.children.splice(index + 1, 0, node); }

@@ -42,11 +42,12 @@ test('indices UI contract, responsive layout and error recovery', async t => {
       <link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/indices.css">
       <style>body{overflow:auto}main{margin-left:224px;padding:28px}h1{font-size:22px;margin:0 0 18px}@media(max-width:900px){main{margin-left:0;padding:16px}}</style>
       <header><span id="indices-caption" class="indices-caption"></span></header>
-      <main><h1>四指数 [测试快照，不代表市场行情]</h1><section data-view="indices"><div id="index-monitor"></div></section></main>
+      <main><h1>四指数 [测试快照，不代表市场行情]</h1><div id="overview-index-quotes"></div><section data-view="indices"><div id="index-monitor"></div></section></main>
       <script>
       function el(tag, cls, text) {const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;}
       function uiIcon(name) {const ns='http://www.w3.org/2000/svg',s=document.createElementNS(ns,'svg'),u=document.createElementNS(ns,'use');s.setAttribute('class','ui-icon');s.setAttribute('viewBox','0 0 24 24');u.setAttribute('href','/icons.svg#'+name);s.append(u);return s;}
       const state={currentView:'overview'};
+      function setView(view){state.currentView=view;}
       function openPortfolioChart(item,mode){window.openedChart={item,mode};}
       ${readFileSync(resolve(ui,'app.js'),'utf8').split('function minuteChartButton(')[1].split('function assetMetric(')[0].replace(/^/, 'function minuteChartButton(')}
       async function api(path) {const r=await fetch(path),d=await r.json();if(!r.ok)throw Error(d.error);return d;}
@@ -55,7 +56,7 @@ test('indices UI contract, responsive layout and error recovery', async t => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   let browser;
   try {
-    browser = await chromium.launch({channel: 'msedge', headless: true});
+    browser = await chromium.launch(process.env.STOCK_QA_CHROMIUM ? {executablePath:process.env.STOCK_QA_CHROMIUM,headless:true} : {channel:'msedge',headless:true});
     const page = await browser.newPage({viewport: {width: 1440, height: 1000}}), errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}`);
@@ -81,6 +82,26 @@ test('indices UI contract, responsive layout and error recovery', async t => {
       assert.equal(await page.locator('#index-monitor canvas').count(), 4);
       await page.evaluate(() => refreshIndices({silent: true}));
       assert.equal(requests, 1);
+    });
+    await t.test('home index refresh preserves buttons, focus and unchanged text nodes', async () => {
+      await page.evaluate(() => {
+        window.indexButtons=[...document.querySelectorAll('[data-overview-index]')];
+        window.indexValue=indexButtons[2].querySelector('.overview-index-values strong');
+        window.indexValueText=indexValue.firstChild;indexButtons[2].focus();
+        window.indexMutations=[];
+        window.indexObserver=new MutationObserver(records=>indexMutations.push(...records));
+        indexObserver.observe(document.getElementById('overview-index-quotes'),{subtree:true,childList:true,attributes:true,characterData:true});
+      });
+      await page.evaluate(() => refreshIndices());
+      assert.deepEqual(await page.evaluate(()=>({same:indexButtons.every((button,i)=>button===document.querySelectorAll('[data-overview-index]')[i]),text:indexValue.firstChild===indexValueText,focused:document.activeElement===indexButtons[2],mutations:indexMutations.length})),{same:true,text:true,focused:true,mutations:0});
+      response={...fixture(),updated_at:'2026-09-04T02:02:00+00:00'};
+      response.quotes[2]={...response.quotes[2],price:13000,change_pct:3.4,quote_time:'2026-09-04T02:02:00+00:00'};
+      await page.evaluate(()=>refreshIndices());
+      assert.equal(await page.evaluate(()=>indexButtons.every((button,i)=>button===document.querySelectorAll('[data-overview-index]')[i])),true);
+      assert.match(await page.locator('[data-overview-index="sox"]').innerText(),/13,000.00/);
+      assert.match(await page.locator('[data-overview-index="sox"]').innerText(),/3.40%/);
+      assert.equal(await page.evaluate(()=>document.activeElement===indexButtons[2]),true);
+      await page.evaluate(()=>indexObserver.disconnect());response=fixture();
     });
     await t.test('4/2/1 columns fit desktop, tablet, phone and long numbers', async () => {
       mkdirSync(resolve(root, '.qa-runtime/indices'), {recursive: true});

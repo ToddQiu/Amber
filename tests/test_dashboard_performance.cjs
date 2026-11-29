@@ -77,6 +77,35 @@ test('overview renders its visible modules without rebuilding hidden portfolio o
   }
 });
 
+test('background runtime ticks keep the overview content mounted', () => {
+  const {render, count} = setup();
+  render(dashboard());
+  for (let tick=1;tick<=3;tick++) {
+    const next=dashboard();
+    next.runtime={...next.runtime,last_checked_at:`tick-${tick}`,scan_in_progress:tick%2===0};
+    next.news_refresh={last_checked_at:`tick-${tick}`,pending:tick%2===0};
+    next.freshness={news_collected_at:`tick-${tick}`};
+    render(next);
+  }
+  assert.equal(count('runtime'),4,'status continues updating');
+  for(const name of ['overview','overview-alerts','pulse'])assert.equal(count(name),1,name);
+});
+
+test('news polling paints new content but does not force overview repaint for worker status alone', async () => {
+  const {render,count,run,context}=setup();
+  render(dashboard());
+  let tick=0,news=[];
+  context.readNews=async()=>({news,runtime:{last_checked_at:++tick,scan_in_progress:tick%2===0,auto_enabled:true,poll_interval_seconds:5},news_refresh:{last_checked_at:tick}});
+  run('api=readNews');
+  await run('refreshNews()');await run('refreshNews()');
+  assert.equal(count('overview'),1);
+  news=[{market:'US',symbol:'TEST',title:'A new confirmed event',published_at:'2026-11-08T01:10:00Z'}];
+  await run('refreshNews()');
+  assert.equal(count('overview'),2,'new news is still rendered');
+  await run('refreshNews()');
+  assert.equal(count('overview'),2,'the following runtime-only tick is quiet');
+});
+
 test('identical portfolio snapshots skip repaint despite new generation time, but changed quantities repaint', () => {
   const {render, count, run} = setup();
   run("state.currentView = 'portfolio'");

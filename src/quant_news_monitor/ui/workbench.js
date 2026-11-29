@@ -177,6 +177,8 @@ function renderPortfolioOverview(data) {
     const money = value => formatPortfolioMoney(value, currency, true);
     const signedMoney = value => value == null ? "--" : `${value > 0 ? "+" : ""}${money(value)}`;
     const section = el("article", "overview-portfolio"), header = el("div", "overview-portfolio-header");
+    // A different owner/role must receive new links and click handlers, even if IDs match.
+    section.dataset.overviewBook = JSON.stringify([book.id, book.owner_workspace || "", book.role || ""]);
     const button = book.role ? sharedPortfolioLink(book, "text-button") : el("button", "text-button");
     button.textContent = book.name || "未命名组合";
     const valuationNote = `${metrics.status}${book.updated_at ? ` · ${formatDate(book.updated_at,true)}` : " · 尚无行情快照"}`;
@@ -223,6 +225,30 @@ function renderPortfolioOverview(data) {
   return cell;
 }
 
+// These three overview sections have a fixed structure. Patch their text/attributes
+// without detaching unchanged buttons, SVGs or scroll containers on each poll.
+function syncOverviewNode(current, next) {
+  if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName
+      || current.dataset?.overviewBook !== next.dataset?.overviewBook
+      || current.dataset?.asset !== next.dataset?.asset) {
+    current.replaceWith(next);
+    return next;
+  }
+  if (current.nodeType === 3) {
+    if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
+    return current;
+  }
+  for (const {name} of [...current.attributes]) if (!next.hasAttribute(name)) current.removeAttribute(name);
+  for (const {name, value} of [...next.attributes]) if (current.getAttribute(name) !== value) current.setAttribute(name, value);
+  const children = [...current.childNodes], incoming = [...next.childNodes];
+  incoming.forEach((node, index) => {
+    if (children[index]) syncOverviewNode(children[index], node);
+    else current.append(node);
+  });
+  children.slice(incoming.length).forEach(node => node.remove());
+  return current;
+}
+
 function renderFreshnessStatus() {
   const container = document.getElementById("overview-freshness");
   if (!container || !state.dashboard) return;
@@ -265,8 +291,18 @@ function renderFreshnessStatus() {
     quoteRows.append(row);
   }
   quotes.append(quoteRows);
-  const holdings = renderPortfolioOverview(state.dashboard);
-  container.replaceChildren(news, quotes, holdings);
+  const data = state.dashboard, cached = Boolean(data._startup_cache);
+  const portfolioSignature = JSON.stringify([Boolean(data.portfolio || data.portfolios?.length || data.shared_portfolios?.length), Boolean(window.PortfolioBooks),
+    overviewPortfolioBooks(data).map(book => [book.id, book.name, book.role, book.owner_workspace, book.owner_name, book.base_currency, book.updated_at,
+      overviewPortfolioMetrics(book, cached), portfolioDailyQuoteNotes(book.summary || {}), book.summary?.daily_pnl_delayed_count])]);
+  const currentHoldings = container.querySelector(".freshness-portfolios");
+  let holdings = currentHoldings && container.overviewPortfolioSignature === portfolioSignature ? currentHoldings : renderPortfolioOverview(data);
+  [news, quotes, holdings].forEach((section, index) => {
+    const current = container.children[index];
+    const retained = current === section ? current : current ? syncOverviewNode(current, section) : (container.append(section), section);
+    if (index === 2) holdings = retained;
+  });
+  container.overviewPortfolioSignature = portfolioSignature;
   const portfolioList = holdings.querySelector?.(".overview-portfolios");
   if (portfolioList) portfolioList.scrollTop=portfolioScroll;
   if (portfolioListFocused) portfolioList?.focus({preventScroll:true});
@@ -456,6 +492,7 @@ function renderHoldingEvent(item, position, portfolio) {
 function renderCompass() {
   const container = document.getElementById("overview-compass");
   if (!container || container.hidden) return;
+  if (container.querySelector(".compass-dial")) return;
   const active = document.activeElement?.closest?.(".compass-point")?.className;
   const dial = el("div", "compass-dial");
   const center = el("div", "compass-center");
@@ -478,19 +515,33 @@ function renderHoldingFocus(events) {
   if (!container) return;
   const activeEvent = document.activeElement?.closest?.("[data-holding-event]")?.dataset.holdingEvent;
   const data = state.dashboard || {}, positions = data.portfolio?.positions || [];
+  const visible = overviewPortfolioVisible(data.portfolio), shown = events.slice(0,3);
+  const related = shown.map(item => {
+    const position = positions.find(row => row.market === item.market && normalizeStockSymbol(row.symbol) === normalizeStockSymbol(item.symbol)) || {};
+    return [position.market, position.symbol, position.name, position.quantity, instrumentName(position), instrumentBrief(position), instrumentEarningsInfo(position)];
+  });
+  const signature = JSON.stringify([visible, data.portfolio?.id, data.portfolio?.name, events.length,
+    events.length ? null : Boolean(positions.length), shown, related, state.newsLanguage,
+    Boolean(state.liveNews?._startup_cache || !state.liveNews && data._startup_cache)]);
+  if (container.holdingFocusSignature === signature) return;
+  const scroll = container.scrollTop;
   const focus = el("div");
-  if (!overviewPortfolioVisible(data.portfolio)) {
+  if (!visible) {
     focus.append(el("p", "quiet-note", "当前组合未在总览展示"));
     container.replaceChildren(focus);
+    container.holdingFocusSignature = signature;
+    container.scrollTop = scroll;
     return;
   }
   if (events.length) focus.append(el("p","holding-focus-scope",`${data.portfolio?.name || "当前组合"} · 当前新闻窗口 ${events.length} 条关联记录${events.length>3 ? " · 展示重点 3 条" : ""}${state.liveNews?._startup_cache || !state.liveNews && data._startup_cache ? " · 上次缓存，待更新" : ""}`));
   if (!events.length) focus.append(el("p", "quiet-note", positions.length ? "当前窗口暂无匹配事件" : "尚未录入持仓"));
-  events.slice(0,3).forEach(item => {
+  shown.forEach(item => {
     const position=positions.find(row=>row.market===item.market && normalizeStockSymbol(row.symbol)===normalizeStockSymbol(item.symbol));
     focus.append(renderHoldingEvent(item,position,data.portfolio));
   });
   container.replaceChildren(focus);
+  container.holdingFocusSignature = signature;
+  container.scrollTop = scroll;
   if (activeEvent) [...container.querySelectorAll("[data-holding-event]")].find(node=>node.dataset.holdingEvent===activeEvent)?.focus({preventScroll:true});
 }
 

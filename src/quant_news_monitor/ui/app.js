@@ -1,6 +1,7 @@
 "use strict";
 
-const ASSET_UI_POLL_MS = 1_000;
+const ASSET_UI_POLL_MS = 5_000;
+const NEWS_UI_POLL_MS = 5_000;
 const ASSET_NAMES = { GOLD: "黄金", BTC: "BTC", OIL: "WTI 原油", US5Y: "美债（五年期）" };
 const KOREA_STOCK_UI_POLL_MS = 1_000;
 const PORTFOLIO_SORT_KEY_STORAGE = "quantify.portfolio.sortKey";
@@ -663,9 +664,9 @@ function renderNews(container, items, { expanded = false, limit = null, emptyTit
   container.newsRenderSignature = signature;
   const focusedKey = container.contains?.(document.activeElement)
     ? document.activeElement.getAttribute("data-news-key") : null;
-  container.replaceChildren();
+  const scroll = container.scrollTop;
   if (!visible.length) {
-    container.append(emptyState(emptyTitle || (state.newsLanguage === "zh" ? "暂无已分析的中文新闻" : "暂无已分析新闻"), emptyCopy));
+    container.replaceChildren(emptyState(emptyTitle || (state.newsLanguage === "zh" ? "暂无已分析的中文新闻" : "暂无已分析新闻"), emptyCopy));
     return;
   }
   const fragment = document.createDocumentFragment();
@@ -732,7 +733,8 @@ function renderNews(container, items, { expanded = false, limit = null, emptyTit
     });
     fragment.append(row);
   });
-  container.append(fragment);
+  container.replaceChildren(fragment);
+  container.scrollTop = scroll;
   if (focusedKey) {
     const replacement = Array.from(container.querySelectorAll("[data-news-key]"))
       .find(node => node.getAttribute("data-news-key") === focusedKey);
@@ -741,10 +743,13 @@ function renderNews(container, items, { expanded = false, limit = null, emptyTit
 }
 
 function renderAlerts(container, alerts, { table = false, limit = null } = {}) {
-  container.replaceChildren();
   const visible = limit ? alerts.slice(0, limit) : alerts;
+  const signature = JSON.stringify([table, state.newsLanguage, visible, visible.map(item => instrumentName(item))]);
+  if (container.alertRenderSignature === signature) return;
+  container.alertRenderSignature = signature;
+  const scroll = container.scrollTop;
   if (!visible.length) {
-    container.append(emptyState("暂无重点告警", "达到阈值的事件会出现在这里"));
+    container.replaceChildren(emptyState("暂无重点告警", "达到阈值的事件会出现在这里"));
     return;
   }
   const fragment = document.createDocumentFragment();
@@ -781,7 +786,8 @@ function renderAlerts(container, alerts, { table = false, limit = null } = {}) {
       fragment.append(card);
     }
   });
-  container.append(fragment);
+  container.replaceChildren(fragment);
+  container.scrollTop = scroll;
 }
 
 function sortedPulseRows(data, mode = state.pulseSort) {
@@ -829,12 +835,16 @@ function bindPulseSortControl() {
 
 function renderPulse(data) {
   const container = document.getElementById("sentiment-pulse");
-  container.replaceChildren();
   const ranked = sortedPulseRows(data).slice(0, 12);
+  const signature = JSON.stringify(ranked.map(({watch, item}) => [watch, item, instrumentName(watch, data)]));
+  if (container.pulseRenderSignature === signature) return;
+  container.pulseRenderSignature = signature;
+  const scroll = container.scrollTop;
   if (!ranked.length) {
-    container.append(emptyState("股票池为空"));
+    container.replaceChildren(emptyState("股票池为空"));
     return;
   }
+  const fragment = document.createDocumentFragment();
   ranked.forEach(({ watch, item }) => {
     const score = Number(item.average_score || 0);
     const row = el("div", "sentiment-row");
@@ -855,8 +865,10 @@ function renderPulse(data) {
     const latest = item.latest_at ? ` · 更新 ${formatDate(item.latest_at, true)}` : "";
     row.title = `加权新闻 ${formatScore(item.base_average_score ?? item.average_score)} · 利多 ${Number(item.bullish_count || 0)} / 利空 ${Number(item.bearish_count || 0)}${latest}`;
     if (item.trump_factor) row.title += ` · Trump ${formatScore(item.trump_factor.score)} · 合成 ${formatScore(score)}`;
-    container.append(row);
+    fragment.append(row);
   });
+  container.replaceChildren(fragment);
+  container.scrollTop = scroll;
 }
 
 function renderWatchlist(data) {
@@ -1076,6 +1088,7 @@ function renderPortfolioRecordedAsset(item) {
 
 function renderPortfolio(data) {
   window.Investment?.renderFx();
+  window.Investment?.syncPortfolio?.();
   const portfolio = data.portfolio || {};
   const summary = portfolio.summary || {};
   const runtime = portfolio.runtime || {};
@@ -3690,7 +3703,7 @@ function renderDashboardView(data = state.dashboard, {force = false} = {}) {
     .sort((a, b) => (Date.parse(b.created_at || b.alert_created_at) || 0) - (Date.parse(a.created_at || a.alert_created_at) || 0));
   const movement = [data.movements, data.movement_stats, data.movement_scope, data.extended_monitor, data.runtime?.last_movement_run];
   const inputs = {
-    overview: [data.stats, data.portfolio, data.portfolios, data.shared_portfolios, currentNews(), data.alerts, data.portfolio_risk_events, data.sentiment_by_symbol, data.watchlist, data.trump, data.runtime, data.freshness, data.news_refresh, state.liveNews?.runtime, state.liveNews?.news_refresh],
+    overview: [data.stats, data.portfolio, data.portfolios, data.shared_portfolios, currentNews(), data.alerts, data.portfolio_risk_events, data.sentiment_by_symbol, data.watchlist, state.newsLanguage, Boolean(state.liveNews?._startup_cache)],
     portfolio: [data.portfolio, data.portfolios, data.shared_portfolios, data.watchlist, data.settings],
     settings: [data.settings, data.runtime?.auto_enabled, data.translation, data.trump?.runtime],
     watchlist: [data.watchlist, data.stock_whitelist, data.sentiment_by_symbol, data.portfolio],
@@ -3814,10 +3827,10 @@ async function refreshNews() {
     const caption = document.getElementById("auto-caption");
     caption.textContent = data.runtime.auto_enabled ? `${data.runtime.scan_in_progress ? "采集中" : "等待下一轮"} · 间隔 ${data.runtime.poll_interval_seconds} 秒` : "已关闭";
     caption.title = data.runtime.source_note;
-    const signature = JSON.stringify([currentNews(), data.runtime, data.news_refresh]);
+    const signature = JSON.stringify([state.newsLanguage, currentNews(), Boolean(data._startup_cache)]);
     if (signature !== state.newsSignature) {
       state.newsSignature = signature;
-      if (["overview", "signals", "feed"].includes(state.currentView)) renderDashboardView(undefined, {force:true});
+      if (["overview", "signals", "feed"].includes(state.currentView)) renderDashboardView();
     }
   } catch (error) {
     const caption = document.getElementById("auto-caption");
@@ -5208,7 +5221,7 @@ async function init() {
   });
   window.setInterval(() => {
     if (document.visibilityState === "visible" && ["overview", "signals", "feed", "movements", "alerts"].includes(state.currentView)) refreshNews();
-  }, 1000);
+  }, NEWS_UI_POLL_MS);
   window.setInterval(() => {
     if (document.visibilityState === "visible" && !state.scanPoller) refreshDashboard({ silent: true });
     if (document.visibilityState === "visible") refreshMarketMood();

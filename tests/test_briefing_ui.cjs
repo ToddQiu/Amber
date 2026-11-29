@@ -201,6 +201,44 @@ test('detail refresh failures preserve cached content and a later unchanged poll
   assert.match(h.text('briefing-preview'),/恢复后的内容/);assert.ok(!h.text('briefing-preview').includes('详情连接中断'));
 });
 
+test('scheduler ticks preserve unchanged preview, open report and reading state without rereading frozen content',async()=>{
+  let current=oldSnapshot,reads=0;
+  const h=setup({api:async()=>current,reportApi:async id=>{reads++;return{id,status:'ready',report:{...report,market:'GLOBAL',kind:'morning',news:[{title:'完整新闻',source:'测试',signal:'neutral'}]}};}});
+  h.context.window.Briefings.init();await flush();await h.get('briefing-open').events.click();
+  const preview=h.get('briefing-preview'),body=h.get('briefing-report-body'),evidence=h.get('briefing-evidence-body');
+  const previewChild=preview.children[0],bodyChild=body.children[0],evidenceChild=evidence.children[0];
+  const disclosure=h.all(body).find(n=>n.tag==='details');disclosure.open=true;
+  preview.scrollTop=123;body.scrollTop=246;h.context.document.activeElement=disclosure;
+  current={...oldSnapshot,runtime:{last_checked_at:'2026-11-09T02:30:00Z'}};
+  await h.context.window.Briefings.refresh({force:true});await flush();
+  assert.equal(preview.children[0],previewChild);assert.equal(body.children[0],bodyChild);assert.equal(evidence.children[0],evidenceChild);
+  assert.equal(disclosure.open,true);assert.equal(preview.scrollTop,123);assert.equal(body.scrollTop,246);
+  assert.equal(h.context.document.activeElement,disclosure);assert.equal(reads,1);
+});
+
+test('PDF-only state changes update links without replacing preview or an open report',async()=>{
+  let pdf={status:'queued'},reads=0;
+  const current=()=>({...oldSnapshot,reports:oldSnapshot.reports.map(row=>({...row,pdf}))});
+  const h=setup({api:async()=>current(),reportApi:async id=>{reads++;return{id,status:'ready',pdf,report};}});
+  h.context.window.Briefings.init();await flush();await h.get('briefing-open').events.click();
+  const preview=h.get('briefing-preview').children[0],body=h.get('briefing-report-body').children[0];
+  pdf={status:'ready',filename:'ready.pdf'};
+  await h.context.window.Briefings.refresh({force:true});await flush();
+  assert.equal(h.get('briefing-preview').children[0],preview);assert.equal(h.get('briefing-report-body').children[0],body);
+  assert.equal(h.get('briefing-pdf-view').hidden,false);assert.equal(h.get('briefing-pdf-download').download,'ready.pdf');assert.equal(reads,1);
+});
+
+test('an open report clears a detail error when the same frozen content is successfully read again',async()=>{
+  let current=oldSnapshot,reads=0;
+  const h=setup({api:async()=>current,reportApi:async id=>{reads++;if(reads===2)throw Error('全文短暂断线');return{id,status:'ready',report};}});
+  h.context.window.Briefings.init();await flush();await h.get('briefing-open').events.click();
+  current={...oldSnapshot,reports:oldSnapshot.reports.map(row=>({...row,completed_at:'2026-11-06T08:30:00Z'}))};
+  await h.context.window.Briefings.refresh({force:true});await flush();
+  assert.match(h.text(),/全文短暂断线/);assert.match(h.text(),/按已核验数据汇总/);
+  await h.context.window.Briefings.refresh({force:true});await flush();
+  assert.doesNotMatch(h.text(),/全文短暂断线/);assert.match(h.text(),/按已核验数据汇总/);
+});
+
 test('PDF export follows queued and ready metadata and provides only current report links',async()=>{
   let pdf={status:'not_exported'};
   const current=()=>({...oldSnapshot,reports:oldSnapshot.reports.map(row=>({...row,pdf}))});
