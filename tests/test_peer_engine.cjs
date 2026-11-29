@@ -64,6 +64,57 @@ test('snapshot scores are explicitly discounted; no period is fabricated',()=>{
  assert.ok(r.interval[1]-r.interval[0]>30);assert.match(r.reason,/快照初筛/);
  assert.equal(r.evidence.find(e=>e.metric==='volatility').valid,false);
 });
+
+test('judgment boundaries identify verified periods, missing sides and source provenance',()=>{
+ const a=company('A',{},'Hardware'),b=company('B',{},'Hardware');
+ for(const row of [a,b]){
+  row.revenue_growth.period='2026-01-01/2026-09-30';
+  row.revenue_growth.filing_date='2026-10-30';
+  row.revenue_growth.source='财报';row.revenue_growth.source_url='https://example.com/filing';
+  row.leverage.label='负债/权益（含非付息负债）';
+  delete row.pe.period;row.pe.date_kind='provider_snapshot';row.pe.provider_field='price_earnings_ttm';
+ }
+ b.volatility=null;
+ const r=C.peerAnalysis(a.target,[a,b],now).candidates[0],e=r.evidence.find(e=>e.metric==='revenue_growth');
+ assert.match(r.reason,/2026-01-01\/2026-09-30/);
+ assert.deepEqual(r.boundary.snapshots,['PE']);
+ assert.ok(r.boundary.missing.some(s=>s.includes('年化波动率：候选公司缺少有效数值')));
+ assert.equal(e.currentFiledAt,'2026-10-30');assert.equal(e.candidateSourceUrl,'https://example.com/filing');
+ assert.equal(r.evidence.find(e=>e.metric==='leverage').label,'负债/权益（含非付息负债）');
+ assert.equal(r.evidence.find(e=>e.metric==='pe').reliability,.65);
+});
+
+test('different or future report periods never become verified boundaries',()=>{
+ const a=company('A'),b=company('B');
+ a.revenue_growth.period='2026-01-01/2026-09-30';b.revenue_growth.period='2026-01-01/2026-06-30';
+ a.fcf_margin.period=b.fcf_margin.period='2099-01-01/2099-12-31';
+ const r=C.peerAnalysis(a.target,[a,b],now).candidates[0];
+ assert.ok(r.boundary.missing.some(s=>s.includes('2026-06-30')&&s.includes('2026-09-30')));
+ assert.ok(r.boundary.missing.some(s=>s.includes('未来')));
+ assert.ok(r.boundary.verified.every(s=>!s.includes('2099')));
+ for(const bad of ['unknown','2026-02-30','2026-09-30/2026-01-01']){
+  a.revenue_growth.period=b.revenue_growth.period=bad;
+  const e=C.peerAnalysis(a.target,[a,b],now).candidates[0].evidence.find(e=>e.metric==='revenue_growth');
+  assert.equal(e.valid,false);assert.match(e.reason,/无效/);
+ }
+});
+
+test('verified exchange holiday gaps restore 60-return volatility without accepting unverified long gaps',()=>{
+ const a=company('A',{},'Hardware'),points=[];
+ for(let at=Date.parse('2026-08-01');at<=Date.parse('2026-11-27');at+=DAY){
+  const dt=new Date(at),day=dt.toISOString().slice(0,10);
+  if([0,6].includes(dt.getUTCDay())||day>'2026-09-30'&&day<'2026-10-08')continue;
+  const close=100+points.length*.1+Math.sin(points.length);
+  points.push({time:day,close,adjusted_close:close});
+ }
+ const history={points:points.slice(-61),source:'Verified daily prices',source_url:'https://example.com/adjusted-prices',verified_session_gaps:['2026-09-30/2026-10-08']};
+ delete a.volatility;
+ const valid=C.researchMetrics([a],{[a.target]:history},now)[0];
+ assert.ok(Number.isFinite(valid.volatility.value));assert.match(valid.volatility.basis,/60个复权/);
+ assert.equal(valid.volatility.source,'Verified daily prices');assert.equal(valid.volatility.source_url,history.source_url);
+ assert.equal(C.researchMetrics([a],{[a.target]:{...history,verified_session_gaps:[]}},now)[0].volatility,null);
+ assert.equal(C.researchMetrics([a],{[a.target]:{...history,verified_session_gaps:['2026-09-29/2026-10-08']}},now)[0].volatility,null);
+});
 test('negative PE and negative equity are not rewarded; extreme data stays bounded',()=>{
  const result=analyze([company('B',{pe:-10,leverage:-1,net_margin:-20}),company('C',{revenue_growth:1e100})]);
  const b=result.candidates.find(r=>r.symbol==='B');assert.ok(b.evidence.filter(e=>['pe','leverage'].includes(e.metric)).every(e=>!e.valid));

@@ -43,12 +43,12 @@
       if(at!==null&&at<=asOf&&finite(r.close)&&r.close>0)unique.set(day(at),{...r,time:new Date(at).toISOString(),at});});
     return [...unique.values()].sort((a,b)=>a.at-b.at);
   }
-  function returns(rows,asOf) {
-    const data=bars(rows,asOf),result=new Map();
+  function returns(rows,asOf,verifiedGaps=[]) {
+    const data=bars(rows,asOf),result=new Map(),closedGaps=new Set(Array.isArray(verifiedGaps)?verifiedGaps:[]);
     for(let i=1;i<data.length;i++) {
       const previous=data[i-1],current=data[i],change=current.close/previous.close-1;
       // Match both dates: a holiday gap must not be compared with a one-day return.
-      if(current.at-previous.at<=7*DAY&&Math.abs(change)<0.5)
+      if((current.at-previous.at<=7*DAY||closedGaps.has(day(previous.at)+'/'+day(current.at)))&&Math.abs(change)<0.5)
         result.set(day(previous.at)+'/'+day(current.at),change);
     }
     return result;
@@ -769,10 +769,10 @@
   }
   function researchMetrics(rows,histories={},now=Date.now()) {
     return peerRows(rows).map(row=>{
-      const prepared=researchHistory(histories[row.target],now),points=prepared.points.slice(-61),changes=[...returns(points,now).values()];
+      const prepared=researchHistory(histories[row.target],now),points=prepared.points.slice(-61),changes=[...returns(points,now,prepared.verified_session_gaps).values()];
       const avg=mean(changes),valid=prepared.adjusted&&changes.length===60;
       const last=points[points.length-1];
-      const volatility=valid?{value:Math.sqrt(changes.reduce((s,x)=>s+(x-avg)**2,0)/59*252)*100,basis:'60个复权收盘收益区间，252日年化(%)',currency:'percent',as_of:last.time,period:points[0].time.slice(0,10)+'/'+last.time.slice(0,10)}:null;
+      const volatility=valid?{value:Math.sqrt(changes.reduce((s,x)=>s+(x-avg)**2,0)/59*252)*100,basis:'60个复权收盘收益区间，252日年化(%)',currency:'percent',as_of:last.time,period:points[0].time.slice(0,10)+'/'+last.time.slice(0,10),source:prepared.source,source_url:prepared.source_url,date_kind:'derived_history',provider_field:'adjusted_close'}:null;
       return {...row,volatility:row.volatility||volatility};
     });
   }

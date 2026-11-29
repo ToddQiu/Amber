@@ -72,6 +72,20 @@ def test_ready_status_cannot_hide_evicted_primary_or_peer_data(tmp_path):
             refresh.assert_called_once()
 
 
+def test_ready_legacy_cn_snapshot_upgrades_financial_periods_once(tmp_path):
+    r=service(tmp_path);now=datetime.now(timezone.utc);target='CN:600177.SS'
+    own={'target':target,'market':'CN','industry':'Apparel','asset_type':'stock'}
+    r.data['peers']=[own]
+    r.company_status[target]={'state':'ready','observed_at':now.isoformat(),'peer_count':0}
+    with patch.object(r,'refresh',return_value=True) as refresh:
+        assert r.ensure_company(target,now=now)
+        refresh.assert_called_once()
+    own['financial_supplement']={'fields':['revenue_growth','net_margin','roe','leverage','fcf_margin'],'status':'partial'}
+    with patch.object(r,'refresh',return_value=True) as refresh:
+        assert not r.ensure_company(target,now=now)
+        refresh.assert_not_called()
+
+
 def test_valid_industry_containing_only_own_company_is_not_a_network_failure(tmp_path):
     r=service(tmp_path, [{'market':'HK','symbol':'2328.HK'}])
     own={'target':'HK:2328.HK','market':'HK','symbol':'2328.HK','name':'中国财险','asset_type':'stock','industry':'Property/Casualty Insurance','currency':'HKD'}

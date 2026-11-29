@@ -9,13 +9,13 @@ import threading
 import uuid
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
 
 from .security_master import catalog, normalize, cached_identity, preferred_name
 from .market_sessions import CalendarUnavailable, SessionCalendar
-from .company_financials import supplement_company_financials
+from .company_financials import FINANCIAL_FIELDS, supplement_company_financials
 
 _PERFORMANCE_CALENDAR = SessionCalendar()
 
@@ -89,7 +89,7 @@ def _company_exclusion(target, known=None):
 def _merge_company_metrics(previous, fresh):
     """Keep dated source facts when a later scanner response omits a field."""
     result = dict(fresh)
-    financial_pair = {"revenue_growth", "net_margin"}
+    financial_pair = set(FINANCIAL_FIELDS)
     failed_supplement = (isinstance(fresh.get("financial_supplement"), dict)
                          and fresh["financial_supplement"].get("status") == "unavailable"
                          and previous.get("financial_supplement"))
@@ -120,6 +120,37 @@ def _merge_company_metrics(previous, fresh):
         result["financial_supplement"] = {**fresh["financial_supplement"],
                                           "retained_snapshot": copy.deepcopy(previous["financial_supplement"].get("retained_snapshot") or previous["financial_supplement"])}
     return result
+
+
+def _verify_history_session_gaps(history, market, *, now=None):
+    """Identify long calendar closures without accepting missing trading days."""
+    now = now or datetime.now(timezone.utc)
+    days = set()
+    for point in history.get("points", []):
+        value = point.get("close")
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+            continue
+        try:
+            day = date.fromisoformat(str(point.get("time") or point.get("datetime") or point.get("date"))[:10])
+        except ValueError:
+            continue
+        if day <= now.date():
+            days.add(day)
+    dates = sorted(days)
+    gaps, sources = [], set()
+    for previous, current in zip(dates, dates[1:]):
+        if (current - previous).days <= 7:
+            continue
+        try:
+            session = _PERFORMANCE_CALENDAR.session(market, current)
+            before = _PERFORMANCE_CALENDAR.previous(market, current)
+        except (CalendarUnavailable, ValueError):
+            continue
+        if session is not None and session.close <= now and before.date == previous:
+            gaps.append(previous.isoformat() + "/" + current.isoformat())
+            sources.add(session.source)
+    return {**history, "verified_session_gaps": gaps,
+            "verified_session_gap_source": " / ".join(sorted(sources))}
 
 
 def fetch_performance_history(target, year, *, now=None, recent=False):
@@ -411,6 +442,8 @@ class PortfolioResearch:
                     old = data.setdefault(field, {}).get(history_target, {})
                     if (row.get("observed_at") or row.get("as_of") or "") >= (old.get("observed_at") or old.get("as_of") or ""):
                         data[field][history_target] = copy.deepcopy(row)
+            data["histories"] = {identifier: _verify_history_session_gaps(history, identifier.split(":", 1)[0])
+                                 for identifier, history in data.get("histories", {}).items()}
             data["analysis_updated_at"] = self.analysis.get("observed_at")
             data["analysis_errors"] = list(self.analysis.get("errors", []))
             data["requested_target"] = self.company_target(target)
@@ -482,6 +515,11 @@ class PortfolioResearch:
             own = next((r for r in rows if r["target"] == target and r.get("asset_type") == "stock" and r.get("industry")), None)
             cached = own is not None and (previous.get("peer_count") == 0 or any(
                 r["target"] != target and r.get("asset_type") == "stock" and r.get("industry") == own["industry"] and r.get("market") == own.get("market") for r in rows))
+            # A numerically complete legacy scanner snapshot still lacks dated
+            # statements. Upgrade it once without waiting out the six-hour TTL.
+            if cached and own.get("market") == "CN":
+                supplied = (own.get("financial_supplement") or {}).get("fields") or []
+                cached = set(FINANCIAL_FIELDS).issubset(supplied)
             if 0 <= age < interval and (previous.get("state") == "error" or cached and previous.get("state") == "ready"):
                 return False
         return self.refresh(target)
