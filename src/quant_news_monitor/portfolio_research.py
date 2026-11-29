@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 
 from .security_master import catalog, normalize, cached_identity, preferred_name
 from .market_sessions import CalendarUnavailable, SessionCalendar
+from .company_financials import supplement_company_financials
 
 _PERFORMANCE_CALENDAR = SessionCalendar()
 
@@ -57,6 +58,65 @@ def normalize_target(value):
     if len(parts) != 2:
         raise ValueError("请输入市场:代码，例如 US:AAPL")
     return normalize(*parts)
+
+
+def _peer_identities(market, symbol, directory=()):
+    if market == "US":
+        known = cached_identity(market, symbol) or {}
+        listed = next((r for r in directory if r.get("symbol") == symbol and r.get("market", "US") == "US"), {})
+        identity = {**known, **{k: v for k, v in listed.items() if v is not None and v != ""}, "symbol": symbol}
+        if identity.get("exchange") in {"NASDAQ", "NYSE", "AMEX"}:
+            return [identity]
+        # Ask the provider to resolve an unknown listing; never choose an exchange
+        # by guessing. fetch_peers validates returned ticker, name and currency.
+        return [{"provider_ticker": exchange + ":" + symbol} for exchange in ("NASDAQ", "NYSE", "AMEX")]
+    exchange = {"CN": {"SS": "SSE", "SZ": "SZSE", "BJ": "BSE"}.get(symbol[-2:]), "HK": "HKEX", "KR": "KRX"}.get(market)
+    if not exchange:
+        return []
+    code = str(int(symbol.split(".")[0])) if market == "HK" else symbol.split(".")[0]
+    return [{"provider_ticker": exchange + ":" + code}]
+
+def _company_exclusion(target, known=None):
+    market, symbol = normalize_target(target)
+    types = {str(row.get("asset_type", "")).lower() for row in (known or {}, cached_identity(market, symbol) or {})}
+    if market == "FUND" or types & {"etf", "etn", "fund", "reverse_repo"} or (market == "CN" and (symbol == "204007.SS" or symbol.startswith(("15", "180", "50", "51", "52", "56", "58")))):
+        return "该标的是基金或逆回购，不适用普通公司同行排名；可在 ETF 研究或持仓分析中查看。"
+    return None
+
+def _merge_company_metrics(previous, fresh):
+    """Keep dated source facts when a later scanner response omits a field."""
+    result = dict(fresh)
+    financial_pair = {"revenue_growth", "net_margin"}
+    failed_supplement = (isinstance(fresh.get("financial_supplement"), dict)
+                         and fresh["financial_supplement"].get("status") == "unavailable"
+                         and previous.get("financial_supplement"))
+    keep_supplement = (not fresh.get("financial_supplement") and previous.get("financial_supplement")
+                       and any(fresh.get(field) is None for field in financial_pair))
+    fields = ("market_cap", "pe", "dividend_yield", "payout_ratio", "leverage", "net_income",
+              "pb", "ps", "roe", "net_margin", "revenue_growth", "fcf_margin")
+    for field in fields:
+        # A supplemented cohort deliberately replaces both growth/margin bases,
+        # including explicit gaps. Do not fill those gaps with old TTM values.
+        old = previous.get(field)
+        if fresh.get("financial_supplement") and field in financial_pair:
+            if failed_supplement and isinstance(old, dict) and old.get("date_kind") == "financial_statement":
+                result[field] = copy.deepcopy(old)
+            continue
+        if keep_supplement and field in financial_pair:
+            result[field] = copy.deepcopy(old)
+        elif result.get(field) is None and isinstance(old, dict) and isinstance(old.get("value"), (int, float)) and not isinstance(old.get("value"), bool) and math.isfinite(old["value"]):
+            result[field] = copy.deepcopy(old)
+        else:
+            continue
+        if isinstance(result.get(field), dict):
+            result[field].setdefault("source", previous.get("source"))
+            result[field].setdefault("source_url", previous.get("source_url"))
+    if keep_supplement:
+        result["financial_supplement"] = copy.deepcopy(previous["financial_supplement"])
+    elif failed_supplement and any(result.get(field) for field in financial_pair):
+        result["financial_supplement"] = {**fresh["financial_supplement"],
+                                          "retained_snapshot": copy.deepcopy(previous["financial_supplement"].get("retained_snapshot") or previous["financial_supplement"])}
+    return result
 
 
 def fetch_performance_history(target, year, *, now=None, recent=False):
@@ -290,11 +350,14 @@ def fetch_peers(identities, market="US", industry=None):
         except ValueError:
             continue
         known = cached_identity(market, symbol) or {}
+        noncompany = _company_exclusion(market + ":" + symbol, known)
+        if industry and noncompany:
+            continue
         name = preferred_name(market, hk_names.get(str(int(symbol.split('.')[0]))) if market == 'HK' else None,
                               fields['description'], known.get('name'))
         item = {"target": market + ":" + symbol, "symbol": symbol, "market": market, "name": name,
                 "sector": fields["sector"], "industry": fields["industry"], "currency": fields["currency"],
-                "asset_type": "stock" if common else "fund" if fields["type"] == "fund" else "other", "source": "TradingView", "observed_at": now,
+                "asset_type": "reverse_repo" if symbol == "204007.SS" and market == "CN" else "fund" if noncompany or fields["type"] == "fund" else "stock" if common else "other", "source": "TradingView", "observed_at": now,
                 "source_url": "https://www.tradingview.com/symbols/" + row["s"].replace(":", "-") + "/financials-overview/"}
         for dest, source, basis, currency in [
             ("market_cap", "market_cap_basic", "来源当前总市值", currencies[market]),
@@ -331,6 +394,13 @@ class PortfolioResearch:
         self.performance_busy, self.performance_thread = False, None
         rows = self.ledger.inputs(self.kind("portfolio_research"), limit=1)["items"]
         self.data = rows[0]["payload"] if rows else {"histories": {}, "events": [], "peers": [], "posts": [], "attention": [], "errors": []}
+        statuses = self.ledger.inputs(self.kind("portfolio_company_status"), limit=1)["items"]
+        self.company_status = copy.deepcopy(statuses[0]["payload"] if statuses else self.data.get("company_status", {}))
+        for row in self.company_status.values():
+            if row.get("state") in {"refreshing", "queued"}:
+                row.update(state="error", attempted_at=None, error="上次采集中断，将自动重试")
+        self._company_queue, self._company_worker_running, self._closing = [], False, False
+        self.collecting_target = None
         performance = self.ledger.inputs(self.kind("portfolio_performance"), limit=1)["items"]
         self.performance = performance[0]["payload"] if performance else {"histories": {}, "errors": []}
         self.performances = {self.performance["year"]: self.performance} if "year" in self.performance else {}
@@ -340,29 +410,100 @@ class PortfolioResearch:
     def kind(self, name):
         return name if self.portfolio_id == "default" else name + ":" + self.portfolio_id
 
-    def snapshot(self, year=None):
+    def snapshot(self, year=None, *, target=None):
         with self.lock:
             data = copy.deepcopy(self.data)
             data.update(busy=self.busy, error=self.error)
             performance = self.performance if year is None or self.performance.get("year") == year else self.performances.get(year, {"year": year, "histories": {}, "errors": []})
             data["performance"] = {**copy.deepcopy(performance), "busy": self.performance_busy}
             for field in ("histories", "funds"):
-                for target, row in self.analysis.get(field, {}).items():
-                    old = data.setdefault(field, {}).get(target, {})
+                for history_target, row in self.analysis.get(field, {}).items():
+                    old = data.setdefault(field, {}).get(history_target, {})
                     if (row.get("observed_at") or row.get("as_of") or "") >= (old.get("observed_at") or old.get("as_of") or ""):
-                        data[field][target] = copy.deepcopy(row)
+                        data[field][history_target] = copy.deepcopy(row)
             data["analysis_updated_at"] = self.analysis.get("observed_at")
             data["analysis_errors"] = list(self.analysis.get("errors", []))
+            data["requested_target"] = self.company_target(target)
+            data["collecting_target"] = self.collecting_target
+            data["company_status"] = copy.deepcopy(self.company_status)
         data["portfolio_id"] = self.portfolio_id
         data["imports"] = [r["payload"] for r in self.ledger.inputs(self.kind("portfolio_research_import"), limit=50)["items"]]
         data["records"] = [r["payload"] for r in self.ledger.inputs(self.kind("portfolio_event_record"), limit=200)["items"]]
         sampler = getattr(getattr(self.app, "social_monitor", None), "attention_sampler", None)
-        if sampler:
-            live = sampler.snapshot(data.get("target", "US:AAPL"))
+        if sampler and data["requested_target"]:
+            live = sampler.snapshot(data["requested_target"])
             platforms = {r["platform"] for r in live["rows"]}
             data["attention"] = [r for r in data.get("attention", []) if r.get("platform") not in platforms] + live.pop("rows")
             data["attention_sampling"] = live
         return data
+
+    def company_target(self, target=None):
+        if target is not None:
+            return ":".join(normalize_target(target))
+        from .portfolio_book import get_portfolio
+        store = getattr(self.app, "config_store", None)
+        positions = get_portfolio(store.read(), self.portfolio_id).get("positions", []) if store else []
+        held = {":".join(normalize(row["market"], row["symbol"])) for row in positions}
+        if self.data.get("target") in held:
+            return self.data["target"]
+        for row in positions:
+            key = ":".join(normalize(row["market"], row["symbol"]))
+            if not _company_exclusion(key, row):
+                return key
+        return None
+
+    def ensure_company(self, target=None, *, now=None):
+        target = self.company_target(target)
+        if target is None:
+            return False
+        now = now or datetime.now(timezone.utc)
+        with self.lock:
+            if self._closing or target == self.collecting_target or target in self._company_queue:
+                return False
+            reason = _company_exclusion(target, next((r for r in self.data.get("peers", []) if r["target"] == target), None))
+            if reason:
+                self.company_status[target] = {"state": "unsupported", "error": reason, "peer_count": 0}
+                return False
+            previous = self.company_status.get(target, {})
+            stamp = previous.get("attempted_at") if previous.get("state") == "error" else previous.get("observed_at")
+            try:
+                age = (now - datetime.fromisoformat(stamp or "")).total_seconds()
+            except (TypeError, ValueError):
+                age = float("inf")
+            interval = 300 if previous.get("state") == "error" else 21600
+            rows = self.data.get("peers", [])
+            own = next((r for r in rows if r["target"] == target and r.get("asset_type") == "stock" and r.get("industry")), None)
+            cached = own is not None and (previous.get("peer_count") == 0 or any(
+                r["target"] != target and r.get("asset_type") == "stock" and r.get("industry") == own["industry"] and r.get("market") == own.get("market") for r in rows))
+            if 0 <= age < interval and (previous.get("state") == "error" or cached and previous.get("state") == "ready"):
+                return False
+        return self.refresh(target)
+
+    def _remember_company_status(self, target, *, error=None, peer_count=0, unsupported=False, coverage_reason=None):
+        now = datetime.now(timezone.utc).isoformat()
+        with self.lock:
+            previous = self.company_status.get(target, {})
+            self.company_status[target] = {**previous, "state": "unsupported" if unsupported else "error" if error else "ready",
+                                           "attempted_at": now, "error": error, "peer_count": peer_count, "coverage_reason": coverage_reason}
+            if not error:
+                self.company_status[target]["observed_at"] = now
+            self.company_status = dict(sorted(self.company_status.items(), key=lambda item: item[1].get("attempted_at") or "")[-200:])
+            self.ledger.observe(self.kind("portfolio_company_status"), "workspace", copy.deepcopy(self.company_status))
+
+    def _run_company_queue(self):
+        while True:
+            with self.lock:
+                if not self._company_queue or self._closing:
+                    self._company_worker_running = self.busy = False
+                    self.collecting_target = None
+                    return
+                target = self._company_queue.pop(0)
+                self.collecting_target = target
+                self.company_status[target].update(state="refreshing", attempted_at=datetime.now(timezone.utc).isoformat())
+            try:
+                self._collect(target)
+            except Exception as exc:
+                self._remember_company_status(target, error=str(exc))
 
     def ensure_analysis(self, year=None, *, now=None):
         """Fetch missing/stale inputs; quotes and quantities are recalculated locally by the view."""
@@ -495,11 +636,21 @@ class PortfolioResearch:
         market, symbol = normalize_target(target)
         target = market + ":" + symbol
         with self.lock:
-            if self.busy:
+            if self._closing or target == self.collecting_target or target in self._company_queue:
                 return False
+            reason = _company_exclusion(target, next((r for r in self.data.get("peers", []) if r["target"] == target), None))
+            if reason:
+                self._remember_company_status(target, error=reason, unsupported=True)
+                return False
+            if len(self._company_queue) >= 60:
+                raise ValueError("研究更新队列已满，请稍后重试")
+            self._company_queue.append(target)
+            self.company_status[target] = {**self.company_status.get(target, {}), "state": "queued", "error": None}
             self.busy, self.error = True, None
-            self.thread = threading.Thread(target=self._collect, args=(target,), daemon=True, name="portfolio-research")
-            self.thread.start()
+            if not self._company_worker_running:
+                self._company_worker_running = True
+                self.thread = threading.Thread(target=self._run_company_queue, daemon=True, name="portfolio-research")
+                self.thread.start()
         return True
 
     def _collect(self, target):
@@ -513,36 +664,41 @@ class PortfolioResearch:
             targets = list(dict.fromkeys([target] + [":".join(normalize(r["market"], r["symbol"])) for r in positions]))
             if len(targets) > 60:
                 raise ValueError("单次组合历史分析最多60个标的；当前持仓超过上限，未截断组合结果")
-            directory = self.app.earnings_calendar.query(days="all", scope="all", include_unknown=True, limit=10000)
+            errors, company_errors = [], []
+            try:
+                directory = self.app.earnings_calendar.query(days="all", scope="all", include_unknown=True, limit=10000)
+            except (ValueError, OSError, RuntimeError) as exc:
+                directory = {"items": [], "runtime": {}}
+                errors.append("财报日历未更新：" + str(exc))
             rows = directory["items"] or catalog()
-            own = next((r for r in rows if "US:" + r["symbol"] == target), None)
-            errors = []
+            unsupported, coverage_reason = False, None
             try:
                 market, symbol = target.split(":", 1)
-                if market == "US":
-                    identity = own or cached_identity(market, symbol)
-                    primary = fetch_peers([identity]) if identity and identity.get("exchange") else []
-                    metrics = primary
-                    if primary and primary[0].get("asset_type") == "stock" and primary[0].get("industry"):
-                        try:
-                            metrics += [r for r in fetch_peers([], market, primary[0]["industry"]) if r["target"] != target]
-                        except (ValueError, OSError) as exc:
-                            errors.append("同行候选未更新，保留当前公司资料：" + str(exc))
-                elif market in {"CN", "HK", "KR"}:
-                    exchange = {"CN": {"SS":"SSE", "SZ":"SZSE", "BJ":"BSE"}.get(symbol[-2:]), "HK":"HKEX", "KR":"KRX"}[market]
-                    provider_symbol = str(int(symbol.split(".")[0])) if market == "HK" else symbol.split(".")[0]
-                    primary = fetch_peers([{"provider_ticker": exchange + ":" + provider_symbol}], market)
-                    metrics = primary
-                    if primary and primary[0].get("asset_type") == "stock" and primary[0].get("industry"):
-                        try:
-                            metrics += [r for r in fetch_peers([], market, primary[0]["industry"]) if r["target"] != target]
-                        except (ValueError, OSError) as exc:
-                            errors.append("同行候选未更新，保留当前公司资料：" + str(exc))
+                metrics = fetch_peers(_peer_identities(market, symbol, rows), market)
+                primary = next((r for r in metrics if r.get("target") == target), None)
+                if not primary:
+                    company_errors.append("未取得当前公司的可核验资料，来源返回空结果；将自动重试。")
+                elif primary.get("asset_type") not in {None, "stock"}:
+                    unsupported = True
+                    company_errors.append("该标的不是普通公司股票，不适用公司同行排名。")
+                elif not primary.get("industry"):
+                    company_errors.append("当前公司细分行业未取得，暂不能选择可比同行；将自动重试。")
                 else:
-                    metrics = []
+                    if primary.get("asset_type") == "stock":
+                        try:
+                            universe = fetch_peers([], market, primary["industry"])
+                            candidates = [r for r in universe if r["target"] != target]
+                            metrics += candidates
+                            if not candidates and any(r["target"] == target for r in universe):
+                                coverage_reason = "同市场、同细分行业的公开目录仅有当前公司，暂无可比同行。"
+                            elif not candidates:
+                                company_errors.append("来源未返回同市场、同细分行业的普通股候选；将自动重试。")
+                        except (ValueError, OSError) as exc:
+                            company_errors.append("同行候选未更新，保留当前公司资料：" + str(exc))
             except (ValueError, OSError) as exc:
                 metrics = []
-                errors.append("同行指标未更新：" + str(exc))
+                company_errors.append("同行指标未更新：" + str(exc))
+            errors.extend(company_errors)
             # Batch the remaining holdings by market so sector coverage is not just the selected company.
             collected = {r["target"] for r in metrics}
             for held_market in ("US", "CN", "HK", "KR"):
@@ -551,24 +707,31 @@ class PortfolioResearch:
                     if identifier in collected or not identifier.startswith(held_market + ":"):
                         continue
                     _, held_symbol = identifier.split(":", 1)
-                    if held_market == "US":
-                        identity = next((r for r in rows if r["symbol"] == held_symbol and r.get("exchange")), None)
-                        if identity:
-                            identities.append(identity)
-                    else:
-                        exchange = {"CN": {"SS":"SSE", "SZ":"SZSE", "BJ":"BSE"}.get(held_symbol[-2:]), "HK":"HKEX", "KR":"KRX"}[held_market]
-                        code = str(int(held_symbol.split(".")[0])) if held_market == "HK" else held_symbol.split(".")[0]
-                        if exchange:
-                            identities.append({"provider_ticker": exchange + ":" + code})
+                    if not _company_exclusion(identifier):
+                        identities.extend(_peer_identities(held_market, held_symbol, rows))
                 if identities:
                     try:
                         metrics.extend(fetch_peers(identities, held_market))
                     except (ValueError, OSError) as exc:
                         errors.append(held_market + " 持仓行业资料未更新：" + str(exc))
+            try:
+                metrics, financial_errors = supplement_company_financials(metrics, target, now=datetime.now(timezone.utc))
+                errors.extend(financial_errors)
+                company_errors.extend(error for error in financial_errors if error.startswith(target + " "))
+            except (ValueError, OSError, RuntimeError) as exc:
+                message = target + " 财务补源未更新，保留旧来源事实：" + str(exc)
+                errors.append(message)
+                company_errors.append(message)
             fresh_targets = [r["target"] for r in metrics]
             merged = {r["target"]: r for r in self.data.get("peers", [])}
-            merged.update({r["target"]: r for r in metrics})
-            metrics = sorted(merged.values(), key=lambda r: r.get("observed_at", ""))[-120:]
+            merged.update({r["target"]: _merge_company_metrics(merged.get(r["target"], {}), r) for r in metrics})
+            for identifier, row in list(merged.items()):
+                if _company_exclusion(identifier, row) and row.get("asset_type") == "stock":
+                    merged[identifier] = {**row, "asset_type": "reverse_repo" if identifier == "CN:204007.SS" else "fund"}
+            # Retain every held/selected company's identity when peer universes grow.
+            pinned = set(targets)
+            metrics = [r for r in merged.values() if r["target"] in pinned] + sorted(
+                (r for r in merged.values() if r["target"] not in pinned), key=lambda r: r.get("observed_at", ""))[-120:]
             consensus = copy.deepcopy(self.data.get("consensus", {}))
             current = next((r for r in metrics if r["target"] == target), {})
             if target.startswith("US:") and current.get("asset_type") not in {"fund", "etf", "etn"}:
@@ -587,6 +750,15 @@ class PortfolioResearch:
             histories = copy.deepcopy(self.data.get("histories", {}))
             from .portfolio_chart import fetch_portfolio_chart
             def fetch(identifier):
+                if identifier == "CN:204007.SS":
+                    return fetch_performance_history(identifier, datetime.now(timezone.utc).year)
+                old = histories.get(identifier, {})
+                try:
+                    age = (datetime.now(timezone.utc) - datetime.fromisoformat(old.get("observed_at", ""))).total_seconds()
+                except (TypeError, ValueError):
+                    age = float("inf")
+                if 0 <= age < 1800 and len(old.get("points", [])) >= 20:
+                    return old
                 market, symbol = identifier.split(":", 1)
                 # shortcut: six-month public history; archive settled results before offering multi-year review.
                 chart = fetch_portfolio_chart(market, symbol, "6m", mode="daily", timeout_seconds=8)
@@ -646,12 +818,18 @@ class PortfolioResearch:
             self.ledger.observe(self.kind("portfolio_research"), "workspace", data)
             with self.lock:
                 self.data = data
+            own = next((row for row in metrics if row["target"] == target), {})
+            peer_count = sum(row["target"] != target and row.get("market") == own.get("market")
+                             and row.get("industry") == own.get("industry") and row.get("asset_type") == "stock" for row in metrics) if own.get("industry") else 0
+            self._remember_company_status(target, error="；".join(company_errors) or None, peer_count=peer_count, unsupported=unsupported, coverage_reason=coverage_reason)
         except Exception as exc:
             with self.lock:
                 self.error = str(exc)
+            self._remember_company_status(target, error=str(exc))
         finally:
             with self.lock:
-                self.busy = False
+                if not self._company_worker_running:
+                    self.busy = False
 
     def import_data(self, value):
         if not isinstance(value, dict) or len(json.dumps(value, ensure_ascii=False)) > 500000:
@@ -805,6 +983,8 @@ class PortfolioResearch:
         return row
 
     def shutdown(self):
+        with self.lock:
+            self._closing = True
         if self.thread and self.thread.is_alive():
             self.thread.join(timeout=2)
         if self.performance_thread and self.performance_thread.is_alive():

@@ -1816,7 +1816,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 year = int(query["year"][0]) if "year" in query else None
                 if year is not None:
                     research.ensure_analysis(year)
-                self._send_json(research.snapshot(year))
+                target = research.company_target(query.get("target", [None])[0])
+                research.ensure_company(target)
+                self._send_json(research.snapshot(year, target=target))
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return

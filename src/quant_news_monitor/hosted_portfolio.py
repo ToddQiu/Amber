@@ -66,8 +66,8 @@ class _BookResearch:
     def __getattr__(self, name):
         return getattr(self.research, name)
 
-    def snapshot(self, year=None):
-        data = self.research.snapshot(year)
+    def snapshot(self, year=None, *, target=None):
+        data = self.research.snapshot(year, **({'target': target} if target is not None else {}))
         # The desktop analysis snapshot embeds workspace-wide news and ETF disclosure feeds.
         targets = self.state.targets()
         data["funds"] = self.state.visible_funds(data.get("funds", {}), targets)

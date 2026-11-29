@@ -36,6 +36,17 @@ class PeerEngineSourceTests(unittest.TestCase):
         self.assertIsNone(row['roe'])
         self.assertEqual(row['asset_type'], 'fund')
 
+    def test_china_reit_fund_codes_override_provider_common_stock_classification(self):
+        for code, exchange in [('508060','SSE'), ('180601','SZSE')]:
+            payload=self.payload(name=code,description='中国基础设施REIT',currency='CNY',industry='Real Estate Investment Trusts')
+            payload['data'][0]['s']=exchange+':'+code
+            def response():return io.BytesIO(json.dumps(payload).encode())
+            with patch('quant_news_monitor.portfolio_research.urlopen',side_effect=lambda *a,**k:response()):
+                own=fetch_peers([{'provider_ticker':exchange+':'+code}], 'CN')
+                peers=fetch_peers([], 'CN', 'Real Estate Investment Trusts')
+            self.assertEqual(own[0]['asset_type'],'fund')
+            self.assertEqual(peers,[])
+
     def test_dividend_yield_and_payout_are_independent_source_fields(self):
         row = self.fetch(dividends_yield_current=3, dividend_payout_ratio_ttm=30)[0]
         self.assertEqual(row['dividend_yield']['value'], 3)

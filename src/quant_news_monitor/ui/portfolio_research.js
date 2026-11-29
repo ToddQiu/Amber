@@ -12,6 +12,7 @@
   const table=(heads,rows)=>`<div class="pr-scroll"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(r=>`<tr>${r.map(v=>`<td>${v}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${heads.length}">缺少可用样本</td></tr>`}</tbody></table></div>`;
   const source=row=>row?.source_url&&/^https:\/\//.test(row.source_url)?`<a href="${esc(row.source_url)}" target="_blank" rel="noopener noreferrer">${esc(row.source||'原始资料')}</a>`:'来源待补充';
   let data={histories:{},events:[],peers:[],imports:[],records:[]}, portfolio={},target='US:AAPL',poll=null,loadSequence=0;
+  let targetReady=false,companyLoading=false,companyError='';
   let holdingNames=new Map();
   const holdingLabel=id=>`<span title="${esc(id)}">${esc(holdingNames.get(id)||id)}</span>`;
   let riskBasis='total',riskWindow=60,researchTab='events',valuationTarget='',valuationResult=null;
@@ -22,7 +23,11 @@
     return `<section id="pr-event-linkage" class="pr-report" aria-label="过去7日与未来14日事件联动"><h4>${esc(name)} · 过去7日与未来14日事件联动</h4><p>${esc(model.window)}</p><div class="pr-summary"><span>7个交易日变化<strong>${pct(model.past.return7)}</strong></span><span>基准 · ${esc(benchmark)}<strong>${pct(model.benchmark?.return7)}</strong></span><span>相对基准差值<strong>${n(model.excess7)} 个百分点</strong></span><span>近7日 / 前期均量<strong>${n(model.past.volumeRatio)} 倍</strong></span></div><p class="pr-muted">${esc(model.past.source)} · ${esc(model.past.from?.slice(0,10)||'--')} 至 ${esc(model.past.to?.slice(0,10)||'--')} · ${esc(model.past.basis)}。仅日期与复权口径一致才比较基准；不代表风险调整后超额收益。</p><details><summary>价格路径与计算口径</summary>${table(['日期','收盘 / 来源口径','单日变化','累计变化','基准累计'],model.path.map(p=>[p.date,n(p.close,4),pct(p.change),pct(p.cumulative),pct(p.benchmark)]))}<p>${esc(model.method)}</p></details><p>价格窗口内取得 ${model.relatedCount} 条公司相关样本，未逐条核验事件关联的新闻不计作事件证据。</p>${model.links.map(link=>`<article class="pr-report-row"><h5>${esc(link.event.title)}</h5><p><b>${esc(link.event.date)} · ${link.days===0?'今天':link.days+'日后'} · ${esc(link.status)}</b></p><p>${link.sources.map(e=>source(e)+' · 快照 '+esc(when(e.data_as_of||e.observed_at))).join('<br>')}</p><p><b>事实：</b>${esc(link.facts)}</p><p><b>解释（待验证）：</b>${esc(link.interpretation)}</p><p><b>预期基准：</b>${esc(link.expected)}</p><p>${esc(link.chronology)} ${esc(link.receipt)}</p><details><summary>事件证据与缺项 · ${link.evidenceCount} 条匹配</summary>${link.evidence.map(p=>`<p>${source(p)} · ${esc(p.title||'原文')}<br>公开 ${esc(when(p.published_at))} · ${esc(p.timing)}<br>采到 ${esc(when(p.observed_at||p.collected_at))} · ${esc(p.receipt)}</p>`).join('')||'<p>没有直接匹配的新闻，不把公司泛新闻当作事件证据。</p>'}<ul>${link.gaps.map(g=>`<li>${esc(g)}</li>`).join('')}</ul><p><b>成立条件：</b>${esc(link.confirmation)}</p><p><b>失效条件：</b>${esc(link.invalidation)}</p></details><button type="button" class="secondary-button" data-event-draft="${esc(link.key)}" ${link.canDraft?'':'disabled'}>将此事件带入研究草稿</button></article>`).join('')||'<p>未取得未来14日事件，不代表没有事件。可更新研究数据或导入带日期与来源的公告。</p>'}<p class="pr-muted">${esc(model.risk)}</p></section>`;
   }
   const metricLabels={market_cap:'市值',pe:'市盈率 PE',ps:'市销率 PS',net_margin:'净利率 %',dividend_yield:'股息率 %',leverage:'债务/权益',volatility:'波动率 %',net_income:'净利润',pb:'市净率 PB',roe:'净资产收益率 %',npl:'不良贷款率 %',revenue_growth:'收入增长 %',fcf_margin:'自由现金流率 %',retention:'留存率 %'};
-  function peerRanking(engine) {
+  function peerRanking(engine,company={}) {
+    if(company.unsupported||!engine.candidates.length){
+      const message=company.message||engine.note;
+      return `<section id="pr-peer-ranking" class="pr-report" aria-label="同行研究状态"><h4>${company.unsupported?'标的研究':'同行研究评分'}</h4><p role="status">${esc(message)}</p>${company.observed_at?`<p class="pr-muted">最近资料 ${esc(when(company.observed_at))}</p>`:''}</section>`;
+    }
     const signed=x=>(x>0?'+':'')+n(x);
     const ranking=table(['候选内排名 / 公司','相对研究分','证据覆盖','判断边界'],engine.candidates.map(r=>[
       `${r.rank??'未排序'} · ${esc(r.name)}<br>${esc(r.target)}`,
@@ -184,11 +189,11 @@
     document.getElementById('pr-performance-refresh').disabled=!!packet.busy;
     document.getElementById('pr-performance-year').disabled=!!packet.busy;
     document.getElementById('pr-source-time').textContent=`本地公式计算 · 持仓估值 ${when(portfolio.runtime?.updated_at)} · 历史采集 ${selected?when(packet.observed_at):'等待采集'}`;
-    document.getElementById('pr-performance-status').textContent=packet.busy?'正在自动更新分析…':!(portfolio.positions||[]).length?'添加持仓后自动计算':selected?'':'正在准备本年度分析…';
+    document.getElementById('pr-performance-status').textContent=!(portfolio.positions||[]).length?'添加持仓后自动计算':packet.busy?'正在自动更新分析…':packet.stale?'持仓已变化，正在更新对应分析…':selected?'':'正在准备本年度分析…';
     const issues=selected?[...model.issues,...(packet.errors||[]),...(data.analysis_errors||[])]:[];
     document.getElementById('pr-data-issues').textContent=issues.join('\n');
     const issueButton=document.getElementById('pr-data-status-button');issueButton.hidden=!issues.length;issueButton.textContent=`数据缺项 ${issues.length} · 查看`;
-    issueButton.parentElement.hidden=!packet.busy&&selected&&!issues.length;
+    issueButton.parentElement.hidden=!packet.busy&&!packet.stale&&selected&&!issues.length;
   }
   function allocations() {
     renderPerformance();
@@ -222,19 +227,22 @@
     const model=C.eventStudy(data.histories?.[target],combined('events'),target,Date.now(),data.histories?.[benchmark],data.posts||[]);eventModel=model;
     const own=(portfolio.positions||[]).find(p=>p.market+':'+p.symbol===target);
     const metrics=C.researchMetrics(combined('peers'),data.histories);
-    const profile=C.peerProfile(metrics.find(r=>r.target===target)?.industry||own?.industry),peerRows=C.peers(target,metrics),metric=(row,key)=>row[key]?`${n(row[key].value)}<br><small>${esc(row[key].basis)}<br>${esc(row[key].as_of?.slice(0,10))} · ${esc(({percent:'%',ratio:'倍',unverified:'单位待核验'})[row[key].currency]||row[key].currency)}<br>${esc(row[key].period?'报告期 '+row[key].period:'报告期未取得')}</small>`:'未取得';
+    const company=companyReadiness(metrics);
+    const profile=C.peerProfile(metrics.find(r=>r.target===target)?.industry||own?.industry),peerRows=C.peers(target,metrics),metric=(row,key)=>row[key]?`${n(row[key].value)}<br><small>${esc(row[key].basis)}<br>${esc(row[key].as_of?.slice(0,10))} · ${esc(({percent:'%',ratio:'倍',unverified:'单位待核验'})[row[key].currency]||row[key].currency)}<br>${esc(row[key].period?'报告期 '+row[key].period:'报告期未取得')}${row[key].source_url?'<br>'+source(row[key]):''}</small>`:'未取得';
     document.getElementById('pr-holdings').innerHTML=(portfolio.positions||[]).map(p=>`<option value="${esc(p.market+':'+p.symbol)}">${esc(p.name)}</option>`).join('');
     const form=document.getElementById('pr-freeze');if(!form.elements.author.value)form.elements.author.value=portfolio.account?.owner||'';
     if(!form.dataset.dirty)form.elements.benchmark.value=benchmark;
-    document.getElementById('pr-status').textContent=(data.busy?'正在分批采集；已保留上次结果。':'资料采集于 '+when(data.observed_at))+' '+(data.coverage||'');
-    document.getElementById('pr-refresh').disabled=!!data.busy;
+    document.getElementById('pr-status').textContent=company.message;
+    document.getElementById('pr-refresh').disabled=companyLoading||data.company_status?.[target]?.state==='refreshing';
+    document.getElementById('pr-earnings').closest('section').hidden=company.unsupported;
+    if(company.unsupported){document.getElementById('pr-results').innerHTML=peerRanking(C.peerAnalysis(target,metrics),company);renderReview();return;}
     const related=C.dedupePosts(data.posts||[]).filter(r=>r.targets.includes(target));
     document.getElementById('pr-results').innerHTML=`<h4>同行比较 · ${esc(profile.name)}</h4>${table(['公司',...profile.metrics.map(k=>metricLabels[k]),'来源'],[...metrics.filter(r=>r.target===target),...peerRows].map(r=>[esc(r.name)+'<br>'+esc(r.target),...profile.metrics.map(k=>metric(r,k)),source(r)]))}<p class="pr-muted">${esc(profile.note)} 行情快照日期不等于财报报告期。股息率不是派息率；缺项保留，不自动推荐买入。</p><h4>相关原文 · 去重后 ${related.length} 条</h4>${related.slice(0,8).map(r=>`<p>${source({...r,source_url:r.url})} · ${esc(r.published_at||'时间未知')}<br>${esc(r.title||r.excerpt||'')}</p>`).join('')||'<p>尚无可归属到该证券的公开样本。</p>'}`;
     lag();
     document.getElementById('pr-results').insertAdjacentHTML('beforeend',`<details><summary>可比差异 · 仅供复核</summary>${peerRows.map(r=>`<p><b>${esc(r.name)}</b>：${r.comparison.map(c=>esc(metricLabels[c.metric]+' '+(c.delta==null?'不可比':c.delta===0?'与当前标的一致':(c.delta>0?'高于':'低于')+'当前标的 '+n(Math.abs(c.delta))))).join('；')}。</p>`).join('')||'<p>当前没有同口径的同行差异结果。</p>'}</details>`);
     const candidates=C.peerInsights(target,metrics,portfolio.positions||[],{...portfolio.account,cash_base:portfolio.summary?.cash_base,receivable_base:portfolio.summary?.receivable_base,payable_base:portfolio.summary?.payable_base});
     document.getElementById('pr-results').insertAdjacentHTML('afterbegin',`<section class="pr-report"><h4>关联分析 · 为什么值得比较</h4>${candidates.map(r=>`<article class="pr-report-row"><h5>${esc(r.name)} · ${esc(r.status)}</h5><p>${esc(r.conclusion)}</p>${[['相对优势',r.advantages],['反向证据',r.tradeoffs],['规模与背景',r.context],['待补资料',r.unknown]].map(([label,items])=>`<p><b>${label}：</b>${items.length?items.map(esc).join('；'):'当前同口径样本未发现，不代表不存在。'}</p>`).join('')}<p><b>组合影响：</b>${esc(r.impact)}</p><p><b>还要验证：</b>${esc(r.checks)}</p><p class="pr-muted">${esc(r.note)} ${source(r)}</p><button class="secondary-button" data-research-target="${esc(r.target)}">研究 ${esc(r.name)}</button></article>`).join('')||'<p>尚无同市场、同细分行业可比资料。更新研究数据后显示实际候选，不预设哪家公司更好。</p>'}</section>`);
-    document.getElementById('pr-results').insertAdjacentHTML('afterbegin',peerRanking(C.peerAnalysis(target,metrics))+dividendSection([...metrics.filter(r=>r.target===target),...peerRows]));
+    document.getElementById('pr-results').insertAdjacentHTML('afterbegin',peerRanking(C.peerAnalysis(target,metrics),company)+dividendSection([...metrics.filter(r=>r.target===target),...peerRows]));
     document.getElementById('pr-results').insertAdjacentHTML('afterbegin',eventSection(model,benchmark,own?.name||metrics.find(r=>r.target===target)?.name||target));
     renderOutlook();renderReview();
   }
@@ -274,7 +282,7 @@
   document.getElementById('pr-valuation').onsubmit=e=>{e.preventDefault();calculateValuation();};
   document.getElementById('pr-valuation').oninput=()=>{calculateValuation(false);try{localStorage.setItem(valuationKey(),JSON.stringify(Object.fromEntries(new FormData(document.getElementById('pr-valuation')))));}catch(_){document.getElementById('pr-valuation-error').textContent='假设草稿未能保存；请导出研究备份。';}};
   document.getElementById('pr-use-valuation').onclick=()=>{if(!valuationResult)return;const form=document.getElementById('pr-freeze'),text=`${target}：${valuationResult.note}`;if((form.elements.expectation.value+'\n'+text).length>2000){error('预期基准草稿已接近长度上限，请先精简已有内容。');return;}form.elements.expectation.value=[form.elements.expectation.value,text].filter(Boolean).join('\n');saveDraft();selectTab('review');form.elements.expectation.focus();};
-  async function openTarget(event){const button=event.target.closest('[data-research-target]');if(!button)return;if(data.busy){error('当前研究数据仍在更新，完成后可切换公司重新采集。');selectCompanyResearch('peers');research.scrollIntoView({block:'start'});return;}target=button.dataset.researchTarget;document.getElementById('pr-target').value=target;selectCompanyResearch('peers');selectTab('events');render();research.scrollIntoView({block:'start'});document.getElementById('pr-refresh').click();}
+  async function openTarget(event){const button=event.target.closest('[data-research-target]');if(!button)return;chooseTarget(button.dataset.researchTarget);selectCompanyResearch('peers');selectTab('events');research.scrollIntoView({block:'start'});}
   document.getElementById('pr-account').addEventListener('click', event => { if(event.target.closest('[data-edit-cash]')) openPortfolioCash(); });
   assets.addEventListener('click',openTarget);research.addEventListener('click',openTarget);
   function renderReview(){
@@ -304,17 +312,42 @@
       if(selected===portfolioContext.id)document.getElementById('pr-heat-status').textContent='已保存两份带版本、样本、费用与信号的回测快照，可在回测系统重现。';
     }catch(e){if(selected===portfolioContext.id)document.getElementById('pr-heat-status').textContent=`已保存 ${saved} 份；`+e.message;}finally{if(selected===portfolioContext.id)this.disabled=false;}
   };
+  function companyReadiness(rows=[]){
+    const status=data.company_status?.[target]||{},own=rows.find(row=>row.target===target),holding=(portfolio.positions||[]).find(row=>row.market+':'+row.symbol===target);
+    const unsupported=status.state==='unsupported'||target.startsWith('FUND:')||target==='CN:204007.SS'||['etf','etn','fund','reverse_repo'].includes(String(own?.asset_type||holding?.asset_type||'').toLowerCase());
+    const observed_at=status.observed_at||own?.observed_at;
+    let message;
+    if(!target&&!companyLoading)message='添加持仓后自动采集公司资料，也可输入标的进行研究。';
+    else if(unsupported)message=status.error||(target==='CN:204007.SS'?'GC007 为国债逆回购，按本金及利率研究，不适用公司同行排名。':'本标的是基金或 ETF，适用基金与底层持仓分析，不进入公司同行排名。');
+    else if(!targetReady||companyLoading&&!own)message='正在读取公司资料并自动补齐同行数据…';
+    else if(status.state==='queued')message='已安排自动更新，正在等待本轮采集完成；现有资料继续保留。';
+    else if(status.state==='refreshing')message='正在自动更新公司与同行资料；现有资料继续保留。';
+    else if(companyError||status.state==='error')message=(companyError||status.error||'公司资料尚未取得')+'；将自动重试'+(own?'，当前显示上次资料。':'。');
+    else if(status.coverage_reason)message=status.coverage_reason+(observed_at?' · 资料 '+when(observed_at):'');
+    else if(own)message='公司资料 '+when(observed_at)+' · 自动更新';
+    else message='尚未取得该公司的可比资料，正在自动补采。';
+    return {unsupported,observed_at,message};
+  }
+  const targetStorageKey=()=>`stock.company-target.${document.documentElement?.dataset?.hostedUser||'local'}.${portfolioContext.id}`;
+  function rememberTarget(){try{localStorage.setItem(targetStorageKey(),target);}catch(_){}}
+  function restoreTarget(){try{const saved=localStorage.getItem(targetStorageKey());if(/^(US|CN|HK|KR|FUND):[A-Z0-9.^=-]+$/.test(saved||'')){target=saved;targetReady=true;document.getElementById('pr-target').value=target;}}catch(_){}}
+  function chooseTarget(value){target=String(value||'').trim().toUpperCase();targetReady=true;companyError='';document.getElementById('pr-target').value=target;rememberTarget();render();load();}
   async function load(){
-    const selected=portfolioContext.id,year=performanceYear,sequence=++loadSequence;
+    const selected=portfolioContext.id,year=performanceYear,requested=targetReady?target:null,sequence=++loadSequence;
     clearTimeout(poll);
+    companyLoading=true;
     try{
-      const result=await api('/api/portfolio/research?year='+year);
-      if(selected!==portfolioContext.id||year!==performanceYear||sequence!==loadSequence)return;
-      data=result;render();error([data.error,...(data.errors||[])].filter(Boolean).join('\n'));
-    }catch(e){if(selected===portfolioContext.id&&year===performanceYear&&sequence===loadSequence)error(e.message);}
+      const result=await api('/api/portfolio/research?year='+year+(requested?'&target='+encodeURIComponent(requested):''));
+      if(selected!==portfolioContext.id||year!==performanceYear||sequence!==loadSequence||requested!==null&&requested!==target)return;
+      if(!targetReady){
+        target=result.requested_target||(portfolio.positions||[]).filter(row=>row.asset_type==='stock').map(row=>row.market+':'+row.symbol)[0]||'';
+        targetReady=Boolean(target);document.getElementById('pr-target').value=target;if(targetReady)rememberTarget();
+      }
+      data=result;companyLoading=false;companyError='';render();error([data.error,...(data.errors||[])].filter(Boolean).join('\n'));
+    }catch(e){if(selected===portfolioContext.id&&year===performanceYear&&sequence===loadSequence&&(requested===null||requested===target)){companyLoading=false;companyError=e.message;render();error(e.message);}}
     finally{
-      if(selected===portfolioContext.id&&year===performanceYear&&sequence===loadSequence)
-        poll=setTimeout(load,document.hidden?60000:data.busy||data.performance?.busy?2000:30000);
+      if(selected===portfolioContext.id&&year===performanceYear&&sequence===loadSequence&&(requested===null||requested===target))
+        poll=setTimeout(load,document.hidden?60000:data.busy||data.performance?.busy||['refreshing','queued'].includes(data.company_status?.[target]?.state)?2000:30000);
     }
   }
   function renderExposure(){
@@ -332,7 +365,9 @@
     setPortfolio(value);
     allocations();
     research.querySelector('h3').textContent=(portfolio.name||'默认组合')+' · 同行与事件研究';
-    if(!data.performance?.busy&&(portfolio.positions||[]).some(p=>!data.performance?.targets?.includes(p.market+':'+p.symbol)))load();
+    const current=[...new Set((portfolio.positions||[]).map(p=>p.market+':'+p.symbol))].sort();
+    const requested=data.performance?.current_targets||data.performance?.targets||[];
+    if(JSON.stringify(current)!==JSON.stringify([...requested].sort()))load();
   }
   document.getElementById('pr-account').addEventListener('submit',async event=>{event.preventDefault();const button=event.target.querySelector('button:not([type="button"])');button.disabled=true;
     if(state.portfolioPrincipalDirty){document.getElementById('pr-account-error').textContent='我的资产中有未保存的本金，请先保存后再修改账户口径。';button.disabled=false;return;}
@@ -345,8 +380,8 @@
       correction.innerHTML=`<h3>核验名称与原始成本</h3><p>${esc(identity.name)} · ${esc(identity.symbol)} · 报价 ${esc(identity.currency)}</p><form id="pr-correction"><input type="hidden" name="market" value="${esc(row.market)}"><input type="hidden" name="symbol" value="${esc(row.symbol)}"><div class="pr-controls">${field('原始单位成本','original_cost',row.average_cost)}${select('上方成本实际币种','cost_currency',row.currency)}${field('1原币折合报价币','cost_fx_rate','')}${field('换算率日期','cost_fx_date','','date')}</div><p class="pr-muted">异币种必须提供汇率和日期。旧名称、币种及成本会保留在校正记录中。</p><label><input name="confirmed" type="checkbox" required>我已核对原始成本，确认这次校正</label><p data-correction-error role="alert" class="pr-warning"></p><div class="pr-controls"><button class="primary-button">确认校正</button><button type="button" data-close-correction class="secondary-button">取消</button></div></form>`;
       correction.querySelector('[data-close-correction]').onclick=()=>correction.close();correction.querySelector('form').onsubmit=async e=>{e.preventDefault();try{const values=Object.fromEntries(new FormData(e.target));await api('/api/portfolio/identity',{method:'POST',body:{...values,confirmed:values.confirmed==='on'}});correction.close();await refreshDashboard();}catch(error){correction.querySelector('[data-correction-error]').textContent=error.message;}};correction.showModal();
     }catch(error){document.getElementById('pr-account-error').textContent=error.message;}finally{button.disabled=false;}});
-  document.getElementById('pr-refresh').onclick=async()=>{try{target=document.getElementById('pr-target').value.trim().toUpperCase();await api('/api/portfolio/research',{method:'POST',body:{action:'refresh',target}});await load();}catch(e){error(e.message);}};
-  document.getElementById('pr-target').onchange=()=>{target=document.getElementById('pr-target').value.trim().toUpperCase();render();};
+  document.getElementById('pr-refresh').onclick=async()=>{const selected=portfolioContext.id,chosen=document.getElementById('pr-target').value.trim().toUpperCase();target=chosen;targetReady=true;rememberTarget();companyError='';companyLoading=true;render();try{await api('/api/portfolio/research',{method:'POST',body:{action:'refresh',target:chosen}});if(selected===portfolioContext.id&&chosen===target)await load();}catch(e){if(selected===portfolioContext.id&&chosen===target){companyLoading=false;companyError=e.message;render();error(e.message);}}};
+  document.getElementById('pr-target').onchange=()=>chooseTarget(document.getElementById('pr-target').value);
   document.getElementById('pr-lag').onclick=lag;
   document.getElementById('pr-import').onclick=()=>{const input=document.createElement('input');input.type='file';input.accept='.json';input.onchange=async()=>{try{const file=input.files[0];if(!file)return;if(file.size>500000)throw new Error('资料须小于500KB');const value=C.validateImport(JSON.parse(await file.text()));await api('/api/portfolio/research',{method:'POST',body:{action:'import',data:value}});await load();}catch(e){error(e.message);}};input.click();};
   document.getElementById('pr-template').onclick=()=>{const value={events:[{target:'US:AAPL',title:'请替换为已核对事件',date:'2026-11-01',status:'estimated',source_url:'https://www.apple.com/newsroom/'}],attention:[{target:'US:AAPL',platform:'新闻',date:'2026-10-22',count:1,total:100,source:'填写实际采样来源',coverage:'填写固定采样范围，示例数值须替换',source_url:'https://www.apple.com/newsroom/'}],peers:[]};const blob=new Blob([JSON.stringify(value,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='STock-research-format.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
@@ -361,7 +396,7 @@
     }catch(e){error(e.message);}
   });
   function saveDraft(){draftTarget=draftTarget||target;const form=document.getElementById('pr-freeze');form.dataset.dirty='1';try{localStorage.setItem(draftKey(),JSON.stringify({target:draftTarget,values:Object.fromEntries(new FormData(form))}));document.getElementById('pr-draft-state').textContent='草稿已保留在此设备；冻结后修订会创建新版本。作者署名不是登录认证。';}catch(_){document.getElementById('pr-draft-state').textContent='设备存储不可用，草稿未保存；请导出研究备份。';}}
-  function restoreDraft(){const form=document.getElementById('pr-freeze');try{const saved=JSON.parse(localStorage.getItem(draftKey())||'null');if(saved?.values){for(const [key,value] of Object.entries(saved.values))if(form.elements.namedItem(key)&&typeof value==='string')form.elements.namedItem(key).value=value;if(saved.target){draftTarget=saved.target;target=saved.target;document.getElementById('pr-target').value=target;}form.dataset.dirty='1';}}catch(_){error('草稿读取失败，已保留原存储；可新建独立判断。');}}
+  function restoreDraft(){const form=document.getElementById('pr-freeze');try{const saved=JSON.parse(localStorage.getItem(draftKey())||'null');if(saved?.values){for(const [key,value] of Object.entries(saved.values))if(form.elements.namedItem(key)&&typeof value==='string')form.elements.namedItem(key).value=value;if(saved.target){draftTarget=saved.target;target=saved.target;targetReady=true;document.getElementById('pr-target').value=target;}form.dataset.dirty='1';}}catch(_){error('草稿读取失败，已保留原存储；可新建独立判断。');}}
   function selectTab(id){if(!['events','propagation','review'].includes(id))return;researchTab=id;if(innerWidth<=760)document.getElementById('nav-research').open=false;research.querySelectorAll('[role="tab"]').forEach(el=>{const chosen=el.dataset.prTab===id;el.setAttribute('aria-selected',String(chosen));el.tabIndex=chosen?0:-1;document.getElementById(el.getAttribute('aria-controls')).hidden=!chosen;});}
   research.addEventListener('click',event=>{const tab=event.target.closest('[data-pr-tab]');if(tab)selectTab(tab.dataset.prTab);const button=event.target.closest('[data-revise]');if(button){const row=(data.records||[]).find(r=>r.id===button.dataset.revise);if(!row)return;const form=document.getElementById('pr-freeze');for(const el of form.elements)if(el.name&&row[el.name]!=null)el.value=row[el.name];form.elements.parent_id.value=row.id;form.elements.event_key.value=row.event_key||'';form.elements.event_date.value=row.event_date||'';draftTarget=row.target;target=row.target;document.getElementById('pr-target').value=target;saveDraft();form.scrollIntoView({block:'start'});form.elements.note.focus();}});
   research.querySelector('[role="tablist"]').addEventListener('keydown',event=>{const keys=['events','propagation','review'],index=keys.indexOf(researchTab);let next;if(event.key==='ArrowRight')next=keys[(index+1)%3];if(event.key==='ArrowLeft')next=keys[(index+2)%3];if(event.key==='Home')next=keys[0];if(event.key==='End')next=keys[2];if(next){event.preventDefault();selectTab(next);document.getElementById('pr-tab-'+next).focus();}});
@@ -385,7 +420,7 @@
   document.getElementById('position-currency').addEventListener('change',()=>{document.getElementById('position-currency').value=({US:'USD',CN:'CNY',HK:'HKD',KR:'KRW',FUND:'CNY'})[document.getElementById('position-market').value];});
   window.PortfolioResearch={update:updatePortfolio};
   if(state.dashboard){setPortfolio(state.dashboard.portfolio||{});render();}
-  window.addEventListener('portfolio-change',()=>{clearTimeout(poll);data={histories:{},events:[],peers:[],imports:[],records:[]};setPortfolio({});target='US:AAPL';draftTarget='';document.getElementById('pr-event-selection').textContent='';document.getElementById('pr-target').value=target;document.getElementById('pr-account').dataset.ready='';document.getElementById('pr-account').dataset.dirty='';document.getElementById('pr-freeze').reset();document.getElementById('pr-freeze').dataset.dirty='';restoreDraft();render();load();});
-  restoreDraft();selectTab(researchTab);
+  window.addEventListener('portfolio-change',()=>{clearTimeout(poll);data={histories:{},events:[],peers:[],imports:[],records:[]};setPortfolio({});target='US:AAPL';targetReady=false;companyLoading=false;companyError='';draftTarget='';document.getElementById('pr-event-selection').textContent='';document.getElementById('pr-target').value=target;document.getElementById('pr-account').dataset.ready='';document.getElementById('pr-account').dataset.dirty='';document.getElementById('pr-freeze').reset();document.getElementById('pr-freeze').dataset.dirty='';restoreTarget();restoreDraft();render();load();});
+  restoreTarget();restoreDraft();selectTab(researchTab);
   load();
 })();
