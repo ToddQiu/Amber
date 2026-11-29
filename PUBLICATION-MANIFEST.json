@@ -1,6 +1,6 @@
 {
   ".dockerignore": "4bee590930d7800987a7676d2d4a55791b944e4435f789887bce2fbc5f53dd7b",
-  ".github/workflows/hosted-check.yml": "10e499a5cdbcabd08b1de47b98108dc3f3b1f7aceee98586373f043cd4b60c83",
+  ".github/workflows/hosted-check.yml": "a48bbd35c9560bfeff55471f99fa1fa587d3fa3bfb70b52d79f578cd7535505e",
   ".github/workflows/windows-release.yml": "c482610e69051325794a2d80a63234cf5bdbcb8d24b2ec8d0c4d1979984b3541",
   ".gitignore": "9fd1913a3c08914a75d0cc53fd1a60df86ba656ff5ac4f0d46861ef8c633b425",
   ".nojekyll": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -594,7 +594,7 @@
   "tests/test_peer_engine.py": "48e965c3b25bde5955461d2458b908ce6720a1d8b63687e013c85f54fa845408",
   "tests/test_portable_package.cjs": "9c6433e3d8132a6d6f06f428b0713182f71545d0c2f62bd0d8de23fa705b9549",
   "tests/test_portfolio_alerts.py": "869132aadec3fc7370bb74fca49ed89f69d00a92705c628f3e855b8cbad39dec",
-  "tests/test_portfolio_analysis_export.py": "f2e35277b9512aa1439f752bd12a50d02a9bfba3e387f8c5d58174b54855ce6e",
+  "tests/test_portfolio_analysis_export.py": "5f2efe5e6a12dca95731c1a79599f7e8d6c9be699c6126611a431a50d99c1a7c",
   "tests/test_portfolio_auto_analysis.cjs": "d12a926f351a1cac25f586d17823273cb0b09e853ac1f10890b514834fb2899d",
   "tests/test_portfolio_auto_analysis.py": "071b9987e942dd774918e49b0938876b39857eef4d420ab0146f1afa290c9d0b",
   "tests/test_portfolio_books.py": "7ede231200c66e68db4dcdc1d8fa3c51952ff3d65edc520267118df6dd330c13",
