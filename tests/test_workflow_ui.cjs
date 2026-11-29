@@ -43,6 +43,7 @@ test('news retains the English headline and renders the Chinese translation belo
   assert.equal(run("newsTitle({title:'Apple shares rise',title_zh:'苹果股价上涨'})"), 'Apple shares rise');
   assert.equal(run("translationLabel({title:'Apple shares rise',title_zh:'苹果股价上涨',title_translation_status:'translated'})"), '中文译文（机器翻译）：苹果股价上涨');
   assert.equal(run("translationLabel({title:'Apple shares rise',title_translation_status:'pending'})"), '中文译文生成中');
+  assert.equal(run("translationLabel({title:'Acme reports revenue',title_translation_status:'pending',title_source_amount_zh:'750万美元'})"), '原文金额：750万美元 · 中文译文生成中');
   assert.equal(run("newsTitle({title:'Original',title_zh:null})"), 'Original');
   const node = run("appendNewsTranslation(el('h3','','Apple shares rise'),{title:'Apple shares rise',title_zh:'苹果股价上涨'})");
   assert.equal(node.textContent, 'Apple shares rise');

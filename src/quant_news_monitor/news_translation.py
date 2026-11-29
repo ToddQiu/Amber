@@ -40,6 +40,47 @@ def translation_is_safe(original: str, translated: str) -> bool:
             and not re.search(r"(.{3,16})\1{2,}", translated))
 
 
+_USD_AMOUNT = r"\$(?:\d{1,3}(?:,\d{3})+|\d{1,10})(?:\.\d{1,8})? (?:million|billion|trillion|thousand)"
+_PROJECT_QUESTION = re.compile(
+    r"(?P<question>Why|How) is (?P<issuer>[A-Z][A-Z .&'-]{0,60}?) "
+    r"\((?P<ticker>[A-Z][A-Z.\-]{0,9})\) (?:tied|linked|connected) to an? "
+    r"(?:US(?:D )?)?" + _USD_AMOUNT + r" (?P<project>[A-Z]+(?:[ -][A-Z]+){0,3}) (?:build|construction project)\?"
+    r"(?P<publisher> - [A-Z][A-Z .&'-]{0,60})?", re.I | re.ASCII,
+)
+
+
+def _source_dollar_amount(text: str, market: str) -> str | None:
+    """Extract a single, positive USD amount; never infer a missing unit or exchange rate."""
+    match = re.search(r"(?<![\w$€£¥+\-])(?P<us>US(?:D )?)?" + _USD_AMOUNT + r"\b", text, re.I)
+    if not match or (not match["us"] and market != "US"):
+        return None
+    if re.search(r"[%€£¥~≈–—]|\b(?:HKD|CAD|AUD|NZD|SGD|CNY|RMB|EUR|GBP|JPY|yen|euros?|pesos?|"
+                 r"Canadian|Australian|Singapore|Hong Kong|New Zealand|per share|price target|trades at|"
+                 r"up to|at least|about|around|could|would|forecasts?|estimated|if)\b", text, re.I):
+        return None
+    facts = numeric_facts(text)
+    if sum(facts.values()) != 1:
+        return None
+    amount, currency = next(iter(facts))
+    if currency != "USD" or amount <= 0:
+        return None
+    for factor, unit in ((10**12, "万亿"), (10**8, "亿"), (10**4, "万"), (1, "")):
+        if amount >= factor or factor == 1:
+            return format((amount / factor).normalize(), "f") + unit + "美元"
+
+
+def _source_project_question(text: str, market: str) -> str | None:
+    """Fully render the source relationship only when the entire question is accounted for."""
+    match = _PROJECT_QUESTION.fullmatch(text)
+    figure = _source_dollar_amount(text, market) if match else None
+    if not figure:
+        return None
+    project = f"一项规模为{figure}的「{match['project']}」建设项目"
+    question = f"为何与{project}有关" if match["question"].lower() == "why" else f"与{project}有何关联"
+    rendered = f"{match['issuer']}（{match['ticker']}）{question}？{match['publisher'] or ''}"
+    return rendered if translation_is_safe(text, rendered) else None
+
+
 def needs_translation(text: str) -> bool:
     chinese = len(re.findall(r"[\u3400-\u9fff]", text))
     latin = len(re.findall(r"[A-Za-z]", text))
@@ -109,7 +150,7 @@ class NewsTranslator:
                     "pending": len(self._pending), "cached": len(self._cache),
                     "engine": "本机英译中 · 机器翻译", "original_preserved": True}
 
-    def lookup(self, text: str, *, priority=0):
+    def lookup(self, text: str, *, priority=0, market=""):
         if not needs_translation(text):
             return text, "original"
         if not self.enabled:
@@ -120,6 +161,11 @@ class NewsTranslator:
         with self._lock:
             if key in self._cache:
                 return self._cache[key], "translated"
+            # A rejected model output may have lost a factor of ten or its currency.
+            # Only this fully recognized source construction can bypass the worker.
+            verified = _source_project_question(text, market)
+            if verified is not None:
+                return verified, "translated"
             if self._failed_until.get(key, 0) > time.monotonic():
                 return None, "unavailable"
             if key not in self._pending:
@@ -145,9 +191,15 @@ class NewsTranslator:
                 for field in ("title", "summary", "news_summary", "evidence_title", "text"):
                     text = item.get(field)
                     if isinstance(text, str) and text:
-                        translated, status = self.lookup(text, priority=0 if field == "title" else 10)
+                        translated, status = self.lookup(text, priority=0 if field == "title" else 10, market=item.get("market", ""))
                         item[field + "_zh"] = translated
                         item[field + "_translation_status"] = status
+                        if field == "title":
+                            item.pop("title_source_amount_zh", None)
+                            if status in {"pending", "waiting", "unavailable"}:
+                                amount = _source_dollar_amount(text, item.get("market", ""))
+                                if amount:
+                                    item["title_source_amount_zh"] = amount
 
         visit(result)
         return result

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import threading
@@ -11,7 +12,7 @@ from unittest.mock import patch
 from quant_news_monitor.config import load_config
 from quant_news_monitor.config_store import ConfigStore
 from quant_news_monitor.models import WatchItem, iso_utc, utc_now
-from quant_news_monitor.news_translation import NewsTranslator, needs_translation, translation_is_safe, is_chinese_headline
+from quant_news_monitor.news_translation import MODEL_VERSION, NewsTranslator, needs_translation, translation_is_safe, is_chinese_headline
 from quant_news_monitor.public_discussions import parse_hackernews, hackernews_queries, PublicDiscussionClient, WebSourceError
 from quant_news_monitor.social_discovery import SocialDiscoveryCatalog, parse_directory
 from quant_news_monitor.social_sentiment import SocialSentimentMonitor, normalize_post, opinion_text
@@ -118,6 +119,77 @@ class TranslationTests(unittest.TestCase):
             self.assertFalse(needs_translation("BTC 价格上涨"))
             self.assertEqual(translator.lookup("黄金上涨"), ("黄金上涨", "original"))
             self.assertEqual(translator.lookup("word " * 400), (None, "too_long"))
+
+    def test_project_questions_preserve_the_source_amount_and_relationship(self):
+        with TemporaryDirectory() as root:
+            translator = NewsTranslator(Path(root))
+            title = "Why Is Nvidia (NVDA) Tied To A $44 Billion Space AI Build?"
+            for suffix in ("", " - Yahoo Finance"):
+                original = title + suffix
+                result = translator.decorate({"title": original, "market": "US", "score": 0.12})
+                self.assertEqual(result["title_zh"], "Nvidia（NVDA）为何与一项规模为440亿美元的「Space AI」建设项目有关？" + suffix)
+                self.assertEqual(result["title_translation_status"], "translated")
+                self.assertTrue(translation_is_safe(original, result["title_zh"]))
+                self.assertFalse(translation_is_safe(original, "Nvidia为何涉及44亿的太空项目？"))
+                self.assertEqual(result["title"], original)
+                self.assertEqual(result["score"], 0.12)
+            other = "How is AMD (AMD) linked to a US$1.5 Billion Regional Wind construction project?"
+            self.assertEqual(translator.lookup(other), ("AMD（AMD）与一项规模为15亿美元的「Regional Wind」建设项目有何关联？", "translated"))
+            self.assertEqual(translator.status()["pending"], 0)
+
+    def test_single_source_amount_is_separate_from_pending_title_translation(self):
+        with TemporaryDirectory() as root:
+            translator = NewsTranslator(Path(root), translate=lambda text:
+                                        "Acme签订750万美元订单" if "order" in text else "Acme营收达到750万美元")
+            for title in ("Acme reports revenue of $7.5 million", "Acme signs an order for $7.5 million"):
+                row = translator.decorate({"title": title, "market": "US"})
+                self.assertEqual(row["title_source_amount_zh"], "750万美元")
+                self.assertEqual(row["title_translation_status"], "pending")
+                self.assertIsNone(row["title_zh"])
+            self.assertEqual(translator.status()["pending"], 2)
+            translator.start()
+            translator._jobs.join()
+            resolved = translator.decorate(row)
+            self.assertEqual(resolved["title_translation_status"], "translated")
+            self.assertNotIn("title_source_amount_zh", resolved)
+            translator.shutdown()
+
+    def test_previously_checked_project_translation_is_reused_after_restart(self):
+        with TemporaryDirectory() as root:
+            original = "Why Is Nvidia (NVDA) Tied To A $44 Billion Space AI Build?"
+            saved = "Nvidia（NVDA）与该440亿美元的太空人工智能建设项目有何关联？"
+            self.assertTrue(translation_is_safe(original, saved))
+            cache = NewsTranslator(Path(root)).path
+            with sqlite3.connect(cache) as db:
+                key = hashlib.sha256((MODEL_VERSION + original).encode()).hexdigest()
+                db.execute("INSERT INTO translations VALUES (?,?)", (key, saved))
+            db.close()
+            translator = NewsTranslator(Path(root))
+            self.assertEqual(translator.lookup(original), (saved, "translated"))
+            self.assertEqual(translator.status()["pending"], 0)
+            self.assertEqual(NewsTranslator(Path(root), enabled=False).lookup(original), (None, "disabled"))
+
+    def test_ambiguous_money_news_stays_with_the_checked_model(self):
+        with TemporaryDirectory() as root:
+            translator = NewsTranslator(Path(root), translate=lambda _: "错误译文44亿")
+            cases = (
+                "Why Is Nvidia (NVDA) Tied To A $44 Billion Space AI Build And A $5 Billion Project?",
+                "Why Is Nvidia (NVDA) Tied To A C$44 Billion Space AI Build?",
+                "Why Is Nvidia (NVDA) Tied To A $44 Billion Space AI Build With A 10% Yield?",
+                "Could Nvidia (NVDA) Win A $44 Billion Space AI Contract?",
+                "Why Is Nvidia (NVDA) Tied To A $44 Billion Space AI Build If Funding Is Approved?",
+                "Nvidia (NVDA) trades at $44 after a $7 million sale",
+            )
+            for original in cases:
+                self.assertEqual(translator.lookup(original), (None, "pending"))
+                self.assertNotIn("title_source_amount_zh", translator.decorate({"title": original, "market": "US"}))
+            self.assertNotIn("title_source_amount_zh", translator.decorate({"title": "Issuer reports $44 billion revenue", "market": "HK"}))
+            self.assertEqual(translator.decorate({"title": "Issuer reports US$44 billion revenue", "market": "HK"})["title_source_amount_zh"], "440亿美元")
+            translator.start()
+            translator._jobs.join()
+            for original in cases:
+                self.assertEqual(translator.lookup(original), (None, "unavailable"))
+            translator.shutdown()
 
     def test_bad_translation_is_not_cached_as_success(self):
         with TemporaryDirectory() as root:

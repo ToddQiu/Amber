@@ -573,8 +573,10 @@ function translationLabel(item, field = "title") {
   const chinese = (original.match(/[\u3400-\u9fff]/g) || []).length;
   if (chinese && (original.match(/[A-Za-z]/g) || []).length <= chinese * 3) return "";
   const status = item[`${field}_translation_status`];
-  return status === "disabled" ? "中文翻译未开启" : status === "too_long" ? "内容过长，暂未生成中文译文"
+  const message = status === "disabled" ? "中文翻译未开启" : status === "too_long" ? "内容过长，暂未生成中文译文"
     : status === "unavailable" ? "中文译文暂不可用，保留原文并自动重试" : "中文译文生成中";
+  const amount = item[`${field}_source_amount_zh`];
+  return amount && ["unavailable","pending","waiting"].includes(status) ? `原文金额：${amount} · ${message}` : message;
 }
 
 function appendNewsTranslation(node, item, field = "title") {
