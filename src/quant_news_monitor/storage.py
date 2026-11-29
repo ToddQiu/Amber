@@ -11,7 +11,7 @@ from typing import Callable, Iterator
 from urllib.parse import urlsplit
 
 from .models import Alert, Analysis, MarketMovement, NewsItem, canonical_news_url, iso_utc, news_event_key, parse_datetime, utc_now
-from .news_impact import explain_news_impact
+from .news_impact import explain_news_impact, first_directional_event
 from .movement_reason import REASON_VERSION, legacy_movement_reason
 
 
@@ -469,15 +469,12 @@ class NewsStore:
                     (cutoff,),
                 ).fetchall()
         grouped: dict[tuple[str, str], dict[str, object]] = {}
-        seen_events: set[str] = set()
+        counted_news = set()
+        directional_events = set()
         for row in rows:
             record = dict(row)
             event_key = record.get("event_key") or news_event_key(str(row["market"]), str(row["symbol"]),
                 str(record.get("title", "")), str(record.get("news_summary", "")), str(row["published_at"]))
-            if event_key and event_key in seen_events:
-                continue
-            if event_key:
-                seen_events.add(event_key)
             key = (str(row["market"]), str(row["symbol"]))
             group = grouped.setdefault(
                 key,
@@ -493,11 +490,13 @@ class NewsStore:
                     "latest_at": row["published_at"],
                 },
             )
-            group["news_count"] = int(group["news_count"]) + 1
+            if not event_key or (*key, event_key) not in counted_news:
+                group["news_count"] = int(group["news_count"]) + 1
+                counted_news.add((*key, event_key))
             if not _direction_eligible(_analysis_metadata(record.get("analysis_metadata"))):
                 continue
             score = float(row["score"] or 0.0)
-            if abs(score) <= 0.04:
+            if abs(score) <= 0.04 or not first_directional_event(record, directional_events):
                 continue
             age_hours = max(
                 0.0,

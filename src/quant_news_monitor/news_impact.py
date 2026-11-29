@@ -4,6 +4,18 @@ import re
 import math
 from typing import Any
 
+from .models import news_event_key
+
+
+def first_directional_event(record: dict, seen: set) -> bool:
+    """Call after evidence checks, so an unverified article cannot claim an event."""
+    market, symbol = str(record.get("market") or ""), str(record.get("symbol") or "")
+    title_key = news_event_key(market, symbol, str(record.get("title") or ""), "", str(record.get("published_at") or ""))
+    keys = {(market, symbol, key) for key in (record.get("event_key"), title_key) if key}
+    repeated = bool(keys & seen)
+    seen.update(keys)
+    return not repeated
+
 
 def price_target_revision(text: str) -> dict | None:
     """Parse an explicit old/new target pair, not the rating or the stock price."""

@@ -10,6 +10,7 @@ from .models import NewsItem, WatchItem
 AMBIGUOUS_TICKERS = {"A", "I", "ON", "IT", "ALL", "NOW", "SO", "FOR", "ARE", "CAN", "OUT", "OPEN", "LOVE", "BIG", "FAST", "REAL", "GOOD", "TEST", "MP"}
 GENERIC_ASSET_NAMES = {"GOLD", "SILVER", "OIL", "BITCOIN", "BTC", "黄金", "黃金", "白银", "白銀", "原油", "比特币", "比特幣"}
 SOCIAL_COMPANY_NAMES = {
+    ("HK", "0700.HK"): ("Tencent", "Tencent Holdings", "腾讯控股", "騰訊控股", "腾讯", "騰訊"),
     ("US", "MU"): ("Micron", "Micron Technology", "美光"),
     ("US", "MP"): ("MP Materials",),
     ("US", "CEG"): ("Constellation Energy",),

@@ -71,6 +71,24 @@ class NewsJudgmentStorageTests(TestCase):
         self.assertEqual(result["bearish_count"], 0)
         self.assertEqual(result["average_score"], 0)
 
+    def test_directional_reprints_cannot_mask_or_duplicate_evidence(self):
+        from quant_news_monitor.webapp import _deduplicate_records
+        supported = {"judgment_version": "evidence-v1", "evidence_status": "supported", "direction_eligible": True}
+        record = {"market": "CN", "symbol": self.item.symbol, "title": "公司中标 - 时报",
+                  "published_at": iso_utc(self.now), "score": .6, "importance": 1, "confidence": 1,
+                  "event_key": "winner", "url": "https://news.google.com/rss/item",
+                  "analysis_metadata": supported, "direction_eligible": True}
+        pending = {**record, "url": "https://example.test/reprint", "score": 0, "analysis_metadata": {}, "direction_eligible": False}
+        copy = {**record, "title": "公司中标 - 新闻", "news_summary": "另一份转载摘要", "event_key": "wire"}
+        downside = {**record, "title": "公司下调全年指引", "event_key": "guidance", "score": -.6}
+        rows = [pending, record, copy, downside]
+        unique = _deduplicate_records(rows, limit=10)
+        self.assertEqual(unique[0], record)
+        for source in (rows, unique):
+            result = self.store.sentiment_by_symbol(hours=72, records=source)[0]
+            self.assertEqual((result["news_count"], result["bullish_count"], result["bearish_count"]), (3, 1, 1))
+            self.assertEqual(result["average_score"], 0)
+
     def test_old_writer_cannot_reintroduce_unvalidated_direction(self):
         with self.store._session() as db:
             db.execute("""UPDATE news_items SET analyzed_at=?, direction=-.9, score=-.9,

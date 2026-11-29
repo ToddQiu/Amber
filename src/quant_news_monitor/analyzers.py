@@ -448,6 +448,18 @@ class RuleAnalyzer:
                 confidence = min(.45, confidence)
         if status != "supported":
             direction = 0.0
+        substantive = has_substantive_summary(item)
+        headline_guidance = (status == 'supported' and event_type == 'guidance' and not substantive
+                             and any(c['field'] == 'title' and c['attribution'] in {'other_company', 'ambiguous'} for c in clauses)
+                             and not any(s['event'] != 'guidance' for s in signals)
+                             and not re.search(r'\d+(?:\.\d+)?\s*(?:%|％|percent|million|billion|亿元|万元)|[$¥£€]\s*\d', text, re.I))
+        if headline_guidance:
+            # Each issuer has a direction, but the headline supplies neither the
+            # size of the revision nor supporting results. Apply the same limits
+            # to lexical and structured readings of equivalent bilingual reports.
+            direction = math.copysign(min(abs(direction), .85), direction)
+            importance = min(importance, .70)
+            confidence = min(confidence, .50)
         direction = _clamp(direction, -1.0, 1.0)
         if direction > 0.04:
             tone = "偏多"
@@ -456,11 +468,12 @@ class RuleAnalyzer:
         else:
             tone = "中性"
         evidence = "、".join(matched[:5]) if matched else "无明确方向证据"
-        strength = "强" if abs(direction) >= 0.75 else "中" if abs(direction) >= 0.35 else "弱"
+        strength = '弱' if headline_guidance else ("强" if abs(direction) >= 0.75 else "中" if abs(direction) >= 0.35 else "弱")
         risk_flags = ["本地金融语义规则，未读取原文全文"]
-        substantive = has_substantive_summary(item)
         if not substantive:
             risk_flags.append("仅标题：摘要未提供独立于标题的报道细节")
+        if headline_guidance:
+            risk_flags.append('标题并列多家公司，缺少本公司指引调整幅度及经营数据佐证')
         if price_only:
             risk_flags.append("方向词主要描述已发生的价格变化")
         if has_conflict:

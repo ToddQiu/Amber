@@ -230,6 +230,55 @@ class RuleAnalyzerTests(unittest.TestCase):
         self.assertEqual(result.metadata['input_scope'], 'title_only')
         self.assertTrue(any('仅标题' in reason for reason in result.risk_flags))
 
+    def test_unquantified_multi_company_guidance_has_the_same_evidence_limit_in_both_languages(self):
+        rules = RuleAnalyzer()
+        def analyze(title, summary=''):
+            return rules.analyze(replace(make_item(title, 'AAPL', target_name='Apple'), summary=summary))
+        en = analyze('Apple raises guidance; Microsoft cuts guidance')
+        zh = analyze('苹果上调业绩指引，微软下调业绩指引')
+        self.assertGreater(en.score, .04)
+        self.assertAlmostEqual(en.score, zh.score)
+        self.assertIn('弱信号', zh.summary)
+        with_detail = analyze('苹果上调业绩指引，微软下调业绩指引', '苹果将全年营收预期由50亿元上调至60亿元')
+        self.assertGreater(with_detail.score, zh.score)
+        record = analyze('苹果第三季度盈利创历史新高，微软下调业绩指引')
+        self.assertGreater(record.score, .35)
+
+    def test_source_language_alias_keeps_noun_comparison_under_the_disclosing_company(self):
+        issuer = WatchItem('HK', '0700.HK', '腾讯控股', '', ('0700.HK', '腾讯控股'))
+        apple = WatchItem('US', 'AAPL', 'Apple', '')
+        rules = RuleAnalyzer((issuer, apple))
+        news = replace(make_item('Tencent announces second quarter results', issuer.symbol, 'HK', issuer.name),
+                       summary='Operating profit was RMB36.7 billion (USD5.5 billion), a decrease of 14% YoY.')
+        for verb, sign in [('decrease', -1), ('increase', 1)]:
+            item = replace(news, summary=news.summary.replace('decrease', verb))
+            rated = rules.analyze(item)
+            self.assertGreater(sign * rated.score, .04)
+            event = rated.metadata['financial_evidence'][0]
+            self.assertEqual((event['comparison_period'], event['change_pct']), ('同比', 14))
+            self.assertIn('Operating profit', event['measure_quote'])
+            self.assertEqual(rules.analyze(replace(item, market=apple.market, target_name=apple.name, symbol=apple.symbol)).score, 0)
+
+    def test_annual_report_row_requires_consecutive_periods_consistent_units_and_verified_delta(self):
+        news = replace(make_item('中国人寿保险股份有限公司2023年年度报告摘要', '2628.HK', 'HK', '中国人寿'),
+                       published_at=datetime(2024, 3, 27, tzinfo=timezone.utc))
+        line = '归属于母公司股东的净利润（人民币百万元）：2023年 21,110；2022年 32,082；本年比上年增减 -34.2%。'
+        rules = RuleAnalyzer()
+        reliable = rules.analyze(replace(news, summary=line))
+        self.assertLess(reliable.score, -.04)
+        event = reliable.metadata['financial_evidence'][0]
+        self.assertEqual((event['previous_value'], event['current_value'], event['reported_change_pct']), (32082, 21110, -34.2))
+        self.assertEqual((event['previous_period'], event['current_period'], event['unit']), ('2022', '2023', '人民币百万元'))
+        self.assertTrue(all(event[k] in line for k in ('measure_quote', 'prior_quote', 'quote')))
+        up = line.replace('21,110', '36,080').replace('-34.2%', '+12.5%')
+        self.assertGreater(rules.analyze(replace(news, summary=up)).score, .04)
+        for bad in (line.replace('（人民币百万元）', ''), line.replace('-34.2%', '+34.2%'),
+                    line.replace('-34.2%', '-14.2%'), line.replace('2022年', '2021年'),
+                    line.replace('32,082', '32,082港元'), line.replace('；2022年', '。2022年'),
+                    line.replace('净利润', '经营活动现金流量净额'), line.replace('净利润', '竞争对手的净利润')):
+            with self.subTest(bad=bad):
+                self.assertEqual(rules.analyze(replace(news, summary=bad)).score, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

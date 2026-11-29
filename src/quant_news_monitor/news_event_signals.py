@@ -270,6 +270,59 @@ def _report_signals(item: NewsItem, clauses: list[dict]) -> list[dict]:
         signals.append(event)
     return signals
 
+
+_TABLE_METRIC = r'(?:归母净利润|扣非净利润|净利润|营业利润|利润总额|营业收入|营业额|销售额)'
+_TABLE_UNIT = r'(?:(?:人民币|美元|港币|港元)?(?:万亿|亿|百万|万|千|百)?元|美元|港元)'
+_TABLE_NUMBER = r'[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
+_TABLE_CELL = rf'(?P<year>20\d{{2}})\s*年\s*[:：]?\s*(?P<value>{_TABLE_NUMBER})\s*(?P<cell_unit>{_TABLE_UNIT})?'
+_TABLE_START = re.compile(rf'(?:合并|本公司|归属于(?:上市公司|母公司)(?:普通股)?股东的|归属于母公司所有者的)*'
+                          rf'(?P<metric>{_TABLE_METRIC})\s*[(（]\s*(?:单位\s*[:：]\s*)?(?P<unit>{_TABLE_UNIT})\s*[)）]\s*[:：]\s*{_TABLE_CELL}')
+_TABLE_PRIOR = re.compile(_TABLE_CELL)
+_TABLE_CHANGE = re.compile(r'本年比上年(?:增减|变动|变化)\s*[:：]?\s*(?P<pct>[+＋\-−－]\s*\d+(?:\.\d+)?)\s*[%％]')
+
+
+def _annual_table_signals(item: NewsItem, clauses: list[dict], issuer: re.Pattern | None) -> list[dict]:
+    """Use an identified annual row only when both amounts reproduce its signed change."""
+    found = []
+    for head, prior, delta in zip(clauses, clauses[1:], clauses[2:]):
+        cells = (head, prior, delta)
+        if (not all(c['belongs_to_target'] and c['status'] == 'asserted' for c in cells)
+                or len({(c['field'], c['owner']) for c in cells}) != 1
+                or prior['connector'] not in {';', '；'} or delta['connector'] not in {';', '；'}):
+            continue
+        header = head['text']
+        if issuer and (match := issuer.match(header)):
+            header = header[match.end():].lstrip(' ：:')
+        current = _TABLE_START.fullmatch(header)
+        previous = _TABLE_PRIOR.fullmatch(prior['text'])
+        change = _TABLE_CHANGE.fullmatch(delta['text'].rstrip('。.;；'))
+        if not (current and previous and change):
+            continue
+        unit = current['unit']
+        year = int(current['year'])
+        if (year != int(previous['year']) + 1 or year not in {item.published_at.year, item.published_at.year - 1}
+                or any(c['cell_unit'] not in (None, unit) for c in (current, previous))):
+            continue
+        old, new = (float(c['value'].replace(',', '')) for c in (previous, current))
+        if old <= 0 or old == new:
+            continue
+        signed = change['pct'].translate(str.maketrans({'＋': '+', '−': '-', '－': '-', ' ': ''}))
+        pct = float(signed)
+        precision = len(signed.partition('.')[2])
+        calculated = (new - old) / old * 100
+        if pct == 0 or (pct > 0) != (calculated > 0) or abs(pct - calculated) > .5 * 10 ** -precision + 1e-8:
+            continue
+        rising = pct > 0
+        metric = current['metric']
+        found.append(dict(event='earnings', area='经营指标增长' if rising else '经营指标下降',
+                          reason=f'{year}年{metric}为{new:,.2f}{unit}，上年为{old:,.2f}{unit}，与披露的同比变动{pct:+g}%一致。',
+                          field=head['field'], quote=delta['text'], measure_quote=head['text'], prior_quote=prior['text'],
+                          exposure=.77 if rising else -.77, importance=.72 + min(.16, abs(pct) / 100), confidence=.82,
+                          measure=metric, comparison_period='同比', previous_period=previous['year'], current_period=current['year'],
+                          unit=unit, previous_value=old, current_value=new, change_pct=abs(pct), reported_change_pct=pct,
+                          published_at=iso_utc(item.published_at)))
+    return found
+
 # Disclosed events whose text alone supplies no directional change. A verified
 # directional event elsewhere in the story always takes precedence.
 DISCLOSURES = (
@@ -380,7 +433,7 @@ def financial_evidence(item: NewsItem, clauses: list[dict]) -> list[dict]:
                 evidence['change_pct'] = float(pct)
             if rule.area not in best or importance > best[rule.area]['importance']:
                 best[rule.area] = evidence
-    report = _report_signals(item, clauses)
+    report = _report_signals(item, clauses) + _annual_table_signals(item, clauses, issuer)
     changes = {(s['field'], s.get('measure_quote', s['quote'])) for s in report if s['area'] in {'亏损扩大', '亏损收窄'}}
     merged = {(s['area'], s.get('comparison_period', '')): s for s in best.values()}
     for s in report:
