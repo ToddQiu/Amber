@@ -141,6 +141,25 @@ test('stale bitcoin is labelled old and its unavailable outlook has no invented 
   assert.doesNotMatch(text(nodes.get('asset-outlook-btc')), /上涨 50|下跌 50|基准区间/);
 });
 
+test('valid treasury closure reference remains visible with its original timestamp', () => {
+  const {nodes, run} = setup();
+  run(`var treasuryReference={key:'US5Y',name:'美债（五年期）',symbol:'^FVX',price:4.753,
+    currency:'%',unit:'年化收益率 %',change_bps:2.1,quote_status:'closed',
+    price_time:new Date(Date.now()-48*3600000).toISOString(),source:'Yahoo Finance'};
+    renderAssetPriceCards([treasuryReference]);`);
+  assert.match(text(nodes.get('asset-price-us5y')), /4\.753/);
+  assert.match(text(nodes.get('asset-price-us5y')), /休市参考/);
+  assert.match(text(nodes.get('asset-price-us5y')), /\+2\.10 bp/);
+  assert.doesNotMatch(text(nodes.get('asset-price-us5y')), /实时源缺失/);
+  assert.equal(run('assetReferenceQuote(treasuryReference).price_time'),run('treasuryReference.price_time'));
+  for (const override of ["{quote_status:'stale'}", "{restored_from_cache:true}",
+    "{price_time:new Date(Date.now()-8*86400000).toISOString()}", "{price_time:new Date(Date.now()+60000).toISOString()}",
+    "{quote_status:'delayed'}", "{price:NaN}"]) {
+    assert.equal(run(`assetReferenceQuote({...treasuryReference,...${override}})`),null);
+  }
+  assert.equal(run("assetReferenceQuote({...treasuryReference,quote_status:'delayed',price_time:new Date(Date.now()-600000).toISOString()}).price"),4.753);
+});
+
 test('missing and non-finite quotes are unavailable, but a real zero remains numeric', () => {
   const {run} = setup();
   for (const value of ['null','undefined','NaN','Infinity','""','"  "','true','"invalid"']) {

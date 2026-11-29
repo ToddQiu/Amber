@@ -230,7 +230,13 @@ def _render_analysis_pdf(name, entries, *, portfolio, outcomes=None, generated_a
                 if not holdings_sources:
                     story.append(para("本轮未取得可核验的底层持仓披露，无法确认成分权重及行业敞口。", small))
                 for row in holdings_sources:
+                    basis = row.get("weight_basis") or row.get("coverage")
+                    reference = basis in {"notional_exposure", "index_reference"}
+                    weight_label = ("名义敞口 / 权重" if basis == "notional_exposure" else
+                                    "参考指数权重" if basis == "index_reference" else "占基金净值")
                     story.append(para(f"披露期／数据日期  {timestamp(row.get('as_of'))}", small))
+                    if reference and row.get("label"):
+                        story.append(para(row["label"], small))
                     holdings = sorted(row["holdings"], key=lambda position: position.get("weight") or 0, reverse=True)[:20]
                     positions = [[position.get("name") or "名称待核实", position.get("symbol") or "待核实",
                                   f"{position['weight']:.2f}%" if isinstance(position.get("weight"), (float, int)) else "待核实"]
@@ -238,13 +244,17 @@ def _render_analysis_pdf(name, entries, *, portfolio, outcomes=None, generated_a
                     if len(row["holdings"]) > len(holdings):
                         shown = sum(position.get("weight") or 0 for position in holdings)
                         story.append(para(f"本轮采集 {len(row['holdings'])} 项，表内列示权重最高 {len(holdings)} 项，合计 {shown:.2f}%。", small))
-                    story.append(data_table(["底层标的", "代码", "占基金净值"], positions, [89, 45, 40]))
+                    story.append(data_table(["底层标的", "代码", weight_label], positions, [89, 45, 40]))
                     coverage = row.get("coverage_pct")
-                    if isinstance(coverage, (float, int)):
+                    if reference:
+                        note = ("名义敞口可超过 100%，不用于计算账户市值或普通持仓覆盖比例。" if basis == "notional_exposure" else
+                                "参考指数成分不是 ETN 实际持仓，不用于计算实际持仓覆盖比例。")
+                        story.append(para(note, small))
+                    elif isinstance(coverage, (float, int)):
                         story.append(para(f"本轮采集持仓权重合计 {coverage:.2f}% · 披露持仓不代表当前实时持仓。", small))
                     else:
                         story.append(para("持仓覆盖比例待核实；披露持仓不代表当前实时持仓。", small))
-                    sectors = row.get("sectors") or []
+                    sectors = [] if reference else row.get("sectors") or []
                     if sectors:
                         story.append(para("已核实行业分布", heading))
                         story.append(data_table(["行业", "占基金净值"], [
@@ -253,7 +263,7 @@ def _render_analysis_pdf(name, entries, *, portfolio, outcomes=None, generated_a
                         classified = row.get("classification_coverage_pct")
                         if isinstance(classified, (float, int)):
                             story.append(para(f"已分类持仓覆盖 {classified:.2f}%；其余部分未推断行业。", small))
-                    else:
+                    elif not reference:
                         story.append(para("未取得完整行业权重；不能将已披露重仓视为全部行业敞口。", small))
                     story.append(source_line(row))
                     listed.add(row["id"])

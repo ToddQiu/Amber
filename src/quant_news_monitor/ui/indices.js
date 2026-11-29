@@ -139,6 +139,70 @@ function indexLink(label, value, definition, kind) {
   } catch (_) { return null; }
 }
 
+function indexResearch(definition, original) {
+  const section = el("section", "index-research");
+  section.setAttribute("aria-label", `${definition.name}方向研究与新闻`);
+  const research = original.research?.symbol === definition.symbol ? original.research : null;
+  const retained = Boolean(indicesState.error || indicesState.data?._startup_cache);
+  section.append(el("h3", "", `${definition.name}研究信号`));
+  const checked = indexTime(research?.generated_at, "Asia/Shanghai");
+  const quote = indexTime(research?.market_data_time || research?.quote_time, "Asia/Shanghai");
+  section.append(el("p", "index-research-time", research?.generated_at
+    ? `${retained ? "上次快照 · " : ""}${research.closed_reference ? "最近收盘研究" : "行情研究"} · ${quote} 北京时间`
+    : "正在补充本指数行情与新闻"));
+  const table = el("div", "index-research-table");
+  const header = el("div", "index-research-columns index-research-head");
+  ["周期", "多向", "空向", "方向"].forEach(text => header.append(el("span", "", text)));
+  table.append(header);
+  [["15m", "15分钟"], ["1h", "1小时"], ["24h", "24小时"]].forEach(([horizon, label]) => {
+    const row = research?.probabilities?.find(item => item.horizon === horizon) || {};
+    const available = row.available === true && Number.isFinite(row.up_probability) && Number.isFinite(row.down_probability);
+    const block = el("div", "index-research-row"); block.dataset.horizon = horizon;
+    const values = el("div", "index-research-columns");
+    values.append(el("strong", "", label));
+    ["up", "down"].forEach(direction => {
+      const value = direction === "up" ? row.up_probability : row.down_probability;
+      const cell = el("div", `probability-cell probability-${direction}`);
+      cell.append(el("strong", "", available ? `${value.toFixed(1)} 点` : "--"));
+      const track = el("div", "probability-track"), fill = el("span");
+      fill.setAttribute("style", `width:${available ? Math.max(0, Math.min(100, value)) : 0}%`); track.append(fill); cell.append(track);
+      values.append(cell);
+    });
+    const signal = available ? row.signal : "待确认";
+    const tone = signal === "偏多" ? "positive" : signal === "偏空" ? "negative" : "neutral";
+    values.append(el("span", `asset-outlook-state ${tone}`, signal));
+    block.append(values);
+    const note = el("p", "index-research-drivers", [available ? row.basis_note : "", ...(row.drivers || ["正在补充本指数样本"])].filter(Boolean).join(" · "));
+    if (available) block.title = `K线数据时间 ${indexTime(row.data_time, "Asia/Shanghai")} 北京时间 · ${row.source || "指数行情"}`;
+    block.append(note); table.append(block);
+  });
+  section.append(table);
+  const summary = research?.news_summary || {text:"正在采集过去24小时的指数相关新闻", tone:"待更新"};
+  const news = el("article", "asset-outlook-section index-research-news");
+  const newsHeader = el("div", "asset-outlook-header");
+  newsHeader.append(el("strong", "", "过去24小时新闻总结"), el("span", "quiet-note", summary.tone || "暂无样本"));
+  news.append(newsHeader, el("p", "asset-outlook-text", summary.text));
+  if (research?.generated_at) news.append(el("p", "index-research-time", `检查 ${checked} 北京时间`));
+  (summary.key_events || []).slice(0, 3).forEach(event => {
+    try {
+      const url = new URL(event.url);
+      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
+      const link = el("a", "asset-outlook-event", `${event.title || "查看原文"} ↗`);
+      link.href = url.href; link.target = "_blank"; link.rel = "noopener noreferrer";
+      news.append(link, el("p", "index-research-time", `${event.source || "新闻来源"} · ${indexTime(event.published_at, "Asia/Shanghai")} 北京时间`));
+    } catch (_) { /* An invalid news URL must not become an executable link. */ }
+  });
+  const forecast = research?.forecast || {};
+  const next = el("article", "asset-outlook-section index-research-forecast");
+  const nextHeader = el("div", "asset-outlook-header");
+  nextHeader.append(el("strong", "", "未来24小时预测"), el("span", "quiet-note", retained ? "上次快照" : forecast.signal || "待确认"));
+  next.append(nextHeader, el("p", "asset-outlook-text", forecast.text || "正在根据指数自身行情与新闻生成方向研究"));
+  const method = el("details", "index-research-method");
+  method.append(el("summary", "", "评分口径"), el("p", "", research?.method || "使用本指数行情与相关新闻形成方向研究分，不代表上涨概率。"));
+  section.append(news, next, method);
+  return section;
+}
+
 function indexCard(definition, row) {
   const original = row, reference = indexReference(definition, row), chartItem = indexChartItem(definition, row);
   const unavailableReference = indexReferenceUnavailable(definition, original);
@@ -208,6 +272,7 @@ function indexCard(definition, row) {
   card.append(heading, price, change, chart, metrics, links);
   if (!hasPrice) card.append(el("p", row.error ? "index-error" : `index-status index-status-${status}`,
     row.error ? "来源暂不可用，等待重试。" : status === "waiting" ? "等待报价" : "暂无可用报价"));
+  card.append(indexResearch(definition, original));
   return card;
 }
 

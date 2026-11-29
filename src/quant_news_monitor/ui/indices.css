@@ -64,3 +64,24 @@
   .indices-toolbar .icon-button { width: 44px; min-width: 44px; flex-basis: 44px; }
 }
 @media (max-width: 559px) { .indices-grid { grid-auto-columns: 100%; } }
+
+.index-card:has(.index-research) .index-links { margin-top: 0; }
+.index-research { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; }
+.index-research h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+.index-research-time { margin: 4px 0 8px; color: var(--muted); font-size: 10px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.index-research-columns { display: grid; grid-template-columns: 42px minmax(0,1fr) minmax(0,1fr) 38px; align-items: center; gap: 5px; }
+.index-research-head { padding: 8px 0; color: var(--muted); border-bottom: 1px solid var(--line); }
+.index-research-row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.index-research-columns > strong { font-size: 11px; white-space: nowrap; }
+.index-research .probability-cell { min-width: 0; }
+.index-research .probability-cell strong { font-size: 12px; white-space: normal; font-variant-numeric: tabular-nums; }
+.index-research .asset-outlook-state { min-width: 0; padding: 3px; font-size: 10px; justify-self: end; white-space: nowrap; }
+.index-research-drivers { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.65; }
+.index-research .asset-outlook-section { min-height: 0; margin: 0; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.index-research .asset-outlook-header { align-items: baseline; flex-wrap: wrap; gap: 4px; }
+.index-research .asset-outlook-header strong { font-size: 12px; }
+.index-research .asset-outlook-text { display: block; min-height: 0; margin: 8px 0; font-size: 12px; line-height: 1.8; }
+.index-research .asset-outlook-event { display: block; margin-top: 8px; font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; }
+.index-research-method { margin-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.7; }
+.index-research-method summary { cursor: pointer; }
+.index-research-method p { margin: 6px 0; }

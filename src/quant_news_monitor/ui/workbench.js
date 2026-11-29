@@ -272,8 +272,8 @@ function renderFreshnessStatus() {
   for (const [key, name] of Object.entries(ASSET_NAMES)) {
     const direct = recentAssetQuote(state.assets?.current_quotes?.[key]);
     const reference = !direct && key === "OIL" ? recentAssetQuote(state.assets?.oil_reference) : null;
-    const asset = direct || reference;
-    const status = asset ? "实时" : "实时源缺失";
+    const asset = direct || reference || assetReferenceQuote((state.assets?.assets || []).find(item => item.key === key));
+    const status = direct || reference ? "实时" : asset?.quote_status === "closed" ? "休市参考" : asset ? "延迟参考" : "实时源缺失";
     const rawChange = key === "US5Y" ? asset?.change_bps : asset?.change_pct ?? asset?.change_24h;
     const change = (typeof rawChange === "number" || typeof rawChange === "string" && rawChange.trim() !== "") && Number.isFinite(Number(rawChange)) ? Number(rawChange) : null;
     const changeText = change == null ? "--" : key === "US5Y" ? `${change >= 0 ? "+" : ""}${change.toFixed(2)} bp` : signedPercent(change);

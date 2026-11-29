@@ -238,13 +238,18 @@ class IndexMonitor:
         self._stop_event = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
+        self._research_thread: threading.Thread | None = None
+        self._next_research_at = 0.0
         self._next_refresh_at = 0.0
         self._references: dict[str, dict] = {}
         self._reference_fetched_at: dict[str, datetime] = {}
         self._snapshot = {"schema_version": 1, "updated_at": None, "interval_seconds": self.interval_seconds,
-                          "quotes": [_empty_quote(d) for d in self._definitions]}
+                          "quotes": [_empty_quote(d) for d in self._definitions], "research_inputs": {}, "research_errors": {}}
         saved = snapshot_store.load("indices") if snapshot_store else None
         if isinstance(saved, dict) and saved.get("schema_version") == 1 and isinstance(saved.get("quotes"), list):
+            for key in ("research_inputs", "research_errors"):
+                if isinstance(saved.get(key), dict):
+                    self._snapshot[key] = copy.deepcopy(saved[key])
             for index, definition in enumerate(self._definitions):
                 for row in saved["quotes"]:
                     if not isinstance(row, dict) or row.get("symbol") != definition["symbol"]:
@@ -271,6 +276,7 @@ class IndexMonitor:
             self._snapshot["quotes"] = [rows.get(d["id"], _empty_quote(d)) for d in definitions]
             self._generation += 1
             self._next_refresh_at = 0.0
+            self._next_research_at = 0.0
         self._wake.set()
         return self.snapshot()
 
@@ -288,12 +294,16 @@ class IndexMonitor:
             raise ValueError("Invalid or future quote timestamp")
 
     def snapshot(self) -> dict[str, Any]:
+        from .index_outlook import build_index_research
         with self._lock:
             result = copy.deepcopy(self._snapshot)
             definitions = self._definitions
             result["selected_ids"] = [d["id"] for d in definitions]
             result["catalog"] = [_identity(d) for d in INDEX_CATALOG]
             references = copy.deepcopy(self._references)
+            result["research_refresh_in_progress"] = bool(self._research_thread and self._research_thread.is_alive())
+        research_inputs = result.pop("research_inputs", {})
+        research_errors = result.pop("research_errors", {})
         now = self.now()
         for definition, row in zip(definitions, result["quotes"]):
             row["session_state"], row["session_basis"] = _session_state(definition, row, now)
@@ -320,6 +330,8 @@ class IndexMonitor:
             if reference_symbol and reference_symbol in references:
                 from .index_references import evaluate_reference
                 row["reference"] = evaluate_reference(row, references[reference_symbol], now)
+            row["research"] = build_index_research(definition, row, research_inputs.get(definition["id"], {}),
+                                                   now=now, errors=research_errors.get(definition["id"], {}))
         usable = [row for row in result["quotes"] if row["price"] is not None]
         result["status"] = "waiting" if not usable and not any(q["error"] for q in result["quotes"]) else (
             "error" if not usable else "partial" if len(usable) < len(definitions) or any(q["status"] == "stale" for q in usable)
@@ -419,6 +431,43 @@ class IndexMonitor:
             self._thread = threading.Thread(target=self._loop, name="index-monitor", daemon=True)
             self._thread.start()
 
+    def _schedule_research(self) -> None:
+        # Slow public chart/news sources never delay ten-second quotes or API reads.
+        with self._lock:
+            if (self._stop_event.is_set() or time.monotonic() < self._next_research_at
+                    or self._research_thread and self._research_thread.is_alive()):
+                return
+            self._research_thread = threading.Thread(target=self._refresh_research, name="index-research", daemon=True)
+            self._research_thread.start()
+
+    def _refresh_research(self) -> None:
+        from .index_outlook import collect_index_inputs
+        with self._lock:
+            definitions, generation = self._definitions, self._generation
+            previous = copy.deepcopy(self._snapshot["research_inputs"])
+        any_error = False
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="index-research-source") as executor:
+            jobs = {executor.submit(collect_index_inputs, d, previous.get(d["id"]), now=self.now(),
+                                    timeout=min(self.timeout_seconds, 6)): d for d in definitions if not self._stop_event.is_set()}
+            for future in as_completed(jobs):
+                definition = jobs[future]
+                try:
+                    inputs, errors = future.result()
+                except Exception as exc:
+                    inputs, errors = previous.get(definition["id"], {}), {"collection": f"{type(exc).__name__}: {exc}"[:240]}
+                any_error = any_error or bool(errors)
+                with self._lock:
+                    if generation == self._generation and not self._stop_event.is_set():
+                        self._snapshot["research_inputs"][definition["id"]] = inputs
+                        self._snapshot["research_errors"][definition["id"]] = errors
+        payload = None
+        with self._lock:
+            if generation == self._generation and not self._stop_event.is_set():
+                self._next_research_at = time.monotonic() + (60 if any_error else 300)
+                payload = copy.deepcopy(self._snapshot)
+        if self._snapshot_store and payload is not None:
+            self._snapshot_store.save("indices", payload)
+
     def shutdown(self) -> None:
         self._stop_event.set()
         self._wake.set()
@@ -435,4 +484,5 @@ class IndexMonitor:
         while not self._stop_event.is_set():
             self._wake.clear()
             self.refresh()
+            self._schedule_research()
             self._wake.wait(self.interval_seconds)

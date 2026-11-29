@@ -85,6 +85,28 @@ class InstrumentReportPdfTests(unittest.TestCase):
         for expected in ("业务完整结尾。", "简介完整结尾。", "微观环境与竞争格局"):
             self.assertIn(expected, text)
 
+    def test_derivative_and_index_disclosures_keep_pdf_weight_basis(self):
+        for basis, name, weight, heading, note in (
+            ("notional_exposure", "INTC SWAP", 200.0206, "名义敞口 / 权重", "不用于计算账户市值"),
+            ("index_reference", "GDX", 77.51, "参考指数权重", "不是 ETN 实际持仓"),
+        ):
+            with self.subTest(basis=basis):
+                analysis = analysis_fixture("etf")
+                row = analysis["data_inputs"][1]
+                row.update(coverage=basis, coverage_pct=None, as_of="2026-11-27",
+                           label="发行商原始披露，保留名义或参考指数口径。",
+                           holdings=[{"name": name, "symbol": name, "weight": weight}])
+                analysis["data_inputs"] = [row]
+                analysis["report_sections"] = {}
+                reader, text = read_pdf(render_instrument_analysis_pdf("披露样本", "US:INTW", analysis))
+                for expected in (heading, note, "2026-11-27", f"{weight:.2f}%", row["label"]):
+                    self.assertIn(expected, text)
+                for wrong in ("占基金净值", "持仓覆盖比例待核实", "已核实行业分布"):
+                    self.assertNotIn(wrong, text)
+                links = [annotation.get_object().get("/A", {}).get("/URI")
+                         for page in reader.pages for annotation in page.get("/Annots", [])]
+                self.assertIn(row["url"], links)
+
     def test_many_holdings_are_bounded_without_claiming_full_coverage(self):
         analysis = analysis_fixture("etf")
         row = analysis["data_inputs"][1]

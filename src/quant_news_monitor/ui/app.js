@@ -3043,6 +3043,13 @@ function recentAssetQuote(quote) {
   return age >= 0 && age <= 120000 ? quote : null;
 }
 
+function assetReferenceQuote(quote) {
+  if (!quote || !["OIL", "US5Y"].includes(quote.key) || quote.restored_from_cache) return null;
+  const age = Date.now() - Date.parse(quote.price_time || "");
+  const maxAge = quote.quote_status === "closed" ? 72 * 3600000 : quote.quote_status === "delayed" ? 1800000 : 0;
+  return maxAge && age >= 0 && age <= maxAge && typeof quote.price === "number" && Number.isFinite(quote.price) ? quote : null;
+}
+
 function renderAssetPriceCards(items, runtime = {}, current = {}, oilReference = null) {
   const containers = {
     GOLD: document.getElementById("asset-price-gold"),
@@ -3069,11 +3076,11 @@ function renderAssetPriceCards(items, runtime = {}, current = {}, oilReference =
     if (chartContext) nameRow.append(minuteChartButton({market:"ASSET", symbol:item.key, name:chartContext[0], currency:item.key === "US5Y" ? "%" : "USD", chartBrief:chartContext[1]}));
     const direct = recentAssetQuote(current[item.key]);
     const reference = item.key === "OIL" && !direct ? recentAssetQuote(oilReference) : null;
-    const live = direct || reference;
+    const live = direct || reference || assetReferenceQuote(item);
     identity.append(nameRow, el("small", "", item.key === "OIL" ?
       (reference ? `${reference.name} · ${reference.source} · 实时参考` : "NYMEX WTI 近月期货 · USD/桶") :
       [item.subtitle, item.symbol].filter(Boolean).join(" · ")));
-    const quoteState = reference ? "实时参考" : live ? "实时" : "实时源缺失";
+    const quoteState = reference ? "实时参考" : direct ? "实时" : live?.quote_status === "closed" ? "休市参考" : live ? "延迟参考" : "实时源缺失";
     const source = el("a", "asset-quote-time", live ? formatDate(live.price_time, true) : "—");
     if (live?.source_url || item.source_url) source.href = live?.source_url || item.source_url;
     source.target = "_blank";
