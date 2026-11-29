@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 from .etf_research import etf_symbol, latest_holdings, parse_import, save_holdings, _SAVE_LOCK
+from .etf_issuers import SUPPORTED as ISSUER_FUNDS, fetch_issuer_fund
 from .news_transport import NewsHttpClient
 
 
@@ -47,7 +48,7 @@ def load_etf(ledger, symbol):
         charts = (payload.get("chart") or {}).get("result") or []
         market = charts[0] if charts else None
         meta = (market or {}).get("meta") or {}
-        if meta.get("symbol", "").upper() != symbol or meta.get("instrumentType") != "ETF":
+        if meta.get("symbol", "").upper() != symbol or meta.get("instrumentType") not in ({"ETF", "ETN"} if symbol == "GDXU" else {"ETF"}):
             result["warnings"].append("行情来源未确认该代码为 ETF；不套用股票行情，请核对代码。")
         else:
             result["market"] = market
@@ -55,12 +56,15 @@ def load_etf(ledger, symbol):
         result["warnings"].append("公开行情暂未取得，请稍后刷新；已有持仓仍可分析。")
 
     source = holdings_source(symbol)
-    if source:
-        url, extension = source
+    if source or symbol in ISSUER_FUNDS:
         try:
-            raw = _http.fetch(url, timeout=10, ttl=21600, max_bytes=1_000_000)
-            fund = parse_import(raw, symbol + extension, symbol=symbol)[symbol]
-            fund.update(source_url=url, source="发行商公开持仓", provenance="发行商公开持仓文件；权重未归一化", coverage="full", partial=False)
+            if symbol in ISSUER_FUNDS:
+                fund = fetch_issuer_fund(symbol, _http)
+            else:
+                url, extension = source
+                raw = _http.fetch(url, timeout=10, ttl=21600, max_bytes=1_000_000)
+                fund = parse_import(raw, symbol + extension, symbol=symbol)[symbol]
+                fund.update(source_url=url, source="发行商公开持仓", provenance="发行商公开持仓文件；权重未归一化", coverage="full", partial=False)
             with _SAVE_LOCK:
                 old = latest_holdings(ledger)["payload"]["funds"].get(symbol)
                 # A delayed issuer response must not roll back a newer manual import.
@@ -72,8 +76,9 @@ def load_etf(ledger, symbol):
                     result["fund"] = old
                     result["warnings"].append("官网文件日期较旧，保留较新的本地持仓。")
                 result["input_id"] = latest_holdings(ledger).get("id")
-        except (OSError, ValueError, KeyError, TypeError):
-            result["warnings"].append("发行商持仓暂未取得；保留已有快照，可导入官方 Excel / CSV。")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            detail = str(exc) if symbol in ISSUER_FUNDS and isinstance(exc, ValueError) else "发行商持仓暂未取得"
+            result["warnings"].append(detail + "；保留已有快照，可导入官方 Excel / CSV。")
     else:
         result["warnings"].append("该 ETF 尚未接通自动完整持仓来源；可导入官方 Excel / CSV，随后自动计算对比。")
     return result
@@ -132,6 +137,9 @@ def _load_cn_fund(ledger, symbol, result):
 
 def is_fund_position(position):
     from .security_master import cached_identity
+    # Issuer-verified products override legacy imports recorded as plain stock.
+    if position.get("market") == "US" and str(position.get("symbol", "")).upper() in ISSUER_FUNDS:
+        return True
     try:
         identity = cached_identity(position.get("market", ""), position.get("symbol", "")) or {}
     except ValueError:

@@ -59,7 +59,7 @@ function etfStockWeights(fund) {
 }
 
 function etfStatistics(fund) {
-  if (!fund) return null;
+  if (!fund || ['notional_exposure','index_reference'].includes(fund.weight_basis)) return null;
   const rows=fund.holdings, stocks=rows.filter(row=>row.type==="stock");
   const grouped=new Map();
   for (const [index,row] of stocks.entries()) {
@@ -73,7 +73,7 @@ function etfStatistics(fund) {
 }
 
 function etfOverlap(first, second) {
-  if (!first || !second) return null;
+  if (!first || !second || [first,second].some(f=>['notional_exposure','index_reference'].includes(f.weight_basis))) return null;
   const a=etfStockWeights(first),b=etfStockWeights(second);let weight=0,count=0;
   for (const [key,value] of a) if (b.has(key)) {weight+=Math.min(value,b.get(key));count++;}
   return {weight,count};
@@ -81,7 +81,7 @@ function etfOverlap(first, second) {
 
 function etfCompareRows(funds, {symbols=etfSymbols, filter="shared", search=""}={}) {
   const rows=new Map(),query=search.trim().toLocaleLowerCase();
-  for (const symbol of Object.keys(funds)) for (const holding of funds[symbol]?.holdings || []) {
+  for (const symbol of Object.keys(funds)) for (const holding of ['notional_exposure','index_reference'].includes(funds[symbol]?.weight_basis) ? [] : funds[symbol]?.holdings || []) {
     if (holding.type!=="stock" || !holding.key) continue;
     const row=rows.get(holding.key) || {key:holding.key,name:holding.name,symbol:holding.symbol,weights:{}};
     row.weights[symbol]=(row.weights[symbol] || 0)+holding.weight;rows.set(holding.key,row);

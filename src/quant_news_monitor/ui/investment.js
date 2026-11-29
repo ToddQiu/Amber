@@ -107,7 +107,7 @@
   function actualRows(p) {
     const currency=p?.currency||'CNY';
     return ((state.dashboard||{}).portfolio?.positions||[]).map(r=>({...r, amount:currency==='CNY'?r.market_value_cny:r.currency===currency?r.market_value:null,
-      is_etf:Boolean(p?.funds?.[C.key(r.market,r.symbol)]||M.extraFunds[C.key(r.market,r.symbol)]||p?.targets?.find(t=>t.key===C.key(r.market,r.symbol))?.is_etf||['etf','fund','leveraged_etf','inverse_etf','etn'].includes(r.asset_type)||r.market==='FUND'||r.market==='CN'&&/^(15|50|51|52|56|58)\d{4}(?:\.|$)/.test(r.symbol)||/\bETF\b|基金/i.test(r.name))}));
+      is_etf:Boolean(p?.funds?.[C.key(r.market,r.symbol)]||M.extraFunds[C.key(r.market,r.symbol)]||p?.targets?.find(t=>t.key===C.key(r.market,r.symbol))?.is_etf||['etf','fund','leveraged_etf','inverse_etf','etn'].includes(r.asset_type)||r.market==='FUND'||r.market==='US'&&['AIPO','SOXL','GDXU','INTW','BUG'].includes(r.symbol)||r.market==='CN'&&/^(15|50|51|52|56|58)\d{4}(?:\.|$)/.test(r.symbol)||/\bETF\b|基金/i.test(r.name))}));
   }
   function exposureFunds(p) {
     const funds={...(p?.funds||{})};
@@ -205,14 +205,14 @@
       .sort((a,b)=>compareValues(value(a),value(b),M.exposureOrder));
     M.page=Math.min(M.page,Math.max(0,Math.ceil(filtered.length/50)-1)); const page=filtered.slice(M.page*50,M.page*50+50);
     root.innerHTML=`<h3>ETF穿透</h3><div class="investment-toolbar"><select data-mode aria-label="穿透金额来源"><option value="actual" ${M.mode==='actual'?'selected':''}>当前持仓</option>${p?`<option value="target" ${M.mode==='target'?'selected':''}>配置计划</option><option value="book" ${M.mode==='book'?'selected':''}>方案账本</option>`:''}</select><input data-search type="search" placeholder="公司名称或代码" value="${esc(M.search)}" aria-label="搜索底层持仓"><span>${filtered.length} 个底层项目</span>${icon('refresh-etf','refresh-cw','更新成分披露')}</div>
-      <p class="investment-note">${M.mode==='target'?'按目标金额，比例以总预算为分母。':'按已有市值估算，比例以已选证券市值为分母。'}成分权重来自披露报告，非当日实时持仓；未知代码不跨基金强行合并。</p>
+      <p class="investment-note">${M.mode==='target'?'按目标金额，比例以总预算为分母。':'按已有市值估算，比例以已选证券市值为分母。'}成分权重来自披露报告，非当日实时持仓。名义／日目标敞口可能超过 100%，仅用于风险分析，不增加账户市值；现金抵押品不重复计入，杠杆不重复相乘。</p>
       ${inputs.filter(r=>r.is_etf).map(r=>{const status=M.fundChecks[C.key(r.market,r.symbol)];return status?.pending?`<p class="investment-note">${esc(r.name)} · 正在获取成分披露，已有数据继续展示</p>`:(status?.warnings||[]).map(w=>`<p class="investment-note">${esc(r.name)} · ${esc(w)}</p>`).join('');}).join('')}
       ${!inputs.length?'<p class="investment-empty">当前组合还没有标的。添加 ETF / 基金后会自动获取可用成分披露。</p>':''}
       ${result.missing.map(s=>`<p class="investment-error">${esc(s)}</p>`).join('')}
-      ${table([sortHeader('底层标的','name'),sortHeader('ETF 间接暴露','indirect'),sortHeader('合计金额','total'),sortHeader('占比 %','pct'),sortHeader('来源','source')+' / '+sortHeader('报告日','date')],page.map(r=>`<tr><td><strong>${esc(r.name)}</strong><small>${esc(r.key)}</small></td>${money(r.indirect)}${money(r.total)}${money(r.pct)}<td>${r.sources.map(s=>`<small>${esc(s.fund)} · ${esc(s.as_of)} · ${num(s.amount)}</small>`).join('')||'直接持股'}</td></tr>`),[1,2,3])}
+      ${table([sortHeader('底层标的','name'),sortHeader('ETF 间接暴露','indirect'),sortHeader('敞口参考金额','total'),sortHeader('占比 %','pct'),sortHeader('来源','source')+' / '+sortHeader('报告日','date')],page.map(r=>`<tr><td><strong>${esc(r.name)}</strong><small>${esc(r.key)}${r.reference?' · 含参考敞口':''}</small></td>${money(r.indirect)}${money(r.total)}${money(r.pct)}<td>${r.sources.map(s=>`<small>${esc(s.fund)} · ${esc(s.as_of)} · ${num(s.amount)}</small>`).join('')||'直接持股'}</td></tr>`),[1,2,3])}
       <div class="investment-toolbar"><button type="button" class="secondary-button" data-action="prev" ${M.page===0?'disabled':''}>上一页</button><span>${M.page+1} / ${Math.max(1,Math.ceil(filtered.length/50))}</span><button type="button" class="secondary-button" data-action="next" ${(M.page+1)*50>=filtered.length?'disabled':''}>下一页</button></div>
-      ${table(['ETF / 披露范围','持仓报告日','对应金额','已映射金额','未映射余额'],result.breakdown.map(r=>`<tr><td>${esc(r.name)}<small>${r.coverage==='disclosed_top_holdings'?'部分重仓披露':r.coverage==='full'?'发行商完整披露':'导入持仓'}${r.source_url?` · <a href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer">来源</a>`:''}</small></td>${td(r.as_of)}${money(r.amount)}${money(r.mapped)}${money(r.residual)}</tr>`),[2,3,4])}
-      <p class="investment-note">未映射余额可能包含现金、其他资产或披露精度差异，不将股票权重强行调整到 100%。负余额也保留供核对。</p>`;
+      ${table(['产品 / 披露范围','持仓报告日','产品市值','已披露敞口金额','未映射余额'],result.breakdown.map(r=>`<tr><td>${esc(r.name)}<small>${r.weight_basis==='notional_exposure'?'名义敞口（已含杠杆）':r.weight_basis==='index_reference'?'日目标参考敞口':r.coverage==='disclosed_top_holdings'?'部分重仓披露':r.coverage==='full'?'发行商完整披露':'导入持仓'}${r.source_url?` · <a href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer">来源</a>`:''}</small>${r.note?`<small>${esc(r.note)}</small>`:''}</td>${td(r.as_of)}${money(r.amount)}${money(r.mapped)}${money(r.residual)}</tr>`),[2,3,4])}
+      <p class="investment-note">普通基金的未映射余额可能包含现金、其他资产或披露精度差异，负余额保留供核对。衍生品使用名义／日目标敞口，不计算资产余额，不将权重调整到 100%。</p>`;
     markSort(M.exposureKey,M.exposureOrder);
   }
   function renderResearch(p) {

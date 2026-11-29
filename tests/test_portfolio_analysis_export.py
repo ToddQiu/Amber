@@ -49,6 +49,23 @@ def workbook_values(book):
     return {row[0]: row[1] for row in book['组合分析'].iter_rows(min_row=2, values_only=True)}
 
 
+def test_exposure_export_preserves_derivative_basis_and_missing_reason():
+    payload = packet()
+    payload['exposure'] = {
+        'disclosed': [{'name': 'INTC swap', 'value': 200, 'weight': 200, 'origins': ['US:INTW']}],
+        'pairs': [{'a': 'US:SOXL', 'b': 'US:INTW', 'count': 1, 'overlap': None, 'reason': '含杠杆敞口，不作普通重叠率'}],
+        'dates': [{'target': 'US:INTW', 'as_of': '2026-11-25', 'status': '名义敞口（已含杠杆）', 'note': '现金抵押品不重复计入'}],
+    }
+    _, data = build_analysis_workbook(ACCOUNT, payload, captured_at=STAMP)
+    sheet = load_workbook(BytesIO(data))['ETF穿透与重叠']
+    assert sheet['D1'].value == '敞口参考金额（HKD）'
+    assert sheet['D2'].value == 200
+    assert sheet['E2'].value == 2
+    assert sheet['G3'].value is None
+    assert '杠杆' in sheet['I3'].value
+    assert '现金抵押品' in sheet['I4'].value
+
+
 def test_report_has_numeric_workbook_values_and_missing_pairs():
     name, data = build_analysis_workbook(ACCOUNT, packet(), captured_at=STAMP)
     assert name == 'STock-温州组合-2025年组合分析-20261109-160000.xlsx'

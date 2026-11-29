@@ -151,30 +151,35 @@
   }
   function exposure(positions, funds, denominator = null) {
     const combined = new Map(), breakdown = [], missing = [];
-    let total = 0, complete = true;
+    let total = 0, complete = true, valued = true;
     function add(id, name, amount, direct, source) {
-      const row = combined.get(id) || {key: id, name, direct: 0, indirect: 0, sources: []};
+      const row = combined.get(id) || {key: id, name, direct: 0, indirect: 0, sources: [], reference: false};
+      row.reference ||= Boolean(source?.reference);
       row[direct ? 'direct' : 'indirect'] += amount; if (source) row.sources.push(source); combined.set(id, row);
     }
     for (const position of positions) {
       const id = key(position.market, position.symbol), amount = position.amount, fund = funds[id];
-      if (amount == null || !Number.isFinite(amount)) {complete = false; missing.push(position.name + '：缺少有效市值或汇率'); continue;}
+      if (amount == null || !Number.isFinite(amount)) {complete = false; valued = false; missing.push(position.name + '：缺少有效市值或汇率'); continue;}
       total += amount;
       if (!fund) {
-        if (position.is_etf || ['etf','fund','leveraged_etf','inverse_etf','etn'].includes(position.asset_type) || position.market==='FUND' || /\bETF\b|基金/i.test(position.name)) {complete = false; missing.push(position.name + '：未取得有效成分披露');}
+        if (position.is_etf || ['etf','fund','leveraged_etf','inverse_etf','etn'].includes(position.asset_type) || position.market==='FUND' || position.market==='US'&&['AIPO','SOXL','GDXU','INTW','BUG'].includes(position.symbol) || /\bETF\b|基金/i.test(position.name)) {complete = false; missing.push(position.name + '：未取得有效成分披露');}
         else add(id, position.name, amount, true);
         continue;
       }
+      const reference = ['notional_exposure','index_reference'].includes(fund.weight_basis);
+      const holdings = reference ? fund.risk_holdings || [] : fund.holdings || [];
+      if (reference && !holdings.length) {complete = false; missing.push(position.name + '：衍生品敞口未解析');}
+      if (fund.risk_incomplete) {complete = false; missing.push(position.name + '：已显示可核实敞口，指数或基金层尚未完全展开');}
       let covered = 0;
-      for (const [index, holding] of fund.holdings.entries()) {
+      for (const [index, holding] of holdings.entries()) {
         const mapped = amount * holding.weight / 100; covered += mapped;
         const identity=(holding.key||'').split(':');
         const holdingId = identity.length===2&&['CN','HK','US','KR','FUND','ASSET'].includes(identity[0])?key(identity[0],identity[1]):holding.key||id+':unmapped:'+index;
-        add(holdingId, holding.name, mapped, false, {fund: position.name, weight: holding.weight, amount: mapped, as_of: fund.as_of, source_url: fund.source_url});
+        add(holdingId, holding.name, mapped, false, {fund: position.name, weight: holding.weight, amount: mapped, as_of: fund.as_of, source_url: fund.source_url, reference});
       }
-      breakdown.push({key: id, name: position.name, as_of: fund.as_of, amount, mapped: covered, residual: amount - covered, coverage: fund.coverage, source_url: fund.source_url});
+      breakdown.push({key: id, name: position.name, as_of: fund.as_of, amount, mapped: covered, residual: reference ? null : amount - covered, coverage: fund.coverage, source_url: fund.source_url, weight_basis: fund.weight_basis, note: fund.risk_note});
     }
-    const base = denominator > 0 ? denominator : complete && total > 0 ? total : null;
+    const base = denominator > 0 ? denominator : valued && total > 0 ? total : null;
     const rows = [...combined.values()].map(r => ({...r, total: round(r.direct + r.indirect), pct: base ? (r.direct + r.indirect) / base * 100 : null}))
       .sort((a, b) => b.total - a.total);
     return {rows, breakdown, missing, complete, denominator: base, total};

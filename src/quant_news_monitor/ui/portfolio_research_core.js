@@ -6,7 +6,7 @@
   const date = x => typeof x === 'string' && Number.isFinite(Date.parse(x)) ? Date.parse(x) : null;
   const day = x => new Date(x).toISOString().slice(0,10);
   const key = r => r.target || r.market + ':' + r.symbol;
-  const isFund = r => ['etf','etn','fund'].includes(String(r.asset_type||'').toLowerCase()) || r.market==='FUND';
+  const isFund = r => r.is_etf || ['etf','etn','fund','leveraged_etf','inverse_etf'].includes(String(r.asset_type||'').toLowerCase()) || r.market==='FUND' || /\bETF\b|基金/i.test(r.name||'') || r.market==='US'&&['AIPO','SOXL','INTW','GDXU','BUG'].includes(r.symbol);
   const sectorNames = {'Finance':'金融','Non-Energy Minerals':'非能源矿产','Communications':'通信','Technology Services':'科技服务','Electronic Technology':'电子科技','Health Technology':'医疗科技','Health Services':'医疗服务','Energy Minerals':'能源矿产','Utilities':'公用事业','Consumer Durables':'耐用消费品','Consumer Non-Durables':'非耐用消费品','Consumer Services':'消费服务','Retail Trade':'零售','Industrial Services':'工业服务','Producer Manufacturing':'工业制造','Process Industries':'加工工业','Transportation':'交通运输','Commercial Services':'商业服务','Distribution Services':'分销服务','Miscellaneous':'其他'};
   Object.assign(sectorNames,{'Technology':'科技','Financial Services':'金融服务','Communication Services':'通信服务','Consumer Cyclical':'可选消费','Consumer Defensive':'必需消费','Healthcare':'医疗保健','Health Care':'医疗保健','Basic Materials':'基础材料','Energy':'能源','Industrials':'工业','Real Estate':'房地产','Information Technology':'信息技术','Consumer Discretionary':'可选消费','Consumer Staples':'必需消费','Financials':'金融','Materials':'材料'});
   const industryNames={
@@ -225,36 +225,48 @@
       samples:points.length,source:history?.source||'',adjusted:prepared.adjusted,basis:'7 个已完成的交易日收益区间；波动率按252日年化；'+(prepared.adjusted?'使用来源提供的复权收盘':'未取得复权序列，仅为价格变化')};
   }
   function lookthrough(positions,funds={},account={}) {
-    const exposures=new Map(),unknown=[],dates=[];
+    const exposures=new Map(),unknown=[],dates=[],missingFunds=[];
     let total=0,complete=true;
-    function add(id,name,value,origin,type='stock'){
-      const row=exposures.get(id)||{target:id,name,value:0,origins:[],type};row.value+=value;row.origins.push(origin);exposures.set(id,row);
+    const derivative=f=>['notional_exposure','index_reference'].includes(f?.weight_basis);
+    const holdings=f=>derivative(f)?f.risk_holdings||[]:f?.holdings||[];
+    const find=p=>funds[key(p)]||funds[p.symbol];
+    const fundPositions=positions.filter(p=>find(p)||isFund(p)||/etf|fund/i.test(p.type||''));
+    function add(id,name,value,origin,type='stock',reference=false){
+      const row=exposures.get(id)||{target:id,name,value:0,origins:[],type,reference:false};row.value+=value;row.origins.push(origin);row.reference ||= reference;exposures.set(id,row);
     }
     for(const row of positions) {
       const value=finite(row.market_value_base)?row.market_value_base:row.value;
       if(!finite(value)){complete=false;unknown.push(key(row)+' 缺少市值');continue;}total+=value;
-      const fund=funds[key(row)]||funds[row.symbol];
-      if(!fund){add(key(row),row.name||key(row),value,key(row));if(isFund(row)||/etf|fund/i.test(row.type||''))unknown.push(key(row)+' 底层持仓未覆盖');continue;}
-      dates.push({target:key(row),as_of:fund.as_of||fund.holdings_date||null,source:fund.source,source_url:fund.source_url});
+      const fund=find(row);
+      if(!fund){if(fundPositions.includes(row)){unknown.push(key(row)+' 底层数据缺失，无法判断重叠');missingFunds.push(key(row));dates.push({target:key(row),status:'底层数据缺失'});}else add(key(row),row.name||key(row),value,key(row));continue;}
+      const reference=derivative(fund),hs=holdings(fund);
+      dates.push({target:key(row),as_of:fund.as_of||fund.holdings_date||null,source:fund.source,source_url:fund.source_url,
+        status:reference?(fund.weight_basis==='index_reference'?'日目标参考敞口':'名义敞口（已含杠杆）'):fund.partial?'部分持仓披露':'持仓披露',note:fund.risk_note||fund.provenance||''});
+      if(reference&&!hs.length){unknown.push(key(row)+' 衍生品敞口未解析，不能按普通资产权重穿透');continue;}
+      if(fund.risk_incomplete)unknown.push(key(row)+' 已显示可核实敞口，指数或基金层尚未完全展开');
       if(fund.partial)unknown.push(key(row)+' 仅取得公开重仓，底仓范围不完整');
+      if(!reference&&hs.some(h=>(h.type||'stock')!=='cash'&&(!(h.key||h.target)||(h.type||'stock')!=='stock')))unknown.push(key(row)+' 部分资产尚未映射到可核实的股票');
       let sum=0;
-      for(const holding of fund.holdings||[]) {
+      for(const holding of hs) {
         if(!finite(holding.weight)){unknown.push(key(row)+' 持仓权重无效');continue;}sum+=holding.weight;
         const id=holding.key||holding.target||'UNRESOLVED:'+key(row)+':'+(holding.symbol||holding.name);
-        add(id,holding.name||holding.symbol,value*holding.weight/100,key(row),holding.type||'stock');
+        add(id,holding.name||holding.symbol,value*holding.weight/100,key(row),holding.type||'stock',reference);
       }
-      if(Math.abs(100-sum)>0.01)unknown.push(key(row)+' 披露权重合计 '+sum.toFixed(2)+'%，未补齐或归一化');
+      if(!reference&&Math.abs(100-sum)>0.05)unknown.push(key(row)+' 披露权重合计 '+sum.toFixed(2)+'%，未补齐或归一化');
     }
     const denominator=account.basis==='total'?finite(account.cash_base)&&account.receivable_base!==null&&account.payable_base!==null?total+account.cash_base+(account.receivable_base||0)-(account.payable_base||0):null:total;
     const rows=[...exposures.values()].map(r=>({...r,weight:complete&&denominator>0?r.value/denominator*100:null,overlap:new Set(r.origins).size>1})).sort((a,b)=>b.value-a.value);
-    const names=[...new Set(positions.map(p=>funds[key(p)]?key(p):funds[p.symbol]?p.symbol:null).filter(Boolean))],pairs=[];
+    const names=[...new Set(fundPositions.map(p=>funds[key(p)]?key(p):funds[p.symbol]?p.symbol:key(p)))],pairs=[];
     for(let i=0;i<names.length;i++)for(let j=i+1;j<names.length;j++){
-      const maps=[names[i],names[j]].map(id=>{const map=new Map();for(const h of funds[id].holdings||[]){const k=h.key||h.target;if(k&&finite(h.weight)&&h.weight>0&&(h.type||'stock')==='stock')map.set(k,(map.get(k)||0)+h.weight);}return map;});
+      const fs=[funds[names[i]],funds[names[j]]];
+      const maps=fs.map(f=>{const map=new Map();for(const h of holdings(f)){const k=h.key||h.target;if(k&&finite(h.weight)&&h.weight>0&&(h.type||'stock')==='stock')map.set(k,(map.get(k)||0)+h.weight);}return map;});
       const shared=[...maps[0]].filter(([id])=>maps[1].has(id));
-      const valid=[names[i],names[j]].every(id=>{const hs=funds[id].holdings||[];return !funds[id].partial&&hs.length&&hs.every(h=>finite(h.weight)&&h.weight>=0&&['stock','cash'].includes(h.type||'stock')&&((h.type||'stock')==='cash'||h.key||h.target))&&Math.abs(hs.reduce((s,h)=>s+h.weight,0)-100)<=0.05;});
-      pairs.push({a:names[i],b:names[j],count:shared.length,overlap:valid?shared.reduce((s,[id,w])=>s+Math.min(w,maps[1].get(id)),0):null});
+      const valid=fs.every(f=>{const hs=holdings(f);return f&&!derivative(f)&&!f.partial&&hs.length&&hs.every(h=>finite(h.weight)&&h.weight>=0&&['stock','cash'].includes(h.type||'stock')&&((h.type||'stock')==='cash'||h.key||h.target))&&Math.abs(hs.reduce((s,h)=>s+h.weight,0)-100)<=0.05;})&&!!fs[0].as_of&&fs[0].as_of===fs[1].as_of;
+      const reason=fs.some(f=>!f)?'底层数据缺失':fs.some(derivative)?'含杠杆或指数敞口，不作普通权重重叠率':fs[0].as_of!==fs[1].as_of?'披露日期不同':'权重范围不完整或含负权重';
+      pairs.push({a:names[i],b:names[j],count:maps.every(m=>m.size)?shared.length:null,overlap:valid?shared.reduce((s,[id,w])=>s+Math.min(w,maps[1].get(id)),0):null,reason:valid?'':reason});
     }
-    return {rows,overlaps:rows.filter(r=>r.overlap),pairs,unknown,dates,complete:complete&&!unknown.length,note:'按披露权重穿透，不与ETF外层重复相加；缺失权重不补齐。重叠率是共同股票较小权重之和，负权重/衍生品不作普通股票重叠率。'};
+    return {rows,overlaps:rows.filter(r=>r.overlap&&r.type==='stock'),pairs,unknown,dates,missingFunds,fundCount:fundPositions.length,complete:complete&&!unknown.length,
+      note:'参考敞口金额用于风险分析，不计入账户市值。股票底仓与名义敞口按各自披露计算，不重复加入基金外层或现金抵押品，不再叠乘杠杆；普通权重重叠率仅用于同日、完整、无负权重的股票基金。'};
   }
   const eventKey=e=>JSON.stringify([e.target,e.event_id||'',e.event_id?'':e.title,e.event_id?'':e.source_url||'']);
   function latestEvents(events,asOf=Date.now()) {
@@ -606,9 +618,23 @@
     revenue_growth:['收入增长率','成长',1,10],leverage:['债务/权益','风险',-1,1],
     volatility:['年化波动率','风险',-1,20],dividend_yield:['股息率','股息收益',1,3]
   };
+  function peerPeriodDates(period) {
+    const text=String(period),standard=text.match(/^(\d{4})(?:([HQ])([1-4]))?$/);
+    let dates;
+    if(standard){
+      const [,year,kind,part]=standard;
+      if(kind==='H'&&Number(part)>2)return null;
+      const end=kind==='H'?(part==='1'?'06-30':'12-31'):kind==='Q'?['03-31','06-30','09-30','12-31'][Number(part)-1]:'12-31';
+      dates=[year+'-'+end];
+    }else if(/^\d{4}-\d{2}-\d{2}(\/\d{4}-\d{2}-\d{2})?$/.test(text))dates=text.split('/');
+    else return null;
+    if(dates.some(value=>date(value)===null||new Date(date(value)).toISOString().slice(0,10)!==value))return null;
+    return dates.length===2&&dates[0]>dates[1]?null:dates;
+  }
   function peerEvidence(own,row,metric,now) {
     const a=row[metric],b=own[metric],fail=reason=>({valid:false,reason,reliability:0});
-    if(!a||!b||!finite(a.value)||!finite(b.value))return fail('缺少双方有效数值');
+    if(!a||!finite(a.value))return fail('候选公司缺少有效数值');
+    if(!b||!finite(b.value))return fail('当前公司缺少有效数值');
     if(!a.basis||a.basis!==b.basis||!a.currency||a.currency!==b.currency||a.currency==='unverified')return fail('指标口径或单位不一致');
     if(['pe','pb','ps'].includes(metric)&&(a.value<=0||b.value<=0))return fail('负值或零估值倍数不参与便宜程度排名');
     if(['leverage','npl','volatility','dividend_yield'].includes(metric)&&(a.value<0||b.value<0))return fail('负权益或异常负值，不能解释为低风险');
@@ -616,7 +642,11 @@
     const dates=[date(a.as_of),date(b.as_of)];
     if(dates.some(t=>t===null||t>now||now-t>14*DAY)||Math.abs(dates[0]-dates[1])>7*DAY)return fail('快照超过14日、相差超过7日或来自未来');
     if(a.period||b.period){
-      if(!a.period||a.period!==b.period)return fail('报告期或收益区间不一致');
+      if(!a.period||a.period!==b.period)return fail(`报告期或收益区间不一致（候选 ${a.period||'未取得'}；当前 ${b.period||'未取得'}）`);
+      if((a.period_start||b.period_start)&&a.period_start!==b.period_start)return fail('财务期间起点不同，累计与单季不能混比');
+      const ends=peerPeriodDates(a.period);
+      if(!ends||ends.some(end=>date(end)>now))return fail('报告期包含未来或无效日期');
+      if(a.period_start&&(!/^\d{4}-\d{2}-\d{2}$/.test(a.period_start)||!peerPeriodDates(a.period_start)||date(a.period_start)>date(ends[ends.length-1])))return fail('财务期间起点无效或晚于期末');
       return {valid:true,reliability:1,reason:'相同期间、口径与单位'};
     }
     if(metric==='dividend_yield')return {valid:true,reliability:1,reason:'同口径当前股息率，非未来分红承诺'};
@@ -625,10 +655,24 @@
       return {valid:true,reliability:0.65,reason:'同来源最新财务快照；报告期末未取得，仅作折扣初筛'};
     return fail('缺少报告期或可追溯的来源字段');
   }
+  function peerBoundary(row) {
+    const groups=new Map(),snapshots=[],missing=[];
+    for(const e of row.evidence){
+      if(!e.valid){missing.push(`${e.label}：${e.reason}`);continue;}
+      if(e.currentPeriod&&e.currentPeriod===e.candidatePeriod){
+        const labels=groups.get(e.currentPeriod)||[];labels.push(e.label);groups.set(e.currentPeriod,labels);
+      }else if(e.reliability<1)snapshots.push(e.label);
+    }
+    const verified=[...groups].map(([period,labels])=>`${period}：${labels.join('、')}`);
+    const financialVerified=verified.length?`已核对 ${verified.join('；')}`:'尚无双方同报告期的财务指标';
+    return {verified,snapshots,missing,summary:financialVerified,
+      business:`行业分类：${row.industry}；主营收入构成与业务持续性仍需结合分部披露判断。`,
+      effect:snapshots.length?`快照初筛：${snapshots.join('、')}未取得双方可比报告期，进入评分时按0.65证据系数计分。`:'有效指标按已核验期间或当前股息率口径比较。'};
+  }
   function peerAnalysis(target,rows,now=Date.now()) {
     rows=peerRows(rows.filter(r=>date(r.observed_at)!==null&&date(r.observed_at)<=now));
     const own=rows.find(r=>r.target===target),profile=peerProfile(own?.industry),weights=profile.weights;
-    const result={version:PEER_VERSION,profile,asOf:new Date(now).toISOString(),candidates:[],excluded:[],commonCoverage:0,commonMetrics:[],ranked:0,
+    const result={version:PEER_VERSION,profile,metricLabels:Object.fromEntries(Object.keys(weights).map(k=>[k,own?.[k]?.label||PEER_METRICS[k][0]])),asOf:new Date(now).toISOString(),candidates:[],excluded:[],commonCoverage:0,commonMetrics:[],ranked:0,
       method:'相对研究分以当前标的50为基准；同一候选组使用共同指标，缺失权重不重新分配。高于50仅表示该规则下相对占优，不是上涨概率、收益预测或买入指令。',
       formula:'50 + 0.5 × Σ[原始权重 × 证据系数 × 方向化差异]；差异=(候选−当前)/max(|候选|,|当前|,尺度下限)，限幅±1。最新财务快照系数0.65，同期证据1。',
       universe:'仅同市场、同细分行业、同报价币种的股票；公开初筛取市值前16家并保留当前标的，另含已缓存同业，非全市场最优排名。',
@@ -644,9 +688,16 @@
       else if(!/^https:\/\//.test(row.source_url||'')||!/^https:\/\//.test(own.source_url||''))excluded='缺少可追溯来源';
       if(excluded){result.excluded.push({target:row.target,name:row.name,reason:excluded});continue;}
       const evidence=Object.entries(weights).map(([metric,weight])=>{
-        const [label,dimension,direction,floor]=PEER_METRICS[metric],check=peerEvidence(own,row,metric,now);
+        const [defaultLabel,dimension,direction,floor]=PEER_METRICS[metric],label=row[metric]?.label||own[metric]?.label||defaultLabel,check=peerEvidence(own,row,metric,now);
         const unit=check.valid?Math.max(-1,Math.min(1,direction*(row[metric].value-own[metric].value)/Math.max(Math.abs(row[metric].value),Math.abs(own[metric].value),floor))):null;
-        return {metric,label,dimension,weight,direction,floor,...check,unit,current:own[metric]?.value??null,candidate:row[metric]?.value??null};
+        return {metric,label,dimension,weight,direction,floor,...check,unit,current:own[metric]?.value??null,candidate:row[metric]?.value??null,
+          currentPeriod:own[metric]?.period||'',candidatePeriod:row[metric]?.period||'',
+          currentPeriodStart:own[metric]?.period_start||'',candidatePeriodStart:row[metric]?.period_start||'',
+          currentBasis:own[metric]?.basis||'',candidateBasis:row[metric]?.basis||'',
+          currentAsOf:own[metric]?.as_of||'',candidateAsOf:row[metric]?.as_of||'',
+          currentFiledAt:own[metric]?.filing_date||'',candidateFiledAt:row[metric]?.filing_date||'',
+          currentSource:own[metric]?.source||own.source,currentSourceUrl:own[metric]?.source_url||own.source_url,
+          candidateSource:row[metric]?.source||row.source,candidateSourceUrl:row[metric]?.source_url||row.source_url};
       });
       const valid=evidence.filter(e=>e.valid),coverage=valid.reduce((s,e)=>s+e.weight,0),dims=new Set(valid.map(e=>e.dimension));
       const eligible=coverage>=60&&dims.size>=3&&dims.has('估值')&&dims.has('经营质量');
@@ -664,17 +715,19 @@
     }
     const common=cohort.members.length?cohort.metrics:[],selected=new Set(cohort.members.map(r=>r.target));
     const commonWeight=common.reduce((s,k)=>s+weights[k],0),dims=new Set(common.map(k=>PEER_METRICS[k][1]));
-    result.commonCoverage=commonWeight;result.commonMetrics=common.map(k=>PEER_METRICS[k][0]);
+    result.commonCoverage=commonWeight;result.commonMetrics=common.map(k=>result.metricLabels[k]);
     const canRank=commonWeight>=60&&dims.size>=3&&dims.has('估值')&&dims.has('经营质量');
     for(const row of result.candidates){
       const evidence=row.evidence.map(e=>({...e,used:canRank&&selected.has(row.target)&&common.includes(e.metric),contribution:canRank&&selected.has(row.target)&&common.includes(e.metric)?0.5*e.weight*e.reliability*e.unit:null}));
       row.evidence=evidence;
+      row.boundary=peerBoundary(row);
       if(!canRank||!selected.has(row.target)){if(row.eligible)row.reason='未覆盖最大可比组的统一指标，保留双边差异，不与该组混排。';continue;}
       row.score=50+evidence.reduce((s,e)=>s+(e.contribution??0),0);
       const effective=evidence.filter(e=>e.used).reduce((s,e)=>s+e.weight*e.reliability,0),uncertainty=(100-effective)/2;
       row.interval=[Math.max(0,row.score-uncertainty),Math.min(100,row.score+uncertainty)];
       row.effectiveCoverage=effective;row.snapshotOnly=evidence.some(e=>e.used&&e.reliability<1);
-      row.reason=row.snapshotOnly?'快照初筛，尚未完成同报告期核验':'同期证据初筛，仍须验证主营与持续性';
+      row.reason=row.boundary.summary;
+      if(row.snapshotOnly)row.reason+='；'+row.boundary.effect;
       const positive=evidence.filter(e=>e.contribution>0).sort((a,b)=>b.contribution-a.contribution),negative=evidence.filter(e=>e.contribution<0).sort((a,b)=>a.contribution-b.contribution);
       row.drivers=`主要加分：${positive.slice(0,2).map(e=>e.label).join('、')||'未发现'}；主要减分：${negative.slice(0,2).map(e=>e.label).join('、')||'当前样本未发现'}。`;
       row.dimensions=[...new Set(evidence.map(e=>e.dimension))].map(name=>({name,contribution:evidence.filter(e=>e.dimension===name&&e.used).reduce((s,e)=>s+e.contribution,0),used:evidence.some(e=>e.dimension===name&&e.used)}));
@@ -709,7 +762,7 @@
     add('现金与汇率会怎样改变结果',`现金占总资产 ${percentText(model.cash)}；${model.complete?`已分类的非${currency}计价证券占 ${percentText(foreignWeight)}`:'非基准币种占比暂不可算'}。`,'现金降低证券方向暴露，但也可能带来机会成本。报价币种只是估值换算敞口，不等于公司的实际收入、成本或对冲敞口。','先确定流动性需求及基准币种；比较同业时保持价格、盈利和股息的币种及股份类别一致，不能直接混比A股与H股。');
     const pairs=model.correlations.filter(r=>finite(r.correlation)),high=pairs.filter(r=>r.correlation>=0.7).sort((a,b)=>b.correlation-a.correlation),largest=high[0];
     add('相关性：分散是否真实存在',`${model.correlations.length} 对持仓中，${pairs.length} 对满足复权及样本要求；${high.length} 对历史相关系数不低于0.70。${largest?`其中 ${largest.a} / ${largest.b} 为 ${numberText(largest.correlation,3)}，${largest.samples} 个对齐区间。`:''}`,'0.70只作为检查阈值，不是未来同步上涨概率。高正相关提示可能重复承担同一风险；低相关或负相关也可能在危机中变化。','先检查高权重且高相关的组合，再核对共同业务驱动。没有足够样本的配对标记未知，不能当成相关性为零。');
-    add('ETF 是否重复持有同一家公司',`已知底层重复敞口 ${exposure.overlaps.length} 项；${exposure.unknown.length} 项底仓或权重覆盖提示。${exposure.overlaps[0]?`最大已知重复标的 ${exposure.overlaps[0].name}，穿透占比 ${percentText(exposure.overlaps[0].weight)}。`:''}`,'直持股票与ETF底仓可能重复，不能把ETF外层市值和全部底仓再次相加。不同披露日也会影响比较。','优先核对最新官方底仓与披露日；仅在完整同口径底仓下解读重叠率，缺失部分不补齐到100%。');
+    add('ETF 是否重复持有同一家公司',`${exposure.overlaps.length?`已知底层重复敞口 ${exposure.overlaps.length} 项`:exposure.complete?'已披露范围未发现重复持股':'底层数据未齐，暂不能判断重叠'}；${exposure.unknown.length} 项底仓或权重覆盖提示。${exposure.overlaps[0]?`最大已知重复标的 ${exposure.overlaps[0].name}，相对组合金额 ${percentText(exposure.overlaps[0].weight)}。`:''}`,'直持股票与ETF底仓可能重复，不能把ETF外层市值和全部底仓再次相加。不同披露日也会影响比较。','优先核对最新官方底仓与披露日；仅在完整同口径底仓下解读重叠率，缺失部分不补齐到100%。');
     const valid=model.complete&&model.total>0&&finite(account.cash_base)&&account.cash_base>=0&&positions.every(p=>finite(p.value??p.market_value_base)&&(p.value??p.market_value_base)>=0);
     add('压力测试：假设发生，不是预测',valid?`假设最大持仓单独下跌20%，其他证券、现金和汇率不变，总资产机械变化约 -${numberText(model.max*0.2)}%；假设全部证券同时下跌10%，约 -${numberText((1-(account.cash_base+(account.receivable_base||0)-(account.payable_base||0))/model.total)*10)}%。`:'金额不全、净资产非正或存在负仓位，暂停简单多头压力测算。','这里只做仓位乘冲击幅度的敏感性分析，未模拟跳空、衍生品、税费、相关性变化与汇率联动，也不是最大可能亏损或VaR。','用自己的可承受损失检查仓位是否匹配目标；若机械冲击已经难以接受，应先研究风险预算，而不是依赖更乐观的价格预测。');
     return {model,sections,exposure};

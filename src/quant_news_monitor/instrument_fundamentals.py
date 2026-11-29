@@ -141,6 +141,19 @@ def _holdings_classification(positions, market):
 def foreign_fund_evidence(symbol, today):
     from .etf_sources import holdings_source, _http
     from .etf_research import parse_import
+    from .etf_issuers import SUPPORTED, fetch_issuer_fund
+    if symbol in SUPPORTED:
+        fund = fetch_issuer_fund(symbol, _http, today)
+        positions = sorted(fund['holdings'], key=lambda row: -row['weight'])
+        ordinary = fund['weight_basis'] == 'net_assets'
+        classification = _holdings_classification(positions, 'US') if ordinary else {
+            'sectors': [], 'classification_coverage_pct': None,
+            'classification_note': fund['provenance']}
+        return [{**_evidence('F2', fund['source'], fund['source_url'], fund['as_of'],
+                            fund['provenance'], fund=True),
+                 'holdings': positions, 'coverage': 'issuer_holdings' if ordinary else fund['weight_basis'],
+                 'weight_basis': fund['weight_basis'], 'coverage_pct': fund['coverage_pct'] if ordinary else None,
+                 **classification}]
     source = holdings_source(symbol)
     if not source:
         return []

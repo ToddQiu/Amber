@@ -139,7 +139,7 @@ def _render(book):
         if kind == '基金配对':
             table(['基金配对', '共同股票数', '重叠率 / 缺项'], [[f'{r[1]} / {r[2]}', fmt(r[5], decimals=0), r[8] or fmt(r[6], True)] for r in chosen], [.5, .2, .3])
         else:
-            table(['底层标的', '来源持仓', '穿透市值', '占比'], [[r[1], r[2], p(fmt(r[3]), numeric), p(fmt(r[4], True), numeric)] for r in chosen], [.27, .30, .25, .18])
+            table(['底层标的', '来源持仓', '敞口参考金额', '相对占比'], [[r[1], r[2], p(fmt(r[3]), numeric), p(fmt(r[4], True), numeric)] for r in chosen], [.27, .30, .25, .18])
     for r in exposure:
         if r[0] == '资料说明': story.append(p(r[8], small))
         elif r[0] == '基金报告期': story.append(p(f'{r[1]}  |  披露期末 {fmt(r[7])}  |  {r[8] or "来源未取得"}', small, r[9]))

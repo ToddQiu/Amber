@@ -231,13 +231,13 @@ def analysis_workbook(account, payload, *, captured_at):
     for row in _rows(exposure, 'pairs', MAX_PAIRS):
         overlap = _percent(row.get('overlap'))
         overlap_rows.append(['基金配对', _text(row.get('a')), _text(row.get('b')), None, None, _number(row.get('count')), overlap,
-                             None, '完整同口径底仓不足' if overlap is None else None])
+                             None, _text(row.get('reason') or '完整同口径底仓不足') if overlap is None else None])
     overlap_rows.extend(['基金报告期', _text(row.get('target')), None, None, None, None, None, _date(row.get('as_of')),
-                         _text(row.get('source')), _text(row.get('source_url'))]
+                         _text(' · '.join(str(row.get(k) or '') for k in ('status', 'note', 'source'))), _text(row.get('source_url'))]
                         for row in _rows(exposure, 'dates', MAX_HOLDINGS))
     overlap_rows.extend(['资料说明', None, None, None, None, None, None, None, _text(note)]
                         for note in [exposure.get('note'), *_list(exposure.get('unknown', []), 2000)] if note)
-    _table(book, 'ETF穿透与重叠', 'AnalysisEtf', ['类型', '标的', '来源持仓或对比基金', f'穿透市值（{currency}）', '穿透占比',
+    _table(book, 'ETF穿透与重叠', 'AnalysisEtf', ['类型', '标的', '来源持仓或对比基金', f'敞口参考金额（{currency}）', '相对组合金额',
            '共同股票数', '核验重叠率', '披露持仓期末', '口径或缺失原因', '资料来源链接'], overlap_rows,
            widths={3: 43, 9: 67, 10: 44}, percentages=(5, 7), height=40)
     diagnosis = [['配置口径', _text(risk.get('note')), None, None]]

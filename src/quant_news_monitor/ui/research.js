@@ -656,7 +656,11 @@ const etfCatalog = {
   BUG: {name:"Global X Cybersecurity ETF", theme:"网络安全", scope:"网络安全企业；包含非美国上市证券", weighting:"持仓非等权；市值加权约束见官方 2023 摘要", fee:0.50, feeDate:"2026-10-05 官网资料", source:"https://www.globalxetfs.com/funds/bug", methodology:"https://assets.globalxetfs.com/funds/documents/bug/Index-Methodology-Summary.pdf", focus:"安全预算、续费、平台整合和竞争。安全需求长期存在，不代表成分公司每个季度都能增长。", condition:"订单与续费改善，竞争没有显著侵蚀利润，主要持仓估值合理。", invalidation:"大客户削减预算、竞争压价，或产品事故与集中持仓拖累经营。"},
 };
 const etfSymbols = Object.keys(etfCatalog);
-const etfTypes = {stock:"股票",cash:"现金 / 货币基金",future:"期货",other:"其他"};
+const etfTypes = {stock:"股票",cash:"现金 / 货币基金",future:"期货",swap:"互换",fund:"基金",other:"其他"};
+
+function etfWeightLabel(fund) {
+  return fund?.weight_basis==="notional_exposure"?"披露名义敞口 / 权重":fund?.weight_basis==="index_reference"?"参考指数权重":"净资产权重";
+}
 
 function parseEtfSelection(value) {
   const symbols=[...new Set(String(value).toUpperCase().trim().split(/[\s,，、;；]+/).filter(Boolean))];
@@ -671,7 +675,7 @@ function etfMeta(symbol, market) {
 }
 
 function etfMarketAnalysis(market, symbol) {
-  if (!market || market.meta?.symbol?.toUpperCase()!==symbol || market.meta?.instrumentType!=="ETF") return null;
+  if (!market || market.meta?.symbol?.toUpperCase()!==symbol || !(symbol==="GDXU"?["ETF","ETN"]:["ETF"]).includes(market.meta?.instrumentType)) return null;
   const values=market.indicators?.adjclose?.[0]?.adjclose || market.indicators?.quote?.[0]?.close || [];
   const rows=(market.timestamp || []).map((time,i)=>({time,close:values[i]})).filter(row=>Number.isFinite(row.time)&&Number.isFinite(row.close)&&row.close>0).sort((a,b)=>a.time-b.time);
   if (!rows.length) return null;
@@ -690,9 +694,13 @@ function etfAnalysis(fund, market, symbol) {
     facts.push(`持仓 ${fund.as_of}：${stats.stocks} 条股票项目，前十大正权重股票占 ${stats.top10.toFixed(2)}%。`);
     if(stats.largest)facts.push(`最大股票 ${stats.largest.symbol} 占 ${stats.largest.weight.toFixed(2)}%。`);
     if(stats.other || !stats.stocks)facts.push(`非股票净权重 ${stats.other.toFixed(2)}%；股票交集不能衡量债券、期货或杠杆风险。`);
-  }else facts.push("完整持仓缺失：不估算集中度，也不把缺失成分当作未持有。");
+  }else facts.push(fund && !etfAssetWeights(fund) ? `${fund.as_of}：${fund.provenance}；股票集中度和重叠率不适用。` : "完整持仓缺失：不估算集中度，也不把缺失成分当作未持有。");
   if(price)facts.push(`${price.samples} 个日线样本，样本内最大回撤 ${price.drawdown.toFixed(2)}%；${price.basis}，不是未来亏损上限。`);
-  return {facts,stance:price?.stance || "行情待核验",inference:stats ? (stats.top10>=50?"按前十大正权重股票超过 50% 的提示阈值，少数公司对组合影响较大。":"前十大集中度未超过 50% 提示阈值，但不能据此认定低风险或充分分散。") : "缺少持仓，暂不能判断行业暴露与分散效果。"};
+  return {facts,stance:price?.stance || "行情待核验",inference:stats ? (stats.top10>=50?"按前十大正权重股票超过 50% 的提示阈值，少数公司对组合影响较大。":"前十大集中度未超过 50% 提示阈值，但不能据此认定低风险或充分分散。") : fund && !etfAssetWeights(fund) ? fund.provenance : "缺少持仓，暂不能判断行业暴露与分散效果。"};
+}
+
+function etfAssetWeights(fund) {
+  return !!fund && !["notional_exposure","index_reference"].includes(fund.weight_basis);
 }
 
 function etfWeight(value) {
@@ -709,7 +717,7 @@ function etfStockWeights(fund) {
 }
 
 function etfStatistics(fund) {
-  if (!fund) return null;
+  if (!etfAssetWeights(fund)) return null;
   const rows=fund.holdings, stocks=rows.filter(row=>row.type==="stock");
   const grouped=new Map();
   for (const [index,row] of stocks.entries()) {
@@ -723,7 +731,7 @@ function etfStatistics(fund) {
 }
 
 function etfOverlap(first, second) {
-  if (!first || !second) return null;
+  if (!etfAssetWeights(first) || !etfAssetWeights(second)) return null;
   const a=etfStockWeights(first),b=etfStockWeights(second);let weight=0,count=0;
   for (const [key,value] of a) if (b.has(key)) {weight+=Math.min(value,b.get(key));count++;}
   return {weight,count};
@@ -731,7 +739,7 @@ function etfOverlap(first, second) {
 
 function etfCompareRows(funds, {symbols=etfSymbols, filter="shared", search=""}={}) {
   const rows=new Map(),query=search.trim().toLocaleLowerCase();
-  for (const symbol of Object.keys(funds)) for (const holding of funds[symbol]?.holdings || []) {
+  for (const symbol of Object.keys(funds)) for (const holding of etfAssetWeights(funds[symbol]) ? funds[symbol].holdings : []) {
     if (holding.type!=="stock" || !holding.key) continue;
     const row=rows.get(holding.key) || {key:holding.key,name:holding.name,symbol:holding.symbol,weights:{}};
     row.weights[symbol]=(row.weights[symbol] || 0)+holding.weight;rows.set(holding.key,row);
@@ -827,7 +835,8 @@ function renderEtfResearch(force=false) {
   const summary=etfTable(headers),stats=Object.fromEntries(etfSymbols.map(symbol=>[symbol,etfStatistics(funds[symbol])]));
   const metrics=[
     ["持仓日期",symbol=>funds[symbol]?.as_of || "待导入"],
-    ["股票 / 全部项目",symbol=>stats[symbol] ? `${stats[symbol].stocks} / ${stats[symbol].items}` : "未取得"],
+    ["披露口径",symbol=>funds[symbol] ? etfWeightLabel(funds[symbol]) : "未取得"],
+    ["股票 / 全部项目",symbol=>stats[symbol] ? `${stats[symbol].stocks} / ${stats[symbol].items}` : funds[symbol] ? `不适用 / ${funds[symbol].holdings.length}` : "未取得"],
     ["行情样本截至",symbol=>researchDate(etfMarketAnalysis(remote[symbol]?.market,symbol)?.as_of)],
     ["近 20 交易日价格变化",symbol=>researchNumber(etfMarketAnalysis(remote[symbol]?.market,symbol)?.change20,2,"%")],
     ["近 60 交易日价格变化",symbol=>researchNumber(etfMarketAnalysis(remote[symbol]?.market,symbol)?.change60,2,"%")],
@@ -862,7 +871,7 @@ function renderEtfResearch(force=false) {
     const row=el("tr"),heading=el("th","",first);heading.scope="row";row.append(heading);
     for (const second of etfSymbols) {
       const cell=el("td"),overlap=first===second ? null : etfOverlap(funds[first],funds[second]);
-      if (!overlap) cell.textContent=first===second?"自身":"待导入";
+      if (!overlap) {cell.textContent=first===second?"自身":funds[first]&&funds[second]?"不可比":"待导入";if(first!==second&&funds[first]&&funds[second])cell.title="名义敞口或参考指数成分不是普通净资产权重，不计算股票重叠率。";}
       else {
         const button=el("button","etf-overlap-button");button.type="button";button.dataset.etfFocus=`pair:${first}:${second}`;
         button.append(el("strong","",`${researchNumber(overlap.weight)} 点`),el("small","",`${overlap.count} 个股票`));
@@ -878,16 +887,16 @@ function renderEtfResearch(force=false) {
   researchEl("etf-overlap-matrix").replaceChildren(matrix.table);
   const filter=researchEl("etf-overlap-filter").value, symbols=researchState.etfPair || etfSymbols;
   const compareRows=etfCompareRows(funds,{symbols,filter,search:researchEl("etf-overlap-search").value});
-  const partial=available.length<etfSymbols.length;
+  const partial=available.length<etfSymbols.length,restricted=available.some(symbol=>!etfAssetWeights(funds[symbol]));
   researchEl("etf-pair-reset").hidden=!researchState.etfPair;
-  researchEl("etf-overlap-count").textContent=`${researchState.etfPair ? symbols.join(" × ") : `${etfSymbols.length} 只对照`} · ${compareRows.length} 条${partial ? " · 数据未齐，仅比较已有持仓" : ""}${filter==="unique" && partial ? "，不能据此认定所选组合中的独有持仓" : ""}`;
+  researchEl("etf-overlap-count").textContent=`${researchState.etfPair ? symbols.join(" × ") : `${etfSymbols.length} 只对照`} · ${compareRows.length} 条${partial ? " · 数据未齐，仅比较已有持仓" : ""}${restricted ? " · 名义敞口及参考指数未参与普通持仓比较" : ""}${filter==="unique" && (partial||restricted) ? "，不能据此认定所选组合中的独有持仓" : ""}`;
   const comparison=etfTable(["公司 / 代码",...etfSymbols]);
   for (const item of compareRows) {
     const row=el("tr"),identity=el("td");identity.append(el("strong","",instrumentName({target:item.key,name:item.name})),el("small","etf-code",item.key),instrumentBriefNode({target:item.key}));row.append(identity);
-    for (const symbol of etfSymbols) row.append(el("td",funds[symbol] ? "etf-weight" : "etf-missing",!funds[symbol] ? "待导入" : Object.hasOwn(item.weights,symbol) ? `${researchNumber(item.weights[symbol])}%` : "未持有"));
+    for (const symbol of etfSymbols) row.append(el("td",funds[symbol] ? "etf-weight" : "etf-missing",!funds[symbol] ? "待导入" : !etfAssetWeights(funds[symbol]) ? "不可比" : Object.hasOwn(item.weights,symbol) ? `${researchNumber(item.weights[symbol])}%` : "未持有"));
     comparison.body.append(row);
   }
-  researchEl("etf-overlap-list").replaceChildren(compareRows.length ? comparison.table : el("p","etf-empty",available.length<2 ? "至少导入两只 ETF 后才能比较重叠。" : "当前筛选没有匹配的股票。"));
+  researchEl("etf-overlap-list").replaceChildren(compareRows.length ? comparison.table : el("p","etf-empty",restricted ? "当前筛选没有可比较的普通股票持仓；名义敞口及参考指数成分不参与此项比较。" : available.length<2 ? "至少导入两只 ETF 后才能比较重叠。" : "当前筛选没有匹配的股票。"));
   const tabs=researchEl("etf-fund-tabs");tabs.replaceChildren();
   for (const symbol of etfSymbols) {const button=el("button","",symbol);button.type="button";button.dataset.etfFocus=`fund:${symbol}`;button.classList.toggle("active",symbol===researchState.etfSelected);button.setAttribute("aria-pressed",String(symbol===researchState.etfSelected));button.addEventListener("click",()=>etfChoose(symbol));tabs.append(button);}
   renderEtfHoldings(funds);
@@ -899,8 +908,8 @@ function renderEtfHoldings(funds) {
   source.replaceChildren(el("strong","",`${symbol} · ${meta.name}`),instrumentBriefNode(`US:${symbol}`));
   if (fund) {
     const stats=etfStatistics(fund);
-    source.append(el("span","",`持仓 ${fund.as_of} · ${fund.provenance} · ${fund.filename} · 文件 SHA256 ${(fund.source_sha256 || "").slice(0,12)}`));
-    if(stats.unmatched)source.append(el("span","negative",`${stats.unmatched} 个股票代码未识别，未纳入重叠计算`));
+    source.append(el("span","",`披露 ${fund.as_of} · ${fund.provenance}${fund.filename ? ` · ${fund.filename}` : ""} · 文件 SHA256 ${(fund.source_sha256 || "").slice(0,12)}`));
+    if(stats?.unmatched)source.append(el("span","negative",`${stats.unmatched} 个股票代码未识别，未纳入重叠计算`));
     if(fund.source_url)researchLink(source,"原始持仓文件",fund.source_url);
     for(const url of fund.source_urls || [])researchLink(source,"文件记录的来源",url);
     const inputId=researchState.etfRemote[symbol]?.input_id || researchState.etf.id;
@@ -912,10 +921,10 @@ function renderEtfHoldings(funds) {
   researchEl("etf-holdings-export").disabled=!fund;
   if (!fund || !rows.length) container.replaceChildren(el("p","etf-empty",fund ? "当前筛选没有匹配的持仓项目。" : "尚未导入：集中度、权重和重叠数据不作估算。"));
   else {
-    const table=etfTable(["公司 / 持仓项目","代码","类型","净资产权重","原文行号"]);
+    const table=etfTable(["公司 / 持仓项目","代码","类型",etfWeightLabel(fund),"原文行号"]);
     for (const item of rows) {
       const row=el("tr"),name=el("td");name.append(el("strong","",etfHoldingName(item)));if(item.type==="stock")name.append(instrumentBriefNode({target:item.key}));
-      row.append(name,el("td","etf-code",item.symbol || "--"),el("td","",etfTypes[item.type] || item.type),el("td",`etf-weight${item.weight<0 ? " negative" : ""}`,etfWeight(item.weight)),el("td","etf-weight",String(item.source_row)));
+      row.append(name,el("td","etf-code",item.symbol || "--"),el("td","",etfTypes[item.type] || item.type),el("td",`etf-weight${item.weight<0 ? " negative" : ""}`,etfWeight(item.weight)),el("td","etf-weight",item.source_row==null?"--":String(item.source_row)));
       table.body.append(row);
     }
     container.replaceChildren(table.table);
@@ -942,7 +951,7 @@ async function importEtfFile(event) {
 function exportEtfHoldings() {
   const symbol=researchState.etfSelected,fund=researchState.etf?.payload?.funds?.[symbol];if(!fund)return;
   const quote=value=>`"${String(value ?? "").replaceAll('"','""')}"`;
-  const lines=[["ETF","持仓日期","公司","代码","类型","净资产权重(%)","原文权重","原文行号"],...fund.holdings.map(row=>[symbol,fund.as_of,etfHoldingName(row),row.symbol,etfTypes[row.type],row.weight,row.raw_weight,row.source_row])];
+  const lines=[["ETF","披露日期","公司","代码","类型",`${etfWeightLabel(fund)}(%)`,"原文权重","原文行号"],...fund.holdings.map(row=>[symbol,fund.as_of,etfHoldingName(row),row.symbol,etfTypes[row.type]||row.type||"其他",row.weight,row.raw_weight,row.source_row])];
   const url=URL.createObjectURL(new Blob(["\ufeff",lines.map(row=>row.map(quote).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}));
   const link=el("a");link.href=url;link.download=`${symbol}_holdings_${fund.as_of}.csv`;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
