@@ -161,17 +161,18 @@
       if (amount == null || !Number.isFinite(amount)) {complete = false; missing.push(position.name + '：缺少有效市值或汇率'); continue;}
       total += amount;
       if (!fund) {
-        if (position.is_etf || ['etf','fund'].includes(position.asset_type) || position.market==='FUND' || /\bETF\b|基金/i.test(position.name)) {complete = false; missing.push(position.name + '：未取得持仓快照');}
+        if (position.is_etf || ['etf','fund','leveraged_etf','inverse_etf','etn'].includes(position.asset_type) || position.market==='FUND' || /\bETF\b|基金/i.test(position.name)) {complete = false; missing.push(position.name + '：未取得有效成分披露');}
         else add(id, position.name, amount, true);
         continue;
       }
       let covered = 0;
       for (const [index, holding] of fund.holdings.entries()) {
         const mapped = amount * holding.weight / 100; covered += mapped;
-        const holdingId = holding.key || id + ':unmapped:' + index;
-        add(holdingId, holding.name, mapped, false, {fund: position.name, weight: holding.weight, amount: mapped, as_of: fund.as_of});
+        const identity=(holding.key||'').split(':');
+        const holdingId = identity.length===2&&['CN','HK','US','KR','FUND','ASSET'].includes(identity[0])?key(identity[0],identity[1]):holding.key||id+':unmapped:'+index;
+        add(holdingId, holding.name, mapped, false, {fund: position.name, weight: holding.weight, amount: mapped, as_of: fund.as_of, source_url: fund.source_url});
       }
-      breakdown.push({key: id, name: position.name, as_of: fund.as_of, amount, mapped: covered, residual: amount - covered});
+      breakdown.push({key: id, name: position.name, as_of: fund.as_of, amount, mapped: covered, residual: amount - covered, coverage: fund.coverage, source_url: fund.source_url});
     }
     const base = denominator > 0 ? denominator : complete && total > 0 ? total : null;
     const rows = [...combined.values()].map(r => ({...r, total: round(r.direct + r.indirect), pct: base ? (r.direct + r.indirect) / base * 100 : null}))

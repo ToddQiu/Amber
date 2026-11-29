@@ -12,7 +12,7 @@ test('exposure hides the direct column and sorts all rows before pagination', ()
   const root = {innerHTML:'',querySelectorAll:()=>[],querySelector:()=>({focus:()=>{focused=true;}})};
   const plan = {funds:{}};
   const context = vm.createContext({M,root,C:{exposure:()=>({rows,missing:[],breakdown:[]})},
-    actualRows:()=>[],toolbar:()=>'',esc:String,num:String,money:v=>`<td>${v}</td>`,
+    actualRows:()=>[],exposureFunds:()=>({}),icon:()=>'',toolbar:()=>'',esc:String,num:String,money:v=>`<td>${v}</td>`,
     table:(headers,items)=>{tables.push({headers:Array.from(headers),items:Array.from(items)});return '';},
     current:()=>({plan}),plan});
   vm.runInContext(source.slice(source.indexOf('  function sortHeader('),source.indexOf('  function icon(')),context);

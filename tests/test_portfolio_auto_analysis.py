@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from threading import Event
 
 from quant_news_monitor.portfolio_research import PortfolioResearch
 from quant_news_monitor.research_ledger import ResearchLedger
@@ -17,6 +18,7 @@ def make_app(tmp_path):
                           config_store=SimpleNamespace(read=lambda: {'portfolios': books}), _portfolio_researches={})
     app.get_portfolio_research = lambda identifier: app._portfolio_researches[identifier]
     app._portfolio_researches = {b['id']: PortfolioResearch(app, b['id']) for b in books}
+    app._portfolio_researches['default'] = PortfolioResearch(app)
     return app, books
 
 
@@ -55,11 +57,20 @@ def test_new_target_or_year_refreshes_but_quote_quantity_and_cash_changes_do_not
 
 def test_scheduler_covers_all_books_even_when_news_ai_is_off(tmp_path):
     app, books = make_app(tmp_path)
+    from quant_news_monitor.portfolio_book import portfolios
+    for book in portfolios(app.config_store.read()):
+        if book['id'] not in app._portfolio_researches:
+            app._portfolio_researches[book['id']] = PortfolioResearch(app, book['id'])
     for research in app._portfolio_researches.values():
         research.ensure_analysis = Mock(return_value=False)
+        research.ensure_company = Mock(return_value=False)
+        research.ensure_company = Mock(return_value=False)
     AppState.refresh_portfolio_analyses(app)
     for research in app._portfolio_researches.values():
         research.ensure_analysis.assert_called_once()
+    for book in books:
+        app.get_portfolio_research(book['id']).ensure_company.assert_called_once_with(
+            'US:' + book['positions'][0]['symbol'])
 
 
 def test_collector_persists_rolling_inputs_and_preserves_last_good_history_on_failure(tmp_path):
@@ -111,8 +122,9 @@ def test_fund_disclosure_failure_keeps_dated_cache_then_recovers_without_overrid
     old = {'holdings': [{'key': 'CN:600519.SS', 'weight': 10}], 'as_of': '2026-06-30', 'source': 'fixture'}
     fresh = {**old, 'as_of': '2026-09-30'}
     with patch('quant_news_monitor.portfolio_research.fetch_performance_history', return_value=history), \
-            patch('quant_news_monitor.portfolio_research._export_fund_disclosure',
-                  side_effect=[({}, old), ({}, {}), ({}, fresh)]) as disclosure:
+            patch('quant_news_monitor.etf_sources.ensure_etf_holdings',
+                  side_effect=[{'000001': {'fund': old}}, {'000001': {'warnings': ['基金底仓披露未更新']}},
+                               {'000001': {'fund': fresh}}, {'000001': {}}]) as disclosure:
         research._collect_performance(2026)
         research._collect_performance(2026)
         failed = research.snapshot()
@@ -127,4 +139,119 @@ def test_fund_disclosure_failure_keeps_dated_cache_then_recovers_without_overrid
                    return_value={'payload': {'funds': {target: old}}}):
             research._collect_performance(2026)
         assert research.snapshot()['funds'][target] == old
-        assert disclosure.call_count == 3
+        assert disclosure.call_count == 4
+
+
+def test_position_change_during_collection_runs_again_without_another_page_visit(tmp_path):
+    app, books = make_app(tmp_path)
+    research = app.get_portfolio_research(books[0]['id'])
+    started, release, second = Event(), Event(), Event()
+    collected_targets = []
+    def collect(year):
+        targets = sorted('US:' + row['symbol'] for row in books[0]['positions'])
+        collected_targets.append(targets)
+        if len(collected_targets) == 1:
+            started.set()
+            assert release.wait(3)
+        else:
+            second.set()
+        return {'performance': {'year': year, 'targets': targets, 'histories': {}, 'errors': [],
+                                'observed_at': NOW.isoformat()},
+                'histories': {}, 'funds': {}, 'products': {}, 'observed_at': NOW.isoformat(), 'errors': []}
+    with patch.object(research, 'prepare_analysis_export', side_effect=collect):
+        try:
+            assert research.ensure_analysis(now=NOW)
+            assert started.wait(3)
+            books[0]['positions'] = [{'market': 'US', 'symbol': 'NVDA'}]
+            assert not research.ensure_analysis(now=NOW)
+            release.set()
+            assert second.wait(3), 'the new target must not wait for a page visit or scheduler'
+        finally:
+            release.set()
+            research.shutdown()
+    assert collected_targets == [['US:AAPL'], ['US:NVDA']]
+
+
+def test_snapshot_hides_removed_performance_inputs_and_marks_current_membership(tmp_path):
+    app, books = make_app(tmp_path)
+    research = app.get_portfolio_research(books[0]['id'])
+    research.performance = {'year': 2026, 'targets': ['US:AAPL'], 'histories': {'US:AAPL': {'points': [1]}},
+                            'errors': [], 'observed_at': NOW.isoformat()}
+    books[0]['positions'] = [{'market': 'US', 'symbol': 'NVDA'}]
+    packet = research.snapshot(2026)['performance']
+    assert packet['stale']
+    assert packet['current_targets'] == ['US:NVDA']
+    assert packet['histories'] == {}
+    assert research.performance['histories'], 'keep the original historical record'
+    books[0]['positions'] = []
+    with patch.object(research, 'refresh_performance') as refresh:
+        assert not research.ensure_analysis(now=NOW)
+        refresh.assert_not_called()
+    packet = research.snapshot(2026)['performance']
+    assert packet['current_targets'] == [] and packet['histories'] == {}
+
+
+def test_empty_book_does_not_collect_an_unrelated_or_removed_company(tmp_path):
+    app, books = make_app(tmp_path)
+    research = app.get_portfolio_research(books[0]['id'])
+    research.data['target'] = 'US:AAPL'
+    books[0]['positions'] = []
+    with patch.object(research, 'refresh') as refresh:
+        assert research.company_target() is None
+        assert not research.ensure_company()
+        assert research.snapshot()['requested_target'] is None
+        refresh.assert_not_called()
+    assert research.company_target('US:AAPL') == 'US:AAPL', 'explicit research remains available'
+
+
+def test_correcting_product_classification_invalidates_inputs_without_refetching_on_quantity_change(tmp_path):
+    app, books = make_app(tmp_path)
+    research = app.get_portfolio_research(books[0]['id'])
+    position = books[0]['positions'][0]
+    research.performance = {'year': 2026, 'targets': ['US:AAPL'], 'observed_at': NOW.isoformat(),
+                            'input_signature': research._current_signature(), 'histories': {}, 'errors': []}
+    with patch.object(research, 'refresh_performance', return_value=True) as refresh:
+        position['quantity'] = 100
+        position['average_cost'] = 10
+        assert not research.ensure_analysis(now=NOW)
+        position.update(asset_type='etf', name='Corrected ETF')
+        assert research.snapshot()['performance']['stale']
+        assert research.ensure_analysis(now=NOW)
+        refresh.assert_called_once_with(2026)
+
+
+def test_public_company_identity_takes_precedence_over_old_imported_fund_type(tmp_path):
+    app, books = make_app(tmp_path)
+    research = app.get_portfolio_research(books[0]['id'])
+    books[0]['positions'] = [{'market': 'HK', 'symbol': '1357.HK', 'asset_type': 'etf'}]
+    with patch('quant_news_monitor.portfolio_research.cached_identity', return_value={'asset_type': 'stock', 'name': '美图公司'}):
+        assert research.company_target() == 'HK:1357.HK'
+    assert books[0]['positions'][0]['asset_type'] == 'etf', 'do not silently rewrite historical user data'
+
+
+def test_manual_fund_import_updates_current_book_snapshot_without_price_collection(tmp_path):
+    from quant_news_monitor.etf_research import save_holdings
+
+    app, books = make_app(tmp_path)
+    books[0]['positions'] = [{'market': 'CN', 'symbol': '515000.SS', 'asset_type': 'etf'}]
+    research = app.get_portfolio_research(books[0]['id'])
+    other = app.get_portfolio_research(books[1]['id'])
+    target = 'CN:515000.SS'
+    old = {'as_of': '2026-06-30', 'holdings': [{'key': 'CN:600519.SS', 'weight': 10}]}
+    fresh = {'as_of': '2026-09-30', 'holdings': [{'key': 'CN:600519.SS', 'weight': 25}]}
+    research.analysis = {'funds': {target: old}, 'histories': {'CN:515000.SS': {'points': [1]}}}
+    before = other.snapshot()
+    with patch('quant_news_monitor.portfolio_research.fetch_performance_history') as prices, \
+            patch.object(research, 'refresh_performance') as refresh:
+        save_holdings(app.research_ledger, {'515000': fresh, 'SPY': fresh})
+        packet = research.snapshot()
+        assert packet['funds'][target] == fresh
+        assert 'SPY' not in packet['funds'], 'unrelated imported funds are not attached to this book'
+        assert packet['histories'][target] == {'points': [1]}
+        assert other.snapshot().get('funds', {}) == before.get('funds', {})
+        save_holdings(app.research_ledger, {'515000': {**fresh, 'holdings': [{'key': 'CN:600519.SS', 'weight': 30}]}})
+        assert research.snapshot()['funds'][target]['holdings'][0]['weight'] == 30
+        save_holdings(app.research_ledger, {'515000': {**old, 'as_of': '2026-03-31'}})
+        assert research.snapshot()['funds'][target] == old, 'older imports cannot roll back cached newer disclosures'
+        prices.assert_not_called()
+        refresh.assert_not_called()

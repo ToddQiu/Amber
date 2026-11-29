@@ -1,6 +1,11 @@
 """Public ETF reads. Never turn missing holdings into an empty portfolio."""
 
+import hashlib
 import json
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -9,6 +14,8 @@ from .news_transport import NewsHttpClient
 
 
 _http = NewsHttpClient()
+_CHECK_LOCK = threading.RLock()
+_LOAD_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="etf-disclosures")
 ISHARES = {
     "SOXX": "239705/ishares-phlx-semiconductor-etf",
     "IGV": "239771/ishares-expanded-tech-software-sector-etf",
@@ -31,6 +38,8 @@ def load_etf(ledger, symbol):
     snapshot = latest_holdings(ledger)
     result = {"symbol": symbol, "fund": snapshot["payload"]["funds"].get(symbol), "input_id": snapshot.get("id"),
               "market": None, "warnings": [], "checked_at": datetime.now(timezone.utc).isoformat()}
+    if re.fullmatch(r"\d{6}(?:\.(?:SS|SH|SZ))?", symbol):
+        return _load_cn_fund(ledger, symbol, result)
     # Only the ticker leaves the device; no holdings quantities or personal research.
     try:
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(symbol)}?interval=1d&range=3mo"
@@ -51,7 +60,7 @@ def load_etf(ledger, symbol):
         try:
             raw = _http.fetch(url, timeout=10, ttl=21600, max_bytes=1_000_000)
             fund = parse_import(raw, symbol + extension, symbol=symbol)[symbol]
-            fund.update(source_url=url, provenance="发行商公开持仓文件；权重未归一化", coverage="full")
+            fund.update(source_url=url, source="发行商公开持仓", provenance="发行商公开持仓文件；权重未归一化", coverage="full", partial=False)
             with _SAVE_LOCK:
                 old = latest_holdings(ledger)["payload"]["funds"].get(symbol)
                 # A delayed issuer response must not roll back a newer manual import.
@@ -68,3 +77,111 @@ def load_etf(ledger, symbol):
     else:
         result["warnings"].append("该 ETF 尚未接通自动完整持仓来源；可导入官方 Excel / CSV，随后自动计算对比。")
     return result
+
+
+def _load_cn_fund(ledger, symbol, result):
+    # The existing fund adapter validates the product identity and disclosure date.
+    from .instrument_fundamentals import fund_evidence
+    from .security_master import normalize
+    try:
+        evidence = fund_evidence(symbol, datetime.now(timezone.utc).date().isoformat())
+        profile = next((row for row in evidence if row.get("investment_focus")), None)
+        if profile:
+            result["product"] = {"investment_focus": profile["investment_focus"], "product_source": profile.get("source", ""),
+                                 "product_source_url": profile.get("url", ""), "product_as_of": result["checked_at"]}
+        report = next((row for row in evidence if row.get("holdings") and row.get("as_of")), None)
+        if not report:
+            result["warnings"].append("未取得该基金的有效成分披露；保留已有快照，非股票型基金可能没有股票持仓。")
+            return result
+        holdings = []
+        for row in report["holdings"]:
+            code = row.get("symbol", "")
+            market = "CN" if re.fullmatch(r"\d{6}", code) else "HK" if re.fullmatch(r"\d{4,5}", code) else ""
+            if market and int(code):
+                market, code = normalize(market, code)
+            else:
+                market = ""
+            holdings.append({**row, "symbol": code, "market": market, "type": "stock",
+                             "key": f"{market}:{code}" if market else ""})
+        digest = hashlib.sha256(json.dumps([report["as_of"], holdings], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        fund = {"symbol": symbol, "market": "CN", "as_of": report["as_of"], "holdings": holdings,
+                "source_url": report.get("url", ""), "source_sha256": digest,
+                "source": report.get("source", "基金定期披露"), "partial": report.get("coverage") != "full",
+                "provenance": report.get("source", "基金定期披露"),
+                "coverage": report.get("coverage", "disclosed_top_holdings"),
+                "coverage_pct": report.get("coverage_pct", sum(row["weight"] for row in holdings))}
+        with _SAVE_LOCK:
+            old = latest_holdings(ledger)["payload"]["funds"].get(symbol)
+            fuller_same_date = (old and fund["as_of"] == old["as_of"]
+                                and fund["coverage"] == "disclosed_top_holdings"
+                                and (old.get("coverage") == "full" or len(old.get("holdings", [])) > len(holdings)))
+            if fuller_same_date:
+                result["fund"] = old
+            elif not old or fund["as_of"] >= old["as_of"]:
+                if not old or old.get("source_sha256") != digest:
+                    save_holdings(ledger, {symbol: fund})
+                result["fund"] = old if old and old.get("source_sha256") == digest else fund
+            else:
+                result["fund"] = old
+                result["warnings"].append("新取披露日期较旧，保留已有较新持仓。")
+            result["input_id"] = latest_holdings(ledger).get("id")
+    except (OSError, ValueError, KeyError, TypeError):
+        result["warnings"].append("基金公开披露暂未取得；保留已有快照，稍后自动重试。")
+    return result
+
+
+def is_fund_position(position):
+    from .security_master import cached_identity
+    try:
+        identity = cached_identity(position.get("market", ""), position.get("symbol", "")) or {}
+    except ValueError:
+        identity = {}
+    known_kind = str(identity.get("asset_type", "")).lower()
+    if known_kind in {"stock", "reverse_repo", "bond"}:
+        return False
+    if known_kind in {"etf", "fund", "leveraged_etf", "inverse_etf", "etn"}:
+        return True
+    kind = str(position.get("asset_type", "")).lower()
+    return (bool(position.get("is_etf")) or kind in {"etf", "fund", "leveraged_etf", "inverse_etf", "etn"}
+            or position.get("market") == "FUND"
+            or position.get("market") == "CN" and bool(re.match(r"^(15|50|51|52|56|58)\d{4}(?:\.|$)", str(position.get("symbol", ""))))
+            or bool(re.search(r"\bETF\b|基金", str(position.get("name", "")), re.I)))
+
+
+def cached_etf(ledger, symbol):
+    """Share in-flight disclosure reads across HTTP and analysis workers, per ledger."""
+    symbol = etf_symbol(symbol)
+    with _CHECK_LOCK:
+        checks = getattr(ledger, "_etf_source_checks", None)
+        if checks is None:
+            checks = ledger._etf_source_checks = {}
+        entry = checks.get(symbol)
+        if entry and entry[0] > time.monotonic():
+            future = entry[1]
+        else:
+            future = _LOAD_POOL.submit(load_etf, ledger, symbol)
+            checks[symbol] = (float("inf"), future)
+    try:
+        result = future.result()
+    except Exception:
+        with _CHECK_LOCK:
+            if checks.get(symbol, (None, None))[1] is future:
+                checks.pop(symbol, None)
+        raise
+    with _CHECK_LOCK:
+        if checks.get(symbol, (None, None))[1] is future and checks[symbol][0] == float("inf"):
+            checks[symbol] = (time.monotonic() + (900 if result["warnings"] else 21600), future)
+    # Manual imports may have happened while the public read was cached.
+    latest = latest_holdings(ledger)
+    return {**result, "fund": latest["payload"]["funds"].get(symbol, result.get("fund")), "input_id": latest.get("id")}
+
+
+def ensure_etf_holdings(ledger, positions):
+    """Called by the background portfolio worker; quantities never leave the server."""
+    symbols = list(dict.fromkeys(row.get("symbol", "") for row in positions if is_fund_position(row)))
+    if not symbols:
+        return {}
+    # Separate callers from the shared source pool to avoid nested-pool deadlocks.
+    with ThreadPoolExecutor(max_workers=min(3, len(symbols))) as callers:
+        results = callers.map(lambda symbol: cached_etf(ledger, symbol), symbols)
+        return dict(zip(symbols, results))

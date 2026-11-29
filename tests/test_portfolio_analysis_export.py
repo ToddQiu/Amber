@@ -124,8 +124,8 @@ def test_export_collects_selected_year_and_latest_rolling_inputs():
                 'source': '复权行情', 'currency': 'USD', 'year': year}
 
     with patch('quant_news_monitor.portfolio_research.fetch_performance_history', side_effect=history), \
-         patch('quant_news_monitor.portfolio_research._export_fund_disclosure', return_value=(
-             {'investment_focus': '科技龙头指数'}, {'holdings': [{'name': '披露标的'}], 'partial': True})), \
+         patch('quant_news_monitor.etf_sources.ensure_etf_holdings', return_value={'515000.SS': {
+             'product': {'investment_focus': '科技龙头指数'}, 'fund': {'holdings': [{'name': '披露标的'}], 'partial': True}}}), \
          patch('quant_news_monitor.etf_research.latest_holdings', return_value={'payload': {'funds': {}}}):
         snapshot = research.prepare_analysis_export(2025)
     assert snapshot['portfolio_id'] == BOOK

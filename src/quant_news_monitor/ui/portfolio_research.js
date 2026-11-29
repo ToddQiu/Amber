@@ -339,6 +339,7 @@
     try{
       const result=await api('/api/portfolio/research?year='+year+(requested?'&target='+encodeURIComponent(requested):''));
       if(selected!==portfolioContext.id||year!==performanceYear||sequence!==loadSequence||requested!==null&&requested!==target)return;
+      window.Investment?.updateFunds?.(result.funds);
       if(!targetReady){
         target=result.requested_target||(portfolio.positions||[]).filter(row=>row.asset_type==='stock').map(row=>row.market+':'+row.symbol)[0]||'';
         targetReady=Boolean(target);document.getElementById('pr-target').value=target;if(targetReady)rememberTarget();
@@ -362,7 +363,11 @@
     holdingNames=new Map(positions.map(row=>[`${row.market}:${row.symbol}`,row.name]));
   }
   function updatePortfolio(value){
+    const selectedWasHeld=(portfolio.positions||[]).some(row=>row.market+':'+row.symbol===target);
     setPortfolio(value);
+    if(selectedWasHeld&&!(portfolio.positions||[]).some(row=>row.market+':'+row.symbol===target)){
+      target='';targetReady=false;companyError='';document.getElementById('pr-target').value='';
+    }
     allocations();
     research.querySelector('h3').textContent=(portfolio.name||'默认组合')+' · 同行与事件研究';
     const current=[...new Set((portfolio.positions||[]).map(p=>p.market+':'+p.symbol))].sort();

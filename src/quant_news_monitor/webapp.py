@@ -52,7 +52,7 @@ from .social_sentiment import SocialSentimentMonitor
 from .research_ledger import ResearchLedger
 from .etf_research import import_payload
 from . import investment
-from .etf_sources import load_etf
+from .etf_sources import cached_etf
 from .company_landscape import load_company_landscape, seed_company_research
 from .fundamentals import FundamentalMonitor
 from .earnings_calendar import EarningsCalendar
@@ -237,8 +237,35 @@ class AppState:
         if any(research.performance_busy for research in list(self._portfolio_researches.values())):
             return
         for book in portfolios(self.config_store.read()):
-            if book.get("positions") and self.get_portfolio_research(book["id"]).ensure_analysis():
+            research = self.get_portfolio_research(book["id"])
+            if research.ensure_analysis():
                 break
+            # Populate public company inputs even when no analysis tab is open.
+            # Each research service serializes and deduplicates its own queue.
+            if not research.busy:
+                for position in book.get("positions", []):
+                    if research.ensure_company(f"{position['market']}:{position['symbol']}"):
+                        return
+
+    def portfolio_changed(self, portfolio_id="default", target=None):
+        """Schedule downstream public inputs after a committed portfolio mutation."""
+        self.portfolio_monitor.trigger_refresh()
+        if not getattr(self, "_analysis_auto_enabled", True):
+            return
+        try:
+            research = self.get_portfolio_research(portfolio_id)
+            research.ensure_analysis()
+            if target:
+                research.ensure_company(target)
+                # This runs in the authenticated mutation request, where MH's
+                # credential context selects the member's own model key.
+                analysis = load_config(self.config_path).analysis
+                if analysis.api_key and analysis.mode != "rules":
+                    self.instrument_analysis.request(portfolio_id, {"action": "ensure"})
+        except Exception:
+            # The holding has already been saved. A collector failure must not
+            # present that successful trade as failed; the scheduler retries it.
+            traceback.print_exc()
 
     def portfolio_directory(self, raw=None, current=None, *, book_ids=None):
         raw = self.config_store.read() if raw is None else raw
@@ -769,12 +796,12 @@ class AppState:
 
     def add_position(self, payload: dict[str, Any]) -> dict[str, Any]:
         position = self.config_store.add_position(payload)
-        self.portfolio_monitor.trigger_refresh()
+        self.portfolio_changed(payload.get("portfolio_id", "default"), f"{position['market']}:{position['symbol']}")
         return position
 
     def adjust_position(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         position = self.config_store.adjust_position(payload)
-        self.portfolio_monitor.trigger_refresh()
+        self.portfolio_changed(payload.get("portfolio_id", "default"))
         return position
 
     def set_position_risk(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -785,7 +812,7 @@ class AppState:
     def remove_position(self, market: str, symbol: str, portfolio_id="default") -> bool:
         removed = self.config_store.remove_position(market, symbol, portfolio_id)
         if removed:
-            self.portfolio_monitor.trigger_refresh()
+            self.portfolio_changed(portfolio_id)
         return removed
 
     def trigger_portfolio_refresh(self) -> None:
@@ -794,7 +821,7 @@ class AppState:
     def clear_positions(self, portfolio_id="default") -> int:
         removed = self.config_store.clear_positions(portfolio_id)
         if removed:
-            self.portfolio_monitor.trigger_refresh()
+            self.portfolio_changed(portfolio_id)
         return removed
 
     def search_funds(self, query: str) -> dict[str, Any]:
@@ -1629,7 +1656,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 elif parsed.path == "/api/research/companies":
                     result = state.company_research()
                 elif parsed.path == "/api/research/etf":
-                    result = load_etf(state.research_ledger, value("symbol", ""))
+                    symbol = value("symbol", "").strip().upper()
+                    if hasattr(state, "targets") and not state.visible_funds({symbol: True}, state.targets()):
+                        raise ValueError("ETF须为当前共享组合或配置方案中的标的")
+                    result = cached_etf(state.portfolio_ledger, symbol)
                 elif parsed.path == "/api/research/cards":
                     result = state.research_ledger.cards(search=value("search", ""), stance=value("stance", "all"), offset=int(value("offset", 0)))
                 elif parsed.path == "/api/research/valuations":
@@ -1814,8 +1844,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 query = parse_qs(parsed.query)
                 research = self.server.app_state.get_portfolio_research((query.get("portfolio_id") or ["default"])[0])
                 year = int(query["year"][0]) if "year" in query else None
-                if year is not None:
-                    research.ensure_analysis(year)
+                research.ensure_analysis(year)
                 target = research.company_target(query.get("target", [None])[0])
                 research.ensure_company(target)
                 self._send_json(research.snapshot(year, target=target))
@@ -2254,7 +2283,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/portfolio/identity":
                 result = self.server.app_state.config_store.correct_position_identity(payload)
-                self.server.app_state.trigger_portfolio_refresh()
+                self.server.app_state.portfolio_changed(portfolio_id)
                 self._send_json(result)
                 return
             if parsed.path == "/api/portfolio/research":

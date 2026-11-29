@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from openpyxl import Workbook
 from quant_news_monitor.etf_research import parse_import, save_holdings, latest_holdings
-from quant_news_monitor.etf_sources import load_etf
+from quant_news_monitor.etf_sources import load_etf, ensure_etf_holdings, cached_etf, is_fund_position
 from quant_news_monitor.research_ledger import ResearchLedger
 
 CSV = b'Fund Holdings as of,"Oct 15, 2026"\nTicker,Name,Asset Class,Weight (%)\nAAA,Test,Equity,99.5\nUSD,USD CASH,Cash,.5\n'
@@ -83,6 +83,60 @@ class FlexibleEtfTests(unittest.TestCase):
                 with self.subTest(symbol=symbol), self.assertRaises(ValueError):
                     load_etf(self.ledger, symbol)
             fetch.assert_not_called()
+
+    def test_cn_disclosure_preserves_partial_weights_and_normalizes_identity(self):
+        disclosure = [{"investment_focus": "宽基指数", "source": "基金资料", "url": "https://example.org/product"},
+                      {"as_of": "2026-09-30", "source": "基金披露", "url": "https://example.org/report",
+                       "coverage": "disclosed_top_holdings", "holdings": [
+                           {"symbol": "600519", "name": "A", "weight": 8.5},
+                           {"symbol": "00700", "name": "B", "weight": 4.0}]}]
+        with patch("quant_news_monitor.instrument_fundamentals.fund_evidence", return_value=disclosure), \
+                patch("quant_news_monitor.etf_sources._http.fetch") as fetch:
+            first = load_etf(self.ledger, "510300.SS")
+            second = load_etf(self.ledger, "510300.SS")
+        fetch.assert_not_called()
+        self.assertEqual(first["fund"], second["fund"])
+        self.assertEqual(first["fund"]["coverage_pct"], 12.5)
+        self.assertTrue(first["fund"]["partial"])
+        self.assertEqual(first["fund"]["source"], "基金披露")
+        self.assertEqual(first["fund"]["holdings"][0]["key"], "CN:600519.SS")
+        self.assertEqual(first["fund"]["holdings"][1]["key"], "HK:0700.HK")
+        self.assertEqual(first["product"]["investment_focus"], "宽基指数")
+        self.assertEqual(latest_holdings(self.ledger)["version"], 1)
+
+    def test_automatic_discovery_tracks_current_positions_and_reuses_reads(self):
+        calls = []
+        def read(ledger, symbol):
+            calls.append(symbol)
+            return {"symbol": symbol, "fund": None, "market": None, "warnings": ["未取得披露"], "checked_at": "2026-11-29"}
+        with patch("quant_news_monitor.etf_sources.load_etf", side_effect=read):
+            positions = [{"market": "CN", "symbol": "588000.SS", "name": "科创50"},
+                         {"market": "US", "symbol": "AAPL", "asset_type": "stock"}]
+            result = ensure_etf_holdings(self.ledger, positions)
+            self.assertEqual(list(result), ["588000.SS"])
+            self.assertEqual(result["588000.SS"]["warnings"], ["未取得披露"])
+            ensure_etf_holdings(self.ledger, positions)
+            changed = ensure_etf_holdings(self.ledger, [{"market": "US", "symbol": "SOXL", "asset_type": "leveraged_etf"}])
+            self.assertEqual(list(changed), ["SOXL"])
+            self.assertEqual(calls, ["588000.SS", "SOXL"])
+            self.assertEqual(ensure_etf_holdings(self.ledger, []), {})
+
+    def test_cached_read_observes_new_manual_import_and_retries_failed_fetch(self):
+        failed = {"symbol": "SOXX", "fund": None, "warnings": ["offline"], "checked_at": "2026-11-29"}
+        with patch("quant_news_monitor.etf_sources.load_etf", return_value=failed) as read, \
+                patch("quant_news_monitor.etf_sources.time.monotonic", return_value=100):
+            cached_etf(self.ledger, "SOXX")
+            save_holdings(self.ledger, parse_import(CSV, "a.csv", symbol="SOXX"))
+            self.assertEqual(cached_etf(self.ledger, "SOXX")["fund"]["as_of"], "2026-10-15")
+            self.assertEqual(read.call_count, 1)
+        with patch("quant_news_monitor.etf_sources.load_etf", return_value=failed) as retry, \
+                patch("quant_news_monitor.etf_sources.time.monotonic", return_value=1001):
+            cached_etf(self.ledger, "SOXX")
+            retry.assert_called_once()
+
+    def test_verified_stock_identity_overrides_incorrect_imported_fund_type(self):
+        with patch("quant_news_monitor.security_master.cached_identity", return_value={"asset_type": "stock"}):
+            self.assertFalse(is_fund_position({"market": "HK", "symbol": "1357.HK", "asset_type": "etf"}))
 
 
 if __name__ == "__main__":

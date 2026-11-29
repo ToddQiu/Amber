@@ -4,7 +4,7 @@
   const num = (value, digits = 2) => value == null || !Number.isFinite(value) ? '--' : value.toLocaleString('zh-CN', {maximumFractionDigits: digits, minimumFractionDigits: digits});
   const today = () => {const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
   const uid = prefix => prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,8);
-  const M = {items: [], id:'', tab:'holdings', mode:'actual', page:0, search:'', exposureKey:'pct', exposureOrder:'desc', planSort:{key:'',order:'desc'}, busy:false, preview:null, includeArchived:false, extraFunds:{}};
+  const M = {items: [], id:'', tab:'holdings', mode:'actual', page:0, search:'', exposureKey:'pct', exposureOrder:'desc', planSort:{key:'',order:'desc'}, busy:false, preview:null, includeArchived:false, extraFunds:{}, fundChecks:{}, exposureSignature:'', sourceGeneration:0};
   const portfolio = document.querySelector('[data-view="portfolio"]'), original = document.createElement('div');
   original.id = 'investment-original';
   const commandbar = portfolio.querySelector('.portfolio-commandbar');
@@ -89,7 +89,7 @@
       sortPlanRows();
     }else if(M.tab==='exposure'){
       M.exposureOrder=M.exposureKey===key?(M.exposureOrder==='asc'?'desc':'asc'):initial;
-      M.exposureKey=key;M.page=0;renderExposure(current().plan);
+      M.exposureKey=key;M.page=0;renderExposure(current()?.plan);
       root.querySelector(`[data-sort="${key}"]`).focus();
     }
   }
@@ -105,8 +105,60 @@
       <button type="button" class="text-button" data-action="archived">${M.includeArchived?'隐藏':'显示'}归档</button></div>`;
   }
   function actualRows(p) {
-    return ((state.dashboard||{}).portfolio?.positions||[]).map(r=>({...r, amount:p.currency==='CNY'?r.market_value_cny:r.currency===p.currency?r.market_value:null,
-      is_etf:Boolean(p.funds[C.key(r.market,r.symbol)]||M.extraFunds[C.key(r.market,r.symbol)]||p.targets.find(t=>t.key===C.key(r.market,r.symbol))?.is_etf||r.asset_type==='etf'||r.market==='FUND')}));
+    const currency=p?.currency||'CNY';
+    return ((state.dashboard||{}).portfolio?.positions||[]).map(r=>({...r, amount:currency==='CNY'?r.market_value_cny:r.currency===currency?r.market_value:null,
+      is_etf:Boolean(p?.funds?.[C.key(r.market,r.symbol)]||M.extraFunds[C.key(r.market,r.symbol)]||p?.targets?.find(t=>t.key===C.key(r.market,r.symbol))?.is_etf||['etf','fund','leveraged_etf','inverse_etf','etn'].includes(r.asset_type)||r.market==='FUND'||r.market==='CN'&&/^(15|50|51|52|56|58)\d{4}(?:\.|$)/.test(r.symbol)||/\bETF\b|基金/i.test(r.name))}));
+  }
+  function exposureFunds(p) {
+    const funds={...(p?.funds||{})};
+    for(const [key,fund] of Object.entries(M.extraFunds))if(!funds[key]||fund.as_of>=funds[key].as_of)funds[key]=fund;
+    return funds;
+  }
+  function keepFund(fund) {
+    if(!fund?.holdings?.length)return;
+    const market=fund.market||(/^\d{6}(?:\.|$)/.test(fund.symbol)?'CN':/\.HK$/.test(fund.symbol)?'HK':'US');
+    const keys=[C.key(market,fund.symbol)];
+    if(market==='CN')keys.push(C.key('FUND',fund.symbol.split('.')[0]));
+    for(const key of keys)if(!M.extraFunds[key]||fund.as_of>=M.extraFunds[key].as_of)M.extraFunds[key]={...fund,market};
+  }
+  function updateFunds(funds) {
+    for(const [identifier,fund] of Object.entries(funds||{})){
+      const parts=identifier.split(':'),market=parts.length===2?parts[0]:undefined,symbol=parts.at(-1);
+      keepFund({...fund,symbol:fund.symbol||symbol,market:fund.market||market,as_of:fund.as_of||fund.holdings_date||''});
+    }
+    updateExposure();
+  }
+  function updateExposure() {
+    if(M.tab!=='exposure')return;
+    const active=root.contains(document.activeElement)?document.activeElement:null;
+    if(active?.matches('select'))return;
+    const p=current()?.plan;
+    const signature=JSON.stringify([M.mode,actualRows(p).map(r=>[r.market,r.symbol,r.name,r.amount,r.is_etf]),exposureFunds(p),M.fundChecks]);
+    if(signature===M.exposureSignature)return;
+    const focusedSearch=active?.matches('[data-search]'),selection=focusedSearch?[active.selectionStart,active.selectionEnd]:null;
+    const focusedAction=active?.dataset.action,focusedSort=active?.dataset.sort;
+    M.exposureSignature=signature;renderExposure(p);
+    const replacement=focusedSearch?root.querySelector('[data-search]'):focusedAction?root.querySelector(`[data-action="${focusedAction}"]`):focusedSort?root.querySelector(`[data-sort="${focusedSort}"]`):null;
+    if(replacement){replacement.focus({preventScroll:true});if(selection)try{replacement.setSelectionRange(...selection);}catch(_){}}
+  }
+  function syncPortfolio() {
+    const selected=portfolioContext.id,generation=M.sourceGeneration,now=Date.now();
+    const positions=[...actualRows(current()?.plan),...(current()?.plan.targets||[])].filter(row=>row.is_etf);
+    for(const row of positions){
+      const key=C.key(row.market,row.symbol),previous=M.fundChecks[key];
+      if(previous&&(previous.pending||previous.next>now))continue;
+      M.fundChecks[key]={pending:true,warnings:[],next:0};
+      api('/api/research/etf?symbol='+encodeURIComponent(row.symbol)).then(result=>{
+        if(selected!==portfolioContext.id||generation!==M.sourceGeneration)return;
+        keepFund(result.fund);
+        M.fundChecks[key]={pending:false,warnings:result.warnings||[],checked_at:result.checked_at,next:Date.now()+((result.warnings||[]).length?900000:21600000)};
+        updateExposure();
+      }).catch(error=>{
+        if(selected!==portfolioContext.id||generation!==M.sourceGeneration)return;
+        M.fundChecks[key]={pending:false,warnings:[error.message||'披露更新失败，稍后自动重试'],next:Date.now()+900000};updateExposure();
+      });
+    }
+    updateExposure();
   }
   function reference(p,target) {
     const row=((state.dashboard||{}).portfolio?.positions||[]).find(r=>C.key(r.market,r.symbol)===target.key&&r.currency===target.currency);
@@ -148,18 +200,21 @@
     window.PortfolioTrades?.mount(root.querySelector('[data-portfolio-ledger]'));
   }
   function renderExposure(p) {
+    if(!p)M.mode='actual';
     const inputs=M.mode==='target'?p.targets:M.mode==='book'?ledgerRows(p):actualRows(p);
-    const result=C.exposure(inputs,{...M.extraFunds,...p.funds},M.mode==='target'?p.budget:null);
+    const result=C.exposure(inputs,exposureFunds(p),M.mode==='target'?p.budget:null);
     const value=r=>M.exposureKey==='date'?r.sources.map(s=>s.as_of||'').sort().at(-1):M.exposureKey==='source'?r.sources.map(s=>s.fund).join(' / '):r[M.exposureKey];
     const filtered=result.rows.filter(r=>(r.name+' '+r.key).toLowerCase().includes(M.search.toLowerCase()))
       .sort((a,b)=>compareValues(value(a),value(b),M.exposureOrder));
     M.page=Math.min(M.page,Math.max(0,Math.ceil(filtered.length/50)-1)); const page=filtered.slice(M.page*50,M.page*50+50);
-    root.innerHTML=toolbar()+`<h3>ETF 底层持仓</h3><div class="investment-toolbar"><select data-mode aria-label="穿透金额来源"><option value="actual" ${M.mode==='actual'?'selected':''}>当前持仓</option><option value="target" ${M.mode==='target'?'selected':''}>配置计划</option><option value="book" ${M.mode==='book'?'selected':''}>方案账本</option></select><input data-search type="search" placeholder="公司名称或代码" value="${esc(M.search)}" aria-label="搜索底层持仓"><span>${filtered.length} 个底层项目</span></div>
+    root.innerHTML=`<h3>ETF 底层持仓</h3><div class="investment-toolbar"><select data-mode aria-label="穿透金额来源"><option value="actual" ${M.mode==='actual'?'selected':''}>当前持仓</option>${p?`<option value="target" ${M.mode==='target'?'selected':''}>配置计划</option><option value="book" ${M.mode==='book'?'selected':''}>方案账本</option>`:''}</select><input data-search type="search" placeholder="公司名称或代码" value="${esc(M.search)}" aria-label="搜索底层持仓"><span>${filtered.length} 个底层项目</span>${icon('refresh-etf','refresh-cw','更新成分披露')}</div>
       <p class="investment-note">${M.mode==='target'?'按目标金额，比例以总预算为分母。':'按已有市值估算，比例以已选证券市值为分母。'}成分权重来自披露报告，非当日实时持仓；未知代码不跨基金强行合并。</p>
+      ${inputs.filter(r=>r.is_etf).map(r=>{const status=M.fundChecks[C.key(r.market,r.symbol)];return status?.pending?`<p class="investment-note">${esc(r.name)} · 正在获取成分披露，已有数据继续展示</p>`:(status?.warnings||[]).map(w=>`<p class="investment-note">${esc(r.name)} · ${esc(w)}</p>`).join('');}).join('')}
+      ${!inputs.length?'<p class="investment-empty">当前组合还没有标的。添加 ETF / 基金后会自动获取可用成分披露。</p>':''}
       ${result.missing.map(s=>`<p class="investment-error">${esc(s)}</p>`).join('')}
       ${table([sortHeader('底层标的','name'),sortHeader('ETF 间接暴露','indirect'),sortHeader('合计金额','total'),sortHeader('占比 %','pct'),sortHeader('来源','source')+' / '+sortHeader('报告日','date')],page.map(r=>`<tr><td><strong>${esc(r.name)}</strong><small>${esc(r.key)}</small></td>${money(r.indirect)}${money(r.total)}${money(r.pct)}<td>${r.sources.map(s=>`<small>${esc(s.fund)} · ${esc(s.as_of)} · ${num(s.amount)}</small>`).join('')||'直接持股'}</td></tr>`))}
       <div class="investment-toolbar"><button type="button" class="secondary-button" data-action="prev" ${M.page===0?'disabled':''}>上一页</button><span>${M.page+1} / ${Math.max(1,Math.ceil(filtered.length/50))}</span><button type="button" class="secondary-button" data-action="next" ${(M.page+1)*50>=filtered.length?'disabled':''}>下一页</button></div>
-      ${table(['ETF','持仓报告日','对应金额','已映射金额','未映射余额'],result.breakdown.map(r=>`<tr>${td(r.name)}${td(r.as_of)}${money(r.amount)}${money(r.mapped)}${money(r.residual)}</tr>`))}
+      ${table(['ETF / 披露范围','持仓报告日','对应金额','已映射金额','未映射余额'],result.breakdown.map(r=>`<tr><td>${esc(r.name)}<small>${r.coverage==='disclosed_top_holdings'?'部分重仓披露':r.coverage==='full'?'发行商完整披露':'导入持仓'}${r.source_url?` · <a href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer">来源</a>`:''}</small></td>${td(r.as_of)}${money(r.amount)}${money(r.mapped)}${money(r.residual)}</tr>`))}
       <p class="investment-note">未映射余额可能包含现金、其他资产或披露精度差异，不将股票权重强行调整到 100%。负余额也保留供核对。</p>`;
     markSort(M.exposureKey,M.exposureOrder);
   }
@@ -187,21 +242,22 @@
     const dividends=document.getElementById('portfolio-dividends');if(dividends)dividends.hidden=M.tab!=='dividends';
     root.setAttribute('aria-labelledby','investment-tab-'+M.tab);
     tabs.querySelectorAll('button').forEach(b=>{const chosen=b.dataset.section===M.tab;b.setAttribute('aria-pressed',String(chosen));b.setAttribute('aria-selected',String(chosen));b.tabIndex=chosen?0:-1;});
-    if(p&&M.tab==='plan')renderPlan(p);else if(M.tab==='trades')renderTrades(p);else if(p&&M.tab==='exposure')renderExposure(p);
+    if(p&&M.tab==='plan')renderPlan(p);else if(M.tab==='trades')renderTrades(p);else if(M.tab==='exposure')renderExposure(p);
     else root.innerHTML=toolbar()+'<p class="investment-empty">暂无配置方案。可导入工作簿，或新建一份独立方案。</p>';
     renderResearch(p);
     document.querySelectorAll('#investment-assets button,#investment-research button').forEach(b=>{if(M.busy)b.disabled=true;});
   }
   async function load() {
     if(M.busy)return;M.busy=true;message('');
-    const selected=portfolioContext.id;
-    try {const result=await api('/api/investment');if(selected!==portfolioContext.id)return;M.items=result.items;
+    const selected=portfolioContext.id,generation=M.sourceGeneration;
+    try {const result=await api('/api/investment');if(selected!==portfolioContext.id||generation!==M.sourceGeneration)return;M.items=result.items;
       if(!M.id)try{M.id=localStorage.getItem('stock.investment.selected')||'';}catch(_){}
       if(!current()||current().plan.archived&&!M.includeArchived)M.id=M.items.find(r=>!r.plan.archived)?.plan.id||'';
       const saved=await api('/api/research/inputs?kind=etf_holdings');
+      if(selected!==portfolioContext.id||generation!==M.sourceGeneration)return;
       const funds=saved.items.find(r=>r.identity==='IGV-XSW-WCLD-BUG')?.payload?.funds||{};
-      M.extraFunds={};for(const f of Object.values(funds)){const market=/^\d{6}/.test(f.symbol)?'CN':'US';M.extraFunds[C.key(market,f.symbol)]={...f,market};}
-    } catch(e){if(selected===portfolioContext.id)message(e.message);} finally{M.busy=false;if(selected!==portfolioContext.id)load();else render();}
+      for(const f of Object.values(funds))keepFund(f);
+    } catch(e){if(selected===portfolioContext.id&&generation===M.sourceGeneration)message(e.message);} finally{M.busy=false;if(selected!==portfolioContext.id||generation!==M.sourceGeneration)load();else{render();syncPortfolio();}}
   }
   async function save(p, version=current()?.version||0) {
     if(M.busy)return;p=C.validatePlan(p);M.busy=true;let saved=false;
@@ -212,6 +268,7 @@
   }
   async function action(name) {
     const p=current()?.plan;
+    if(name==='refresh-etf'){for(const check of Object.values(M.fundChecks))check.next=0;syncPortfolio();return;}
     if(name==='refresh')return load();
     if(name==='submit')return;
     if(name==='new'){const next=C.emptyPlan();await save(next,0);M.tab='plan';render();return;}
@@ -250,12 +307,13 @@
     }catch(e){message(e.message);}});
     surface.addEventListener('submit',event=>{event.preventDefault();if(M.busy)return;submit(event.target).catch(e=>message(e.message));});
     surface.addEventListener('change',event=>{if(event.target.matches('[data-plan]')){M.id=event.target.value;M.page=0;try{localStorage.setItem('stock.investment.selected',M.id);}catch(_){}render();}
-      if(event.target.matches('[data-mode]')){M.mode=event.target.value;M.page=0;renderExposure(current().plan);}
+      if(event.target.matches('[data-mode]')){M.mode=event.target.value;M.page=0;renderExposure(current()?.plan);}
       if(event.target.closest('[data-form="valuation"]')&&['target','scenario'].includes(event.target.name))fillValuation();});
   }
-  root.addEventListener('input',event=>{if(event.target.matches('[data-search]')){M.search=event.target.value;M.page=0;const focus=event.target.selectionStart;renderExposure(current().plan);const input=root.querySelector('[data-search]');input.focus();try{input.setSelectionRange(focus,focus);}catch(_){}}});
-  function selectSection(id) {if(!sections.some(([key])=>key===id))return;M.tab=id;render();}
-  window.Investment = {selectSection, renderFx};
+  root.addEventListener('input',event=>{if(event.target.matches('[data-search]')){M.search=event.target.value;M.page=0;const focus=event.target.selectionStart;renderExposure(current()?.plan);const input=root.querySelector('[data-search]');input.focus();try{input.setSelectionRange(focus,focus);}catch(_){}}});
+  root.addEventListener('focusout',()=>setTimeout(updateExposure,0));
+  function selectSection(id) {if(!sections.some(([key])=>key===id))return;M.tab=id;render();if(id==='exposure')syncPortfolio();}
+  window.Investment = {selectSection, renderFx, syncPortfolio, updateFunds};
   tabs.addEventListener('click',event=>{const button=event.target.closest('[data-section]');if(button)selectSection(button.dataset.section);});
   tabs.addEventListener('keydown',event=>{
     const keys=sections.map(([id])=>id),index=keys.indexOf(M.tab);let next;
@@ -268,6 +326,6 @@
     if(event.target.matches('[data-cancel-import]'))dialog.close();
     if(event.target.matches('[data-confirm-import]')){event.target.disabled=true;try{const row=await api('/api/investment/import',{method:'POST',body:M.preview});M.items=M.items.filter(r=>r.plan.id!==row.plan.id);M.items.unshift(row);M.id=row.plan.id;M.tab='plan';M.includeArchived=row.plan.archived;dialog.close();render();}catch(e){dialog.querySelector('[data-import-error]').textContent=e.message;event.target.disabled=false;}}
   });
-  window.addEventListener('portfolio-change',()=>{M.items=[];M.id='';M.tab='holdings';M.preview=null;dialog.close();render();load();});
+  window.addEventListener('portfolio-change',()=>{M.sourceGeneration++;M.extraFunds={};M.fundChecks={};M.exposureSignature='';M.items=[];M.id='';M.tab='holdings';M.mode='actual';M.preview=null;dialog.close();render();load();});
   render();renderFx();load();
 })();

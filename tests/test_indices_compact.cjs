@@ -13,10 +13,13 @@ function setup(){
     append(...children){this.children.push(...children);}
     replaceChildren(...children){this._text='';this.children=children;}
     setAttribute(key,value){this[key]=value;}
+    getAttribute(key){return this[key] ?? null;}
+    contains(node){return walk(this).includes(node);}
     addEventListener(key,handler){this[key]=handler;}
     focus(){this.focused=true;}
     scrollIntoView(){this.scrolled=true;}
     querySelector(selector){return walk(this).find(n=>selector==='canvas'?n.tag==='canvas':n.className===selector.slice(1));}
+    querySelectorAll(selector){return walk(this).filter(n=>selector==='[data-overview-index]' ? n.dataset.overviewIndex != null : selector==='a' ? n.tag==='a' : n.className===selector.slice(1));}
   }
   const nodes=new Map();
   const context=vm.createContext({URL,URLSearchParams,Date,Intl,console,state:{currentView:'overview'},el:(...args)=>new Element(...args),uiIcon:()=>new Element('svg'),

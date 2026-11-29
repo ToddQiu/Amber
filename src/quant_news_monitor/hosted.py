@@ -42,7 +42,7 @@ RELEASE_NOTICE = {
 
 # Only routes that operate on a single portfolio may enter a shared book.
 SHARED_GET = frozenset({
-    "/api/dashboard", "/api/runtime", "/api/investment", "/api/investment/export", "/api/news/instrument", "/api/research/cards",
+    "/api/dashboard", "/api/runtime", "/api/investment", "/api/investment/export", "/api/news/instrument", "/api/research/cards", "/api/research/etf",
     *("/api/portfolio/"+p for p in (
         "snapshot", "details", "records", "chart", "backtests", "research", "export.xlsx",
         "instrument-analysis", "instrument-analysis.pdf", "instrument-analysis/portfolio.pdf")),

@@ -20,6 +20,7 @@
     headers.set("X-STock-Workspace", member);
     headers.set("X-STock-Group", document.documentElement.dataset.workspaceGroup || "personal");
     const scoped = shared && (/^\/api\/(?:dashboard$|runtime$|portfolio\/|investment(?:\/|$)|news\/instrument$)/.test(url.pathname)
+      || url.pathname === "/api/research/etf"
       || (url.pathname === "/api/research/inputs" && url.searchParams.get("kind") === "etf_holdings")
       || (url.pathname === "/api/research/cards" && url.searchParams.get("shared_book") === shared));
     if (scoped) {

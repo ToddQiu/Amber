@@ -16,6 +16,89 @@ class SharedPortfolioWorkspaceTests(unittest.TestCase):
     request = test_hosted.HostedRoutesTests.request
     tearDown = test_hosted.HostedRoutesTests.tearDown
 
+    def test_etf_disclosure_uses_granted_book_ledger_and_rejects_other_targets(self):
+        self.state.config_store.add_position({'portfolio_id': self.book, 'market': 'US',
+                                             'symbol': 'BUG', 'quantity': 2, 'average_cost': 20})
+        with patch('quant_news_monitor.webapp.cached_etf', return_value={'symbol': 'BUG'}) as load:
+            self.assertEqual(self.api('/api/research/etf?symbol=BUG', self.winnie)['symbol'], 'BUG')
+            self.assertEqual(load.call_args.args[0].path, self.state.research_ledger.path)
+            self.api('/api/research/etf?symbol=SPY', self.winnie, status=400)
+            self.api('/api/research/etf?symbol=BUG', self.guest, status=403)
+            self.assertEqual(load.call_count, 1)
+
+    def test_new_shared_position_auto_analysis_uses_only_the_saving_members_key(self):
+        from quant_news_monitor.portfolio_research import PortfolioResearch
+        from quant_news_monitor.portfolio_monitor import PortfolioMonitor
+        self.state.config_path.with_name('.stock-hosted-workspace').touch()
+        self.state.update_analysis_credential({'provider': 'deepseek', 'api_key': 'owner-only-unit-key'})
+        key = 'winnie-only-unit-key'
+        self.assertEqual(self.request('/api/analysis/credential', 'POST',
+                                     {'provider': 'deepseek', 'api_key': key}, self.winnie)[0], 200)
+        for headers in (self.winnie, self.harry):
+            user = self.accounts.identify(headers['Cookie'].split('=', 1)[1])
+            self.server.member_state(user)._analysis_auto_enabled = True
+            from quant_news_monitor.config_store import ConfigStore
+            personal = ConfigStore(self.state.config_path.parent / 'members' / user / 'config.json')
+            personal.set_value('analysis', personal.read()['analysis'] | {'mode': 'auto'})
+        with patch.object(PortfolioResearch, 'ensure_analysis', return_value=False), \
+             patch.object(PortfolioResearch, 'ensure_company', return_value=False), \
+             patch.object(PortfolioMonitor, 'trigger_refresh'), \
+             patch('quant_news_monitor.security_master.resolve', side_effect=lambda market, symbol: {
+                 'market': market, 'symbol': symbol, 'name': symbol, 'currency': 'USD', 'asset_type': 'stock'}), \
+             patch.object(InstrumentAnalysis, '_submit') as submit:
+            self.api('/api/portfolio/positions', self.winnie, body={
+                'market': 'US', 'symbol': 'SPY', 'quantity': 1, 'average_cost': 100}, status=201)
+            self.assertTrue(submit.called)
+            self.assertTrue(all(call.args[2].analysis.api_key == key for call in submit.call_args_list))
+            submit.reset_mock()
+            self.api('/api/portfolio/positions', self.harry, body={
+                'market': 'US', 'symbol': 'MS', 'quantity': 1, 'average_cost': 100}, status=201)
+            submit.assert_not_called()
+
+    def test_shared_company_research_forwards_target_and_keeps_book_scoping(self):
+        target = 'CN:600177.SS'
+        for symbol in ('600177.SS', '518850.SS'):
+            self.state.config_store.add_position({'portfolio_id': self.book, 'market': 'CN',
+                                                 'symbol': symbol, 'quantity': 1, 'average_cost': 10})
+        research = self.state.get_portfolio_research(self.book)
+        research.data.update(target=target, funds={
+            '518850': {'name': '本组合黄金基金'}, 'SPY': {'name': '其他组合ETF资料'},
+        }, posts=[
+            {'id': 'visible', 'targets': [target], 'title': '本组合消息'},
+            {'id': 'private', 'targets': ['US:MSFT'], 'title': '其他组合消息'},
+            {'id': 'mixed', 'targets': [target, 'US:MSFT'], 'assessments': [
+                {'target': target, 'score': 1}, {'target': 'US:MSFT', 'score': -1},
+            ]},
+        ])
+        def assert_scoped(data):
+            self.assertEqual(data['requested_target'], target)
+            self.assertEqual(set(data['funds']), {'518850'})
+            self.assertEqual([post['id'] for post in data['posts']], ['visible', 'mixed'])
+            self.assertEqual(data['posts'][1]['targets'], [target])
+            self.assertEqual(data['posts'][1]['assessments'], [{'target': target, 'score': 1}])
+
+        with patch.object(research, 'ensure_analysis', return_value=False) as ensure_analysis, \
+             patch.object(research, 'ensure_company', return_value=False) as ensure_company, \
+             patch.object(research, 'snapshot', wraps=research.snapshot) as snapshot:
+            # Exercise the authenticated MH route and its actual _BookResearch proxy.
+            data = self.api('/api/portfolio/research?' + urlencode({'year': 2026, 'target': target}), self.winnie)
+            assert_scoped(data)
+            ensure_analysis.assert_called_once_with(2026)
+            ensure_company.assert_called_once_with(target)
+            snapshot.assert_called_once_with(2026, target=target)
+            user = self.accounts.identify(self.winnie['Cookie'].split('=', 1)[1])
+            shared = self.server.shared_state(user, self.server.member_state(user), self.book)
+            wrapper = shared.get_portfolio_research(self.book)
+            snapshot.reset_mock()
+            assert_scoped(wrapper.snapshot(2026))
+            snapshot.assert_called_once_with(2026)
+            snapshot.reset_mock()
+            assert_scoped(wrapper.snapshot())
+            snapshot.assert_called_once_with(None)
+        self.assertEqual(set(research.data['funds']), {'518850', 'SPY'})
+        self.assertEqual(len(research.data['posts']), 3)
+        self.api('/api/portfolio/research?' + urlencode({'target': target}), self.guest, status=403)
+
     def setUp(self):
         test_hosted.HostedRoutesTests.setUp(self)
         self.accounts = self.server.accounts

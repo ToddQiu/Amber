@@ -76,12 +76,15 @@ def _peer_identities(market, symbol, directory=()):
     code = str(int(symbol.split(".")[0])) if market == "HK" else symbol.split(".")[0]
     return [{"provider_ticker": exchange + ":" + code}]
 
+
 def _company_exclusion(target, known=None):
     market, symbol = normalize_target(target)
-    types = {str(row.get("asset_type", "")).lower() for row in (known or {}, cached_identity(market, symbol) or {})}
-    if market == "FUND" or types & {"etf", "etn", "fund", "reverse_repo"} or (market == "CN" and (symbol == "204007.SS" or symbol.startswith(("15", "180", "50", "51", "52", "56", "58")))):
+    identity = {**(known or {}), **(cached_identity(market, symbol) or {})}
+    kind = str(identity.get("asset_type", "")).lower()
+    if market == "FUND" or kind in {"etf", "etn", "fund", "leveraged_etf", "inverse_etf", "reverse_repo"} or (market == "CN" and (symbol == "204007.SS" or symbol.startswith(("15", "180", "50", "51", "52", "56", "58")))):
         return "该标的是基金或逆回购，不适用普通公司同行排名；可在 ETF 研究或持仓分析中查看。"
     return None
+
 
 def _merge_company_metrics(previous, fresh):
     """Keep dated source facts when a later scanner response omits a field."""
@@ -195,28 +198,6 @@ def fetch_performance_history(target, year, *, now=None, recent=False):
     return {"points": points, "currency": currency, "source": "Yahoo Finance · 来源复权收盘",
             "source_url": "https://finance.yahoo.com/quote/" + urllib.parse.quote(symbol, safe="") + "/history/",
             "observed_at": now.isoformat(), "source_quote_at": quote_time.isoformat() if quote_time else None, "year": year}
-
-
-def _export_fund_disclosure(target, now):
-    from .instrument_fundamentals import fund_evidence
-
-    try:
-        rows = fund_evidence(target.split(":", 1)[1], now.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat())
-    except (OSError, RuntimeError, ValueError):
-        return {}, {}
-    product, disclosure = {}, {}
-    for row in rows:
-        if row.get("investment_focus"):
-            product = {"investment_focus": row["investment_focus"], "product_source": row["source"],
-                       "product_source_url": row["url"], "product_as_of": now.isoformat()}
-        if row.get("holdings"):
-            holdings = []
-            for position in row["holdings"]:
-                code = position["symbol"]
-                key = ":".join(normalize("CN" if len(code) == 6 else "HK", code)) if code and int(code) else ""
-                holdings.append({**position, "key": key, "type": "stock"})
-            disclosure = {"holdings": holdings, "as_of": row["as_of"], "source": row["source"], "source_url": row["url"], "partial": True}
-    return product, disclosure
 
 
 def sample_attention(posts, target, now):
@@ -392,6 +373,8 @@ class PortfolioResearch:
         self.lock = threading.RLock()
         self.busy, self.thread, self.error = False, None, None
         self.performance_busy, self.performance_thread = False, None
+        self._performance_targets = None
+        self._performance_signature = None
         rows = self.ledger.inputs(self.kind("portfolio_research"), limit=1)["items"]
         self.data = rows[0]["payload"] if rows else {"histories": {}, "events": [], "peers": [], "posts": [], "attention": [], "errors": []}
         statuses = self.ledger.inputs(self.kind("portfolio_company_status"), limit=1)["items"]
@@ -411,11 +394,18 @@ class PortfolioResearch:
         return name if self.portfolio_id == "default" else name + ":" + self.portfolio_id
 
     def snapshot(self, year=None, *, target=None):
+        current_targets = self._current_targets()
+        current_signature = self._current_signature()
         with self.lock:
             data = copy.deepcopy(self.data)
             data.update(busy=self.busy, error=self.error)
             performance = self.performance if year is None or self.performance.get("year") == year else self.performances.get(year, {"year": year, "histories": {}, "errors": []})
             data["performance"] = {**copy.deepcopy(performance), "busy": self.performance_busy}
+            data["performance"].update(current_targets=current_targets,
+                                       stale=sorted(performance.get("targets", [])) != current_targets
+                                       or performance.get("input_signature", current_signature) != current_signature)
+            data["performance"]["histories"] = {key: row for key, row in data["performance"].get("histories", {}).items()
+                                                if key in current_targets}
             for field in ("histories", "funds"):
                 for history_target, row in self.analysis.get(field, {}).items():
                     old = data.setdefault(field, {}).get(history_target, {})
@@ -426,6 +416,23 @@ class PortfolioResearch:
             data["requested_target"] = self.company_target(target)
             data["collecting_target"] = self.collecting_target
             data["company_status"] = copy.deepcopy(self.company_status)
+        # Imported disclosures are independently versioned. Read them immediately
+        # for the current book instead of waiting for another price-history fetch.
+        if current_targets:
+            from .etf_research import latest_holdings
+            saved_funds = latest_holdings(self.ledger)["payload"]["funds"]
+            funds = data.setdefault("funds", {})
+            for identifier in current_targets:
+                market, symbol = identifier.split(":", 1)
+                aliases = [identifier, symbol, *([symbol.split(".")[0]] if market in {"CN", "FUND"} else [])]
+                candidates = [saved_funds[key] for key in aliases if key in saved_funds]
+                if not candidates:
+                    continue
+                date = lambda row: row.get("as_of") or row.get("holdings_date") or ""
+                latest = max(candidates, key=date)
+                previous = max((funds[key] for key in aliases if key in funds), key=date, default={})
+                if date(latest) and date(latest) >= date(previous):
+                    funds[identifier] = copy.deepcopy(latest)
         data["portfolio_id"] = self.portfolio_id
         data["imports"] = [r["payload"] for r in self.ledger.inputs(self.kind("portfolio_research_import"), limit=50)["items"]]
         data["records"] = [r["payload"] for r in self.ledger.inputs(self.kind("portfolio_event_record"), limit=200)["items"]]
@@ -490,32 +497,16 @@ class PortfolioResearch:
             self.company_status = dict(sorted(self.company_status.items(), key=lambda item: item[1].get("attempted_at") or "")[-200:])
             self.ledger.observe(self.kind("portfolio_company_status"), "workspace", copy.deepcopy(self.company_status))
 
-    def _run_company_queue(self):
-        while True:
-            with self.lock:
-                if not self._company_queue or self._closing:
-                    self._company_worker_running = self.busy = False
-                    self.collecting_target = None
-                    return
-                target = self._company_queue.pop(0)
-                self.collecting_target = target
-                self.company_status[target].update(state="refreshing", attempted_at=datetime.now(timezone.utc).isoformat())
-            try:
-                self._collect(target)
-            except Exception as exc:
-                self._remember_company_status(target, error=str(exc))
-
     def ensure_analysis(self, year=None, *, now=None):
         """Fetch missing/stale inputs; quotes and quantities are recalculated locally by the view."""
-        from .portfolio_book import get_portfolio
         now = now or datetime.now(timezone.utc)
         year = now.year if year is None else year
         if not isinstance(year, int) or isinstance(year, bool) or not 2000 <= year <= now.year:
             raise ValueError("年份须在2000年至当前年之间")
-        positions = get_portfolio(self.app.config_store.read(), self.portfolio_id).get("positions", [])
-        targets = sorted({":".join(normalize(row["market"], row["symbol"])) for row in positions})
+        targets = self._current_targets()
+        signature = self._current_signature()
         with self.lock:
-            if not targets or self.performance_busy:
+            if self._closing or not targets or self.performance_busy:
                 return False
             previous = self.performance if self.performance.get("year") == year else self.performances.get(year, {})
             try:
@@ -524,17 +515,40 @@ class PortfolioResearch:
                 age = float("inf")
             interval = 300 if previous.get("errors") or self.analysis.get("errors") else 1800
             if (previous.get("year") == year and sorted(previous.get("targets", [])) == targets
+                    and previous.get("input_signature", signature) == signature
                     and 0 <= age < interval):
                 return False
             return self.refresh_performance(year)
+
+    def _current_targets(self):
+        from .portfolio_book import get_portfolio
+        store = getattr(self.app, "config_store", None)
+        positions = get_portfolio(store.read(), self.portfolio_id).get("positions", []) if store else []
+        return sorted({":".join(normalize(row["market"], row["symbol"])) for row in positions})
+
+    @staticmethod
+    def _input_signature(positions):
+        # Names and product classifications affect which public adapters are used.
+        # Quantities, prices and cash only affect calculations in the current view.
+        return json.dumps(sorted((":".join(normalize(row["market"], row["symbol"])),
+                                  str(row.get("asset_type") or ""), bool(row.get("is_etf")),
+                                  str(row.get("name") or "")) for row in positions), ensure_ascii=False)
+
+    def _current_signature(self):
+        from .portfolio_book import get_portfolio
+        store = getattr(self.app, "config_store", None)
+        positions = get_portfolio(store.read(), self.portfolio_id).get("positions", []) if store else []
+        return self._input_signature(positions)
 
     def refresh_performance(self, year):
         if not isinstance(year, int) or isinstance(year, bool) or not 2000 <= year <= datetime.now(timezone.utc).year:
             raise ValueError("年份须在2000年至当前年之间")
         with self.lock:
-            if self.performance_busy:
+            if self._closing or self.performance_busy:
                 return False
             self.performance_busy = True
+            self._performance_targets = self._current_targets()
+            self._performance_signature = self._current_signature()
             self.performance_thread = threading.Thread(target=self._collect_performance, args=(year,), daemon=True, name="portfolio-performance")
             self.performance_thread.start()
         return True
@@ -542,6 +556,7 @@ class PortfolioResearch:
     def prepare_analysis_export(self, year):
         """Collect the selected year and the latest rolling window without changing saved research."""
         from .etf_research import latest_holdings
+        from .etf_sources import ensure_etf_holdings
         from .portfolio_book import get_portfolio
 
         now = datetime.now(timezone.utc)
@@ -557,7 +572,11 @@ class PortfolioResearch:
             annual_cache = annual.get("histories", {})
             rolling_cache = {**self.data.get("histories", {}), **self.analysis.get("histories", {})}
             disclosure_cache = self.analysis.get("funds", {})
+            product_cache = self.analysis.get("products", {})
             peers = self.data.get("peers", [])
+        # The same background source cache feeds ETF pages and portfolio look-through.
+        # It coalesces requests across books and keeps dated disclosures on failure.
+        fund_reads = ensure_etf_holdings(self.ledger, list(positions.values()))
         saved_funds = latest_holdings(self.ledger)["payload"]["funds"]
         funds = {target: saved_funds.get(target) or saved_funds.get(row["symbol"])
                  or (saved_funds.get(row["symbol"].split(".")[0]) if row["market"] in {"CN", "FUND"} else None)
@@ -578,18 +597,19 @@ class PortfolioResearch:
             else:
                 short, short_error = read(now.year, rolling_cache, recent=True)
             position = positions[target]
-            is_fund = position["market"] == "FUND" or str(position.get("asset_type") or "").lower() in {"fund", "etf", "etn"}
-            is_fund = is_fund or (position["market"] == "CN" and position["symbol"].startswith(("15", "50", "51", "52", "56", "58")))
-            product, disclosure, disclosure_error = {}, funds[target], None
-            if is_fund and position["market"] in {"CN", "FUND"} and not (disclosure or {}).get("holdings"):
-                product, disclosure = _export_fund_disclosure(target, now)
-                if not (disclosure or {}).get("holdings"):
-                    disclosure = disclosure_cache.get(target)
-                    disclosure_error = f"{target}：基金底仓披露未更新" + ("，本轮沿用上次可用记录" if (disclosure or {}).get("holdings") else "")
+            source = fund_reads.get(position["symbol"], {})
+            is_fund = position["symbol"] in fund_reads
+            product = (source.get("product") or product_cache.get(target, {})) if is_fund else {}
+            disclosure = (funds[target] or source.get("fund") or disclosure_cache.get(target)) if is_fund else None
+            warnings = source.get("warnings", [])
+            disclosure_error = f"{target}：" + "；".join(warnings) if warnings else None
+            if disclosure_error and (disclosure or {}).get("holdings"):
+                disclosure_error += "，本轮沿用上次可用记录"
             return annual, annual_error, short, short_error, product, disclosure, disclosure_error
 
         observed = now.isoformat()
-        performance = {"year": year, "observed_at": observed, "targets": targets, "histories": {}, "errors": []}
+        performance = {"year": year, "observed_at": observed, "targets": targets,
+                       "input_signature": self._input_signature(positions.values()), "histories": {}, "errors": []}
         histories, errors, products, disclosures = {}, [], {}, {}
         with ThreadPoolExecutor(max_workers=4) as executor:
             for target, (annual, annual_error, short, short_error, product, disclosure, disclosure_error) in zip(targets, executor.map(collect, targets)):
@@ -612,6 +632,8 @@ class PortfolioResearch:
                 "funds": disclosures, "products": products}
 
     def _collect_performance(self, year):
+        started_targets = self._performance_targets
+        started_signature = self._performance_signature
         try:
             collected = self.prepare_analysis_export(year)
             result = collected.pop("performance")
@@ -631,6 +653,19 @@ class PortfolioResearch:
         finally:
             with self.lock:
                 self.performance_busy = False
+                self._performance_targets = None
+                self._performance_signature = None
+                closing = self._closing
+            # A save can change membership while an older collection is in flight.
+            # Finish that request, then collect the current book without a second click.
+            if not closing and started_targets is not None:
+                try:
+                    current = self._current_targets()
+                    signature = self._current_signature()
+                except ValueError:  # The entire book was removed while collecting.
+                    current = []
+                if current and (current != started_targets or signature != started_signature):
+                    self.ensure_analysis(year)
 
     def refresh(self, target):
         market, symbol = normalize_target(target)
@@ -652,6 +687,21 @@ class PortfolioResearch:
                 self.thread = threading.Thread(target=self._run_company_queue, daemon=True, name="portfolio-research")
                 self.thread.start()
         return True
+
+    def _run_company_queue(self):
+        while True:
+            with self.lock:
+                if not self._company_queue or self._closing:
+                    self._company_worker_running = self.busy = False
+                    self.collecting_target = None
+                    return
+                target = self._company_queue.pop(0)
+                self.collecting_target = target
+                self.company_status[target].update(state="refreshing", attempted_at=datetime.now(timezone.utc).isoformat())
+            try:
+                self._collect(target)
+            except Exception as exc:
+                self._remember_company_status(target, error=str(exc))
 
     def _collect(self, target):
         try:
