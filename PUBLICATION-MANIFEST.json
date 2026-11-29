@@ -1,6 +1,6 @@
 {
   ".dockerignore": "4bee590930d7800987a7676d2d4a55791b944e4435f789887bce2fbc5f53dd7b",
-  ".github/workflows/hosted-check.yml": "a48bbd35c9560bfeff55471f99fa1fa587d3fa3bfb70b52d79f578cd7535505e",
+  ".github/workflows/hosted-check.yml": "714300600ba29f42ba0849bf2aedc2cac47bbb018b3444a7f11f460c777107fa",
   ".github/workflows/windows-release.yml": "c482610e69051325794a2d80a63234cf5bdbcb8d24b2ec8d0c4d1979984b3541",
   ".gitignore": "9fd1913a3c08914a75d0cc53fd1a60df86ba656ff5ac4f0d46861ef8c633b425",
   ".nojekyll": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
