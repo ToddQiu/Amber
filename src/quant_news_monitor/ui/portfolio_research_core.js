@@ -117,12 +117,22 @@
       const id=key(position),value=finite(position.market_value_base)?position.market_value_base:finite(position.value)?position.value:null;
       const existing=groups.get(id);
       if(existing){existing.value=value===null||existing.value===null?null:existing.value+value;if(existing.currency!==position.currency)existing.invalidCurrency=true;}
-      else groups.set(id,{target:id,name:position.name||position.symbol||id,currency:position.currency,value});
+      else groups.set(id,{target:id,name:position.name||position.symbol||id,currency:position.currency,value,fixedPrincipal:id==='CN:204007.SS'});
     }
-    result.targets=[...groups.values()];result.totalPairs=result.targets.length*(result.targets.length-1)/2;
+    result.targets=[...groups.values()];
+    const marketTargets=result.targets.filter(row=>!row.fixedPrincipal);
+    result.totalPairs=marketTargets.length*(marketTargets.length-1)/2;
     if(!result.targets.length){result.issues.push('当前没有证券持仓');return result;}
+    if(result.targets.some(row=>row.fixedPrincipal))result.method+=' GC007逆回购按当前本金固定计入组合，不把挂牌年化利率当作价格涨跌，不计未确认利息；不参与收益相关性。';
     const prepared=new Map();
     for(const row of result.targets) {
+      if(row.fixedPrincipal){
+        row.reason=row.currency==='CNY'&&!row.invalidCurrency?'':'逆回购本金币种应为人民币';
+        row.source='GC007 逆回购本金（不计未确认利息）';
+        row.source_url='https://www.sse.com.cn/assortment/bonds/repo/repoinfo/basic/index.shtml?BOND_CODE=204007';
+        prepared.set(row.target,{points:[],prices:new Map(),moves:new Map(),valid:!row.reason,reason:row.reason,source:row.source,source_url:row.source_url});
+        continue;
+      }
       const history=histories[row.target],source=history?.source;
       const points=bars(history?.points,end).filter(p=>p.at>=start-17*DAY&&p.at<=end);
       const adjusted=!!source&&points.length>0&&points.every(p=>finite(p.adjusted_close)&&p.adjusted_close>0);
@@ -138,6 +148,7 @@
       row.source=source||'';row.source_url=history?.source_url||'';row.reason=reason;
     }
     for(let i=0;i<result.targets.length;i++)for(let j=i+1;j<result.targets.length;j++) {
+      if(result.targets[i].fixedPrincipal||result.targets[j].fixedPrincipal)continue;
       const a=result.targets[i].target,b=result.targets[j].target,first=prepared.get(a),second=prepared.get(b);
       const dates=[...first.moves.keys()].filter(d=>second.moves.has(d)).sort();
       const coefficient=pearson(dates.map(d=>first.moves.get(d)),dates.map(d=>second.moves.get(d)),20);
@@ -159,8 +170,15 @@
     result.receivableWeight=(account.receivable_base||0)/total;
     result.payableWeight=(account.payable_base||0)/total;
     result.weights=result.targets.map(row=>({...row,weight:row.value/total}));
-    let common=[...prepared.get(result.targets[0].target).prices.keys()];
-    for(const row of result.targets.slice(1))common=common.filter(d=>prepared.get(row.target).prices.has(d));
+    if(!marketTargets.length){
+      // Deterministic principal-only model, not two invented trading-day bars.
+      result.from=day(start-DAY);result.to=endDay;
+      result.path=[{date:result.from,value:1,change:0,drawdown:0},{date:endDay,value:1,change:0,drawdown:0}];
+      result.annualReturn=0;result.maxDrawdown=0;result.volatility=0;result.status='available';
+      return result;
+    }
+    let common=[...prepared.get(marketTargets[0].target).prices.keys()];
+    for(const row of marketTargets.slice(1))common=common.filter(d=>prepared.get(row.target).prices.has(d));
     common.sort();
     const anchor=common.filter(d=>Date.parse(d)<start).at(-1);
     const partial=!anchor||start-Date.parse(anchor)>14*DAY;
@@ -173,7 +191,7 @@
     if(dates.some((d,i)=>i>0&&Date.parse(d)-Date.parse(dates[i-1])>14*DAY)){result.issues.push('共同行情存在超过14天缺口，暂停年度统计');return result;}
     let peak=1,peakDate=baseline,worst=0,trough=baseline,worstPeak=baseline,recovery=null,drawdownPeak=1;
     result.path=dates.map(d=>{
-      const value=result.cashWeight+result.receivableWeight-result.payableWeight+result.weights.reduce((sum,row)=>sum+row.weight*prepared.get(row.target).prices.get(d)/prepared.get(row.target).prices.get(baseline),0);
+      const value=result.cashWeight+result.receivableWeight-result.payableWeight+result.weights.reduce((sum,row)=>sum+row.weight*(row.fixedPrincipal?1:prepared.get(row.target).prices.get(d)/prepared.get(row.target).prices.get(baseline)),0);
       if(value>=peak){peak=value;peakDate=d;}
       const drawdown=value/peak-1;
       if(drawdown<worst){worst=drawdown;trough=d;worstPeak=peakDate;drawdownPeak=peak;recovery=null;}
@@ -188,7 +206,7 @@
     result.status=partial?'partial':'available';
     if(partial){
       result.issues.push('缺少选年前共同有效收盘，仅计算全部当前持仓都有复权收盘的年内共同区间。');
-      result.method='在年内第一个共同有效收盘按当前证券市值与现金占比一次配置，买入持有、不再平衡。现金和当前汇率固定，不含交易费用。';
+      result.method=result.method.replace('在所选年开始前一次配置','在年内第一个共同有效收盘一次配置');
     }
     if(changes.length<20)result.issues.push('共同收益区间少于20个，暂不显示年化波动');
     if(account.payable_base)result.method+=' 应付账款按当前金额固定扣除，不作为现金支出。';

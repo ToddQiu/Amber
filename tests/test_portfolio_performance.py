@@ -21,6 +21,16 @@ def payload():
 
 
 class PerformanceHistoryTests(unittest.TestCase):
+    def test_repo_analysis_uses_principal_metadata_without_requesting_price_history(self):
+        with patch('quant_news_monitor.portfolio_chart._request_json', side_effect=AssertionError('repo rate is not a price')) as request:
+            for recent in (False, True):
+                result = fetch_performance_history('CN:204007.SS', 2026, recent=recent)
+                self.assertEqual(result['valuation_kind'], 'repo_principal')
+                self.assertEqual(result['currency'], 'CNY')
+                self.assertEqual(result['points'], [])
+                self.assertIn('本金', result['source'])
+            request.assert_not_called()
+
     def setUp(self):
         def session(market, day):
             hour = 18 if day.isoformat() == '2026-11-27' else 21

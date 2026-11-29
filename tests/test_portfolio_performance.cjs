@@ -88,3 +88,27 @@ test('payables reduce net asset denominator but never cash or securities weights
  close(r.path[0].value,1);close(r.annualReturn,10);close(r.cashWeight,.5);close(r.payableWeight,1);
  assert.equal(C.portfolio(p,{...a,payable_base:null}).total,null);
 });
+
+test('GC007 keeps its principal weight without requiring or pricing rate history',()=>{
+ const repo={market:'CN',symbol:'204007.SS',currency:'CNY',market_value_base:1500000};
+ const h=history(dates.map((_,i)=>i===0?100:i===1?120:90),dates);
+ const account={cash_base:500000,receivable_base:0,payable_base:0};
+ const expected=C.portfolioPerformance([position('A',1000000)],{cash_base:2000000},{'US:A':h},options);
+ for(const repoHistory of [undefined,{currency:'CNY',source:'rate quote',points:dates.map((d,i)=>({time:d,close:i+1,adjusted_close:i+1}))}]){
+   const result=C.portfolioPerformance([position('A',1000000),repo],account,{'US:A':h,'CN:204007.SS':repoHistory},options);
+   assert.equal(result.status,'available');assert.deepEqual(result.issues,[]);
+   for(const field of ['annualReturn','maxDrawdown','volatility'])close(result[field],expected[field]);
+   close(result.cashWeight,1/6);close(result.weights.find(r=>r.target==='CN:204007.SS').weight,.5);
+   assert.equal(result.totalPairs,0);assert.equal(result.averageCorrelation,null);
+   assert.match(result.method,/逆回购.*本金.*利息/);
+ }
+ // No fallback may silently drop an actual security's missing historical data.
+ const missing=C.portfolioPerformance([repo,position('A',1000000)],account,{},options);
+ assert.equal(missing.annualReturn,null);assert.match(missing.issues.join(' '),/年度行情/);
+});
+
+test('a repo-only principal simulation remains flat without fabricated market bars',()=>{
+ const r=C.portfolioPerformance([{market:'CN',symbol:'204007.SS',currency:'CNY',market_value_base:1500000}],{cash_base:500000},{},options);
+ assert.equal(r.status,'available');close(r.annualReturn,0);close(r.maxDrawdown,0);close(r.volatility,0);
+ assert.equal(r.samples,0);assert.equal(r.averageCorrelation,null);
+});

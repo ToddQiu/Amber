@@ -65,6 +65,13 @@ def fetch_performance_history(target, year, *, now=None, recent=False):
     market, symbol = normalize_target(target)
     if not isinstance(year, int) or isinstance(year, bool) or not 2000 <= year <= now.year:
         raise ValueError("年份须在2000年至当前年之间")
+    if market == "CN" and symbol == "204007.SS":
+        # The quoted rate is not a security price or earned interest. The model
+        # holds current repo principal constant; do not manufacture price bars.
+        return {"points": [], "currency": "CNY", "valuation_kind": "repo_principal",
+                "source": "GC007 逆回购本金（不计未确认利息）",
+                "source_url": "https://www.sse.com.cn/assortment/bonds/repo/repoinfo/basic/index.shtml?BOND_CODE=204007",
+                "observed_at": now.isoformat(), "year": year}
     start = now - timedelta(days=270) if recent else datetime(year - 1, 12, 15, tzinfo=timezone.utc)
     end = min(datetime(year + 1, 1, 1, tzinfo=timezone.utc), now + timedelta(days=1))
     from .portfolio_chart import _request_json, YAHOO_CHART_ENDPOINT
