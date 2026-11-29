@@ -1,5 +1,7 @@
 import unittest
 import xml.etree.ElementTree as ET
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from quant_news_monitor.models import WatchItem
 from quant_news_monitor.sources import (
@@ -8,6 +10,7 @@ from quant_news_monitor.sources import (
     _parse_entry,
     _with_url_publisher,
     _yahoo_symbol,
+    BingNewsRssSource,
 )
 
 
@@ -15,7 +18,12 @@ class SourceTests(unittest.TestCase):
     def test_yahoo_symbols_match_each_market(self) -> None:
         cases = [
             (WatchItem("US", "BRK.B", "Berkshire", ""), "BRK-B"),
-            (WatchItem("HK", "07747.HK", "Samsung 2x", ""), "07747.HK"),
+            (WatchItem("HK", "07747.HK", "Samsung 2x", ""), "7747.HK"),
+            (WatchItem("HK", "02328.HK", "PICC", ""), "2328.HK"),
+            (WatchItem("HK", "0700.HK", "Tencent", ""), "0700.HK"),
+            (WatchItem("HK", "700", "Tencent", ""), "0700.HK"),
+            (WatchItem("HK", "10001.HK", "Five digit", ""), "10001.HK"),
+            (WatchItem("HK", "0", "Invalid zero", ""), "0.HK"),
             (WatchItem("CN", "000001", "Ping An Bank", ""), "000001.SZ"),
             (WatchItem("CN", "601179", "China XD", ""), "601179.SS"),
             (WatchItem("KR", "000660", "SK hynix", ""), "000660.KS"),
@@ -24,6 +32,30 @@ class SourceTests(unittest.TestCase):
         for watch, expected in cases:
             with self.subTest(symbol=watch.symbol):
                 self.assertEqual(_yahoo_symbol(watch), expected)
+
+    def test_bing_empty_expanded_query_retries_original_company_query_once(self):
+        watch = WatchItem("US", "MSFT", "Microsoft", "Microsoft", ("微软",))
+        row = {"title": "Microsoft earnings grow", "summary": "Microsoft reported revenue growth.",
+               "url": "https://example.com/msft", "published_at": "Sun, 23 Aug 2026 10:00:00 GMT"}
+        unrelated = {**row, "title": "Apple earnings grow", "summary": "Apple reported revenue growth."}
+        with patch("quant_news_monitor.sources._fetch_rss", side_effect=[[], [row, unrelated]]) as fetch:
+            items = BingNewsRssSource().collect((watch,), 10)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].symbol, "MSFT")
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(parse_qs(urlsplit(fetch.call_args_list[1].args[0]).query)["q"], ["Microsoft"])
+
+    def test_bing_empty_company_feed_stops_after_one_fallback(self):
+        watch = WatchItem("US", "MSFT", "Microsoft", "Microsoft")
+        with patch("quant_news_monitor.sources._fetch_rss", return_value=[]) as fetch:
+            self.assertEqual(BingNewsRssSource().collect((watch,), 10), [])
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_bing_nonempty_unrelated_feed_does_not_broaden_query(self):
+        watch = WatchItem("US", "MSFT", "Microsoft", "Microsoft")
+        with patch("quant_news_monitor.sources._fetch_rss", return_value=[{"title": "Apple report", "summary": "Apple"}]) as fetch:
+            self.assertEqual(BingNewsRssSource().collect((watch,), 10), [])
+        fetch.assert_called_once()
 
     def test_korean_google_news_locale(self) -> None:
         self.assertEqual(

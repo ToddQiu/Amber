@@ -10,8 +10,10 @@ _cache = {}
 
 def parse_announcements(data, symbol):
     rows = []
+    # Eastmoney uses SH for Shanghai; the portfolio uses Yahoo's SS suffix.
+    provider_symbol = symbol[:-3] + ".SH" if symbol.endswith(".SS") else symbol
     for item in (data.get("result") or {}).get("data") or []:
-        if item.get("SECUCODE") != symbol:
+        if item.get("SECUCODE") != provider_symbol:
             continue
         amount = item.get("PRETAX_BONUS_RMB")
         if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount) or amount <= 0:

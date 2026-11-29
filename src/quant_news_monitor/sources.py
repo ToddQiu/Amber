@@ -147,17 +147,27 @@ class BingNewsRssSource:
     def collect(self, watchlist: tuple[WatchItem, ...], max_items: int) -> list[NewsItem]:
         def collect_watch(watch: WatchItem) -> list[NewsItem]:
             languages = {"CN": "zh-CN", "HK": "zh-HK", "KR": "ko-KR"}
-            params = urllib.parse.urlencode({
-                "q": _expanded_watch_query(watch),
+            query = _expanded_watch_query(watch)
+            params = {
+                "q": query,
                 "format": "rss",
                 "setlang": languages.get(watch.market, "en-US"),
-            })
+            }
             feed_items = _fetch_rss(
-                f"https://www.bing.com/news/search?{params}",
+                f"https://www.bing.com/news/search?{urllib.parse.urlencode(params)}",
                 self.name,
                 self.timeout_seconds,
                 cache_seconds=self.cache_seconds,
             )
+            # Bing News can return an empty feed for the expanded multilingual OR
+            # expression while the original company query still has results.
+            fallback = (watch.query or watch.name or watch.symbol).strip()
+            if not feed_items and fallback and fallback != query:
+                params["q"] = fallback
+                feed_items = _fetch_rss(
+                    f"https://www.bing.com/news/search?{urllib.parse.urlencode(params)}",
+                    self.name, self.timeout_seconds, cache_seconds=self.cache_seconds,
+                )
             relevant = _recent_matching_items(feed_items, watch)
             normalized = [_with_bing_url_publisher(raw, self.name) for raw in relevant]
             return [_to_news_item(raw, watch) for raw in normalized[:max_items]]
@@ -226,7 +236,10 @@ def _yahoo_symbol(watch: WatchItem) -> str:
     if watch.market == "US":
         return symbol.replace(".", "-")
     if watch.market == "HK":
-        return symbol if symbol.endswith(".HK") else f"{symbol}.HK"
+        code = symbol.removesuffix(".HK")
+        if code.isdigit() and int(code) > 0:
+            code = f"{int(code):04d}"
+        return f"{code}.HK"
     if watch.market == "KR":
         return symbol if symbol.endswith((".KS", ".KQ")) else f"{symbol}.KS"
     if symbol.endswith((".SS", ".SZ")):

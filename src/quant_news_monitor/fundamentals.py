@@ -21,7 +21,7 @@ REFRESH_SECONDS = 21600
 MAX_WORKERS = 2
 BATCH_SIZE = 8
 METRICS = {
-    "revenue": ("营业收入", "USD", ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet")),
+    "revenue": ("营业收入", "USD", ("RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "Revenues", "SalesRevenueNet")),
     "net_income": ("净利润", "USD", ("NetIncomeLoss", "ProfitLoss")),
     "operating_cash_flow": ("经营现金流", "USD", ("NetCashProvidedByUsedInOperatingActivities",)),
     "capex": ("资本开支", "USD", ("PaymentsToAcquirePropertyPlantAndEquipment",)),
@@ -51,7 +51,8 @@ def annual_facts(payload, *, today=None):
         rows.sort(key=lambda row: (row["end"], row["filed"]), reverse=True)
         periods = {}
         for row in rows:
-            periods.setdefault((row["start"], row["end"]), row)
+            tax_inclusive = key == "revenue" and row["tag"] == "RevenueFromContractWithCustomerIncludingAssessedTax"
+            periods.setdefault((row["start"], row["end"], tax_inclusive), row)
         rows = list(periods.values())
         if not rows:
             continue
@@ -59,8 +60,12 @@ def annual_facts(payload, *, today=None):
         previous = next((row for row in rows[1:]
                          if 300 <= (date.fromisoformat(current["end"]) - date.fromisoformat(row["end"])).days <= 400
                          and abs((date.fromisoformat(current["end"]) - date.fromisoformat(current["start"])).days
-                                 - (date.fromisoformat(row["end"]) - date.fromisoformat(row["start"])).days) <= 14), None)
+                                 - (date.fromisoformat(row["end"]) - date.fromisoformat(row["start"])).days) <= 14
+                         and (key != "revenue" or (current["tag"] == "RevenueFromContractWithCustomerIncludingAssessedTax")
+                              == (row["tag"] == "RevenueFromContractWithCustomerIncludingAssessedTax"))), None)
         growth = (current["value"] / previous["value"] - 1) * 100 if previous and previous["value"] > 0 else None
+        if key == "revenue" and current["tag"] == "RevenueFromContractWithCustomerIncludingAssessedTax":
+            label = "营业收入（含代收税口径）"
         metrics[key] = {"label": label, "unit": unit, **current, "previous": previous, "growth_pct": growth}
     return {"company": payload.get("entityName"), "cik": payload.get("cik"), "metrics": metrics,
             "status": "available" if metrics else "unsupported", "source": "SEC EDGAR · 年度财报",
@@ -75,6 +80,8 @@ class FundamentalMonitor:
         self._lock, self._stop, self._wake = threading.RLock(), threading.Event(), threading.Event()
         self._thread = None
         self._not_before = 0
+        self._catalog_not_before = 0
+        self._catalog_error = None
         self._due, self._schedule = {}, {}
         self._request_lock = threading.Lock()
         self._next_request = 0
@@ -91,11 +98,23 @@ class FundamentalMonitor:
         with ledger.session() as db:
             schedules = db.execute("SELECT payload FROM input_versions WHERE kind='fundamental_schedule' "
                                    "AND id IN (SELECT MAX(id) FROM input_versions WHERE kind='fundamental_schedule' GROUP BY identity)").fetchall()
-        for row in schedules:
-            state = json.loads(row["payload"])
+        states = [json.loads(row["payload"]) for row in schedules]
+        explicit_catalog_state = any(state["symbol"] == "__catalog__" for state in states)
+        for state in states:
             symbol = state["symbol"]
             due = time.monotonic() + max(0, (parse_datetime(state["next_check_at"]) - utc_now()).total_seconds())
-            if symbol == "__provider__":
+            # Earlier versions treated the www.sec.gov ticker directory as a
+            # failure of data.sec.gov too. Retain that host's backoff only.
+            catalog_failure = symbol == "__catalog__" or (symbol == "__provider__"
+                and "www.sec.gov" in (state.get("error") or "")
+                and "data.sec.gov" not in (state.get("error") or ""))
+            if catalog_failure and symbol == "__provider__" and explicit_catalog_state:
+                continue
+            if catalog_failure:
+                self._catalog_not_before = due
+                if due > time.monotonic():
+                    self._catalog_error = state.get("error")
+            elif symbol == "__provider__":
                 self._not_before = due
                 if due > time.monotonic():
                     self.error = state.get("error")
@@ -143,6 +162,8 @@ class FundamentalMonitor:
                                 "coverage": {"total": len(items), **counts}, "max_workers": MAX_WORKERS,
                                 "batch_size": BATCH_SIZE, "due_count": len(self._due_targets()),
                                 "retry_after_seconds": max(0, math.ceil(self._not_before - time.monotonic())),
+                                "catalog_error": self._catalog_error,
+                                "catalog_retry_after_seconds": max(0, math.ceil(self._catalog_not_before - time.monotonic())),
                                 "scope": "美股公司与 AI 产业上市公司；非上市机构、基金及 A/H/K 财报暂未覆盖"}}
 
     def _loop(self):
@@ -167,7 +188,10 @@ class FundamentalMonitor:
                  "next_check_at": iso_utc(now + timedelta(seconds=delay)), "failures": failures, "error": error}
         self.ledger.observe("fundamental_schedule", symbol, state)
         with self._lock:
-            if symbol == "__provider__":
+            if symbol == "__catalog__":
+                self._catalog_not_before = time.monotonic() + delay
+                self._catalog_error = error
+            elif symbol == "__provider__":
                 self._not_before = time.monotonic() + delay
             else:
                 self._schedule[symbol], self._due[symbol] = state, time.monotonic() + delay
@@ -187,7 +211,7 @@ class FundamentalMonitor:
         return news_http.fetch(url, headers={"User-Agent": self.config.read().get("sec_user_agent") or USER_AGENT,
                                              "Accept": "application/json"}, **kwargs)
 
-    def _failure_delay(self, exc, failures):
+    def _failure_delay(self, exc, failures, *, scope="__provider__"):
         provider_error = exc if isinstance(exc, HTTPError) else exc.__cause__
         delay = min(21600, 300 * 2 ** min(failures - 1, 6))
         if isinstance(provider_error, HTTPError):
@@ -197,9 +221,21 @@ class FundamentalMonitor:
                 delay = max(delay, retry_delay(provider_error.headers, fallback=delay))
             if provider_error.code in {401, 403, 429, 503}:
                 with self._lock:
-                    self._save_schedule("__provider__", max(delay, self._not_before - time.monotonic()), error=str(exc))
+                    until = self._catalog_not_before if scope == "__catalog__" else self._not_before
+                    self._save_schedule(scope, max(delay, until - time.monotonic()), error=str(exc))
             provider_error.close()
         return delay
+
+    def _known_ciks(self):
+        """Only reuse mappings established by an identity-checked SEC response."""
+        result = {}
+        for symbol, row in self._rows.items():
+            cik = row.get("cik")
+            if (not isinstance(cik, bool) and str(cik).isdigit() and 0 < int(cik) < 10**10
+                    and row.get("symbol") == symbol
+                    and row.get("api_url") == f"https://data.sec.gov/api/xbrl/companyfacts/CIK{int(cik):010d}.json"):
+                result[symbol.replace(".", "-")] = int(cik)
+        return result
 
     def refresh(self):
         with self._lock:
@@ -208,8 +244,33 @@ class FundamentalMonitor:
                 return
             self.refreshing = True
         try:
-            catalog = json.loads(self._fetch("https://www.sec.gov/files/company_tickers.json", timeout=20, ttl=86400))
-            symbols = {row["ticker"].upper().replace(".", "-"): int(row["cik_str"]) for row in catalog.values()}
+            symbols, catalog_available = self._known_ciks(), False
+            if time.monotonic() >= self._catalog_not_before:
+                try:
+                    catalog = json.loads(self._fetch("https://www.sec.gov/files/company_tickers.json", timeout=20, ttl=86400))
+                    if not isinstance(catalog, dict) or not catalog:
+                        raise ValueError("SEC 证券目录为空或格式无效")
+                    current = {row["ticker"].upper().replace(".", "-"): int(row["cik_str"])
+                               for row in catalog.values()
+                               if isinstance(row, dict) and isinstance(row.get("ticker"), str)
+                               and not isinstance(row.get("cik_str"), bool) and str(row.get("cik_str")).isdigit()
+                               and 0 < int(row["cik_str"]) < 10**10}
+                    if not current:
+                        raise ValueError("SEC 证券目录没有有效主体")
+                    symbols, catalog_available = current, True
+                    self._save_schedule("__catalog__", 0)
+                except (OSError, ValueError, TypeError, KeyError, HTTPException) as exc:
+                    delay = self._failure_delay(exc, 1, scope="__catalog__")
+                    self._save_schedule("__catalog__", max(delay, self._catalog_not_before - time.monotonic()), error=str(exc))
+            unresolved = [symbol for symbol in targets
+                          if not catalog_available and symbol.replace(".", "-") not in symbols]
+            for symbol in unresolved:
+                error = "SEC 证券目录暂不可用，等待核验公司身份；未填充推测财报。"
+                failures = self._schedule.get(symbol, {}).get("failures", 0) + 1
+                self._mark_error(symbol, error)
+                self._save_schedule(symbol, max(60, self._catalog_not_before - time.monotonic()),
+                                    error=error, failures=failures)
+            targets = [symbol for symbol in targets if symbol not in unresolved]
             with ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="sec-company") as pool:
                 for offset in range(0, len(targets), MAX_WORKERS):
                     if self._stop.is_set() or time.monotonic() < self._not_before:

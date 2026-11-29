@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from quant_news_monitor.asset_monitor import (
+    ASSET_ANALYSIS_VERSION,
     AssetMarketData,
     CrossAssetMonitor,
     NEWS_INTERVAL_SECONDS,
@@ -284,7 +285,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
                 "direction": "bullish",
                 "confidence": 0.5,
                 "analyzer": "cache-test",
-                "analysis_version": 6,
+                "analysis_version": ASSET_ANALYSIS_VERSION,
             }
             for asset in ("GOLD", "BTC", "OIL", "US5Y")
         ]

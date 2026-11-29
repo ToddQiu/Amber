@@ -182,9 +182,18 @@ class SocialStore:
 
     def read(self) -> tuple[list[dict], list[dict]]:
         with self._session() as db:
-            db.row_factory = sqlite3.Row
-            posts = [dict(r) for r in db.execute("SELECT * FROM social_posts ORDER BY published_at DESC")]
-            runs = [dict(r) for r in db.execute("SELECT * FROM social_runs ORDER BY checked_at DESC")]
+            # Return one row per table: stepping thousands of SQLite rows repeatedly
+            # hands the GIL to background workers and can stall a live HTTP request.
+            posts = json.loads(db.execute("""SELECT json_group_array(json_object(
+                'platform',platform,'id',id,'text',text,'url',url,'author',author,
+                'published_at',published_at,'collected_at',collected_at,'metrics',metrics,
+                'origin',origin,'context',context))
+                FROM (SELECT * FROM social_posts ORDER BY published_at DESC)""").fetchone()[0])
+            runs = json.loads(db.execute("""SELECT json_group_array(json_object(
+                'platform',platform,'checked_at',checked_at,'status',status,'message',message,
+                'window_start',window_start,'window_end',window_end,'coverage',coverage,
+                'query_signature',query_signature,'diagnostics',diagnostics))
+                FROM (SELECT * FROM social_runs ORDER BY checked_at DESC)""").fetchone()[0])
         for p in posts:
             p["metrics"] = json.loads(p["metrics"])
             p["context"] = json.loads(p["context"])
@@ -357,6 +366,26 @@ def build_social_dashboard(posts: list[dict], runs: list[dict], watches: tuple[W
     rows = []
     all_evidence = {}
     all_post_ids = set()
+    relevant_posts = []
+    for post in posts:
+        when = strict_time(post["published_at"])
+        if post["platform"] in selected_platforms and previous_cutoff <= when <= now:
+            relevant_posts.append((post, when))
+    runs_by_platform = defaultdict(list)
+    for run in runs:
+        runs_by_platform[run["platform"]].append(run)
+    covered_by_platform = {}
+    for source in selected_platforms:
+        source_runs = runs_by_platform[source]
+        covered = set()
+        if source_runs and source_runs[0].get("status") == "connected":
+            for run in source_runs:
+                if (run["status"] == "connected" and run.get("coverage")
+                        and run.get("window_start") and run.get("window_end")
+                        and strict_time(run["window_start"]) <= cutoff
+                        and strict_time(run["window_end"]) >= now-timedelta(minutes=15)):
+                    covered.update(run["coverage"])
+        covered_by_platform[source] = covered
     for watch in watches:
         key = f"{watch.market}:{watch.symbol}"
         matched, previous = [], []
@@ -365,10 +394,7 @@ def build_social_dashboard(posts: list[dict], runs: list[dict], watches: tuple[W
         discussion_seen, discussion_links = set(), set()
         discussion_count = 0
         duplicate_count = 0
-        for post in posts:
-            when = strict_time(post["published_at"])
-            if post["platform"] not in selected_platforms or not previous_cutoff <= when <= now:
-                continue
+        for post, when in relevant_posts:
             text = social_stock_text(opinion_text(post), watch, additional=(stock_keywords or {}).get(key, ()))
             if not text:
                 continue
@@ -391,19 +417,7 @@ def build_social_dashboard(posts: list[dict], runs: list[dict], watches: tuple[W
             (matched if when >= cutoff else previous).append(analyzed)
         counts = Counter(p["platform"] for p in matched)
         authors = {(p["platform"], p["author"]) for p in matched if p["author"]}
-        covered = []
-        for source in selected_platforms:
-            latest_run = next((r for r in runs if r["platform"] == source), {})
-            if latest_run.get("status") != "connected":
-                continue
-            for run in runs:
-                if run["platform"] != source or run["status"] != "connected" or key not in run["coverage"]:
-                    continue
-                if not run.get("window_start") or not run.get("window_end"):
-                    continue
-                if strict_time(run["window_start"]) <= cutoff and strict_time(run["window_end"]) >= now-timedelta(minutes=15):
-                    covered.append(source)
-                    break
+        covered = [source for source in selected_platforms if key in covered_by_platform[source]]
         author_weights = defaultdict(float)
         weighted, denominator = 0., 0.
         for p in matched:
@@ -771,6 +785,7 @@ class SocialSentimentMonitor:
         posts = ordinary_posts
         cutoff = now-timedelta(hours=hours)
         sources, active_runs = [], []
+        current_signature = matching_signature(watches, keywords)
         for key, definition in PLATFORMS.items():
             source = ((settings.get("sources") or {}).get(key) or {})
             url = source.get("feed_url") or ""
@@ -778,7 +793,6 @@ class SocialSentimentMonitor:
             current_runs = [r for r in runs if r["platform"] == key and r["status"] != "not_configured"
                             and configured and (not source.get("changed_at") or
                                                 strict_time(r["checked_at"]) > strict_time(source["changed_at"]))]
-            current_signature = matching_signature(watches, keywords)
             active_runs.extend({**r, "coverage": r["coverage"] if r.get("query_signature") == current_signature else []} for r in current_runs)
             latest = next(iter(current_runs), {})
             success = next((r for r in current_runs if r["status"] == "connected"), {})

@@ -39,7 +39,14 @@ def market():
 
 class OilQuoteTests(unittest.TestCase):
     def setUp(self):
+        # Quote assertions describe a trading session, irrespective of when CI runs.
+        current = datetime(2026, 11, 30, 15, tzinfo=timezone.utc)
+        clock = self.enterContext(patch(f"{__name__}.datetime", wraps=datetime))
+        clock.now.return_value = current
+        self.enterContext(patch("quant_news_monitor.asset_monitor.utc_now", return_value=current))
         self.enterContext(patch("quant_news_monitor.asset_monitor._cnbc_live_asset", return_value=None))
+        self.enterContext(patch("quant_news_monitor.asset_monitor._uso_reference", return_value=None))
+        self.enterContext(patch("quant_news_monitor.asset_monitor._oil_perpetual_reference", return_value=None))
 
     def test_quote_retains_provider_time_contract_and_delayed_status(self):
         raw = payload()

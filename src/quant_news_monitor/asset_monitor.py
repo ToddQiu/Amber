@@ -44,7 +44,7 @@ NEWS_LOOKBACK_HOURS = 72
 POLICY_NEWS_LOOKBACK_HOURS = 14 * 24
 MAX_LIVE_GOLD_AGE_SECONDS = 180
 MAX_NEWS_PER_ASSET = 30
-ASSET_ANALYSIS_VERSION = 6
+ASSET_ANALYSIS_VERSION = 7
 
 
 @dataclass(frozen=True)
@@ -1115,12 +1115,25 @@ def _fetch_delayed_market_data(key: str, timeout_seconds: int) -> AssetMarketDat
 
 
 def _delayed_quote_status(data: AssetMarketData) -> str:
-    age = (utc_now() - data.price_time).total_seconds()
-    now = utc_now().timestamp()
-    if age < -60:
+    current = utc_now()
+    age = (current - data.price_time).total_seconds()
+    now = current.timestamp()
+    if age < -60 or age > 3 * 86400:
         return "stale"
+    if data.key in {"OIL", "US5Y"}:
+        from .portfolio_chart import chart_session_status
+        # Yahoo sometimes supplies a whole Sunday calendar day as CL=F's
+        # trading period. CME's regular weekend/maintenance closure takes
+        # precedence; this does not assert that any holiday is an open session.
+        session = chart_session_status("ASSET", data.key, {
+            "stats": {"latest_timestamp": data.price_time.timestamp()},
+        }, now=current)
+        if session == "closed":
+            return "closed"
     if data.session_start is not None and data.session_end is not None:
-        if not data.session_start <= now < data.session_end:
+        # A past provider session cannot establish today's closure indefinitely.
+        if (0 < data.session_start - now <= 86400 or
+                0 <= now - data.session_end <= 86400):
             return "closed"
     if age > 1800:
         return "stale"
@@ -1335,6 +1348,20 @@ def _collect_and_analyze_news(
                 impact_score, probability_eligible = 0.0, False
             elif analysis.metadata.get("allow_direction_fallback") is False:
                 impact_score = model_score
+            model_metadata = analysis.metadata
+            if asset == "OIL" and analysis.analyzer.startswith("rules"):
+                # Company earnings/price vocabulary is not an oil supply-demand
+                # model. Admit only asserted clauses explicitly about this asset.
+                oil_direction, oil_facts = _oil_rule_evidence(analysis.metadata)
+                probability_eligible = bool(oil_facts and oil_direction) and not indirect
+                impact_score = oil_direction * 0.55 if probability_eligible else 0.0
+                model_metadata = {**analysis.metadata,
+                    "base_evidence_status": analysis.metadata.get("evidence_status"),
+                    "evidence_status": "supported" if probability_eligible else "insufficient",
+                    "direction_eligible": probability_eligible, "asset_evidence_basis": "oil_supply_demand",
+                    "facts": oil_facts, "evidence_text": "。".join(fact["quote"] for fact in oil_facts)}
+                if probability_eligible:
+                    text = model_metadata["evidence_text"].casefold()
             category = _asset_event_category(text)
             tone = "偏多" if impact_score > 0.08 else "偏空" if impact_score < -0.08 else "中性"
             summary = (
@@ -1343,7 +1370,9 @@ def _collect_and_analyze_news(
                 else f"识别为{_asset_event_label(category)}，对{ASSET_DEFINITIONS[asset]['name']}的即时影响{tone}；需结合原文确认。"
             )
             if not probability_eligible:
-                summary = f"宏观观察项；对{ASSET_DEFINITIONS[asset]['name']}的传导方向待确认，暂不计入方向因子。"
+                summary = ("原油观察项；供需事实或对油价的传导方向待确认，暂不计入方向因子。"
+                           if asset == "OIL" and analysis.analyzer.startswith("rules") else
+                           f"宏观观察项；对{ASSET_DEFINITIONS[asset]['name']}的传导方向待确认，暂不计入方向因子。")
             elif asset == "OIL" and analysis.analyzer.startswith("rules"):
                 summary = _oil_news_reason(text, impact_score)
             elif asset == "US5Y":
@@ -1367,7 +1396,7 @@ def _collect_and_analyze_news(
                     "confidence": round(float(analysis.confidence), 4),
                     "analyzer": analysis.analyzer,
                     "analysis_version": ASSET_ANALYSIS_VERSION,
-                    "model_metadata":analysis.metadata,
+                    "model_metadata":model_metadata,
                     "event_key":news_event_key("GLOBAL", asset, item.title, item.summary, iso_utc(item.published_at)),
                     "channels": list(article.get("channels") or []),
                     "channel_count": int(article.get("channel_count", 1)),
@@ -2430,21 +2459,47 @@ def _treasury_news_direction(text: str) -> float:
     return -1.0 if yield_up else 1.0
 
 
+def _oil_rule_evidence(metadata: dict) -> tuple[float, list[dict]]:
+    facts = []
+    for clause in metadata.get("clauses") or []:
+        if (clause.get("status") != "asserted" or clause.get("belongs_to_target") is not True
+                or clause.get("attribution") != "explicit"):
+            continue
+        text = str(clause.get("text") or "")
+        physical_text = _oil_inventory_text(text)
+        # Keep speculation and company-performance statements out, including
+        # phrases the generic company assertion parser does not yet recognize.
+        if re.search(r"\b(?:consider(?:s|ing|ed)?|potential|possible|plans?|proposal|proposed|would)\b|考虑|考慮|拟|擬|计划|計劃|可能", text, re.I):
+            continue
+        if re.search(r"\b(?:earnings|profits?|revenue|EPS|stocks?|shares?)\b|净利|淨利|利润|利潤|营收|營收|业绩|業績|股票|股价|股價", physical_text, re.I):
+            continue
+        if not re.search(r"\b(?:inventor(?:y|ies)|stockpiles?|drawdown|output|production|supply|demand)\b|库存|庫存|产量|產量|减产|減產|增产|增產|供应|供應|需求", physical_text, re.I):
+            continue
+        if _oil_news_direction(text):
+            facts.append({"field": clause.get("field"), "quote": text})
+    return _oil_news_direction("。".join(fact["quote"] for fact in facts)), facts
+
+
+def _oil_inventory_text(text: str) -> str:
+    # Physical oil stocks are inventories, not shares in oil companies.
+    return re.sub(r"\b(crude(?:\s+oil)?|petroleum)\s+stocks?\b", r"\1 inventories", text, flags=re.I)
+
+
 def _oil_news_direction(text: str) -> float:
-    text = text.casefold()
+    text = _oil_inventory_text(text).casefold()
     if re.search(r"\b(?:not|no|unlikely to|denies|denied)\b|否认|否認|不减产|不減產|未减产|未減產|取消减产", text):
         return 0.0
     positive = (
         r"\b(?:oil|crude|wti|brent)(?:\s+(?:oil|crude|prices?|futures))*\s+(?:rise[sd]?|rall(?:y|ies)|gain[sd]?|surge[sd]?|jump[sd]?)\b",
         r"\b(?:output|production) cuts?\b|\bcuts? (?:oil )?(?:output|production)\b",
-        r"\b(?:oil |crude |crude oil )?(?:inventories|stockpiles)\b.{0,25}\b(?:fall[sd]?|drop[sd]?|decline[sd]?)\b",
+        r"\b(?:oil |crude |crude oil )?(?:inventories|stockpiles)\b.{0,25}\b(?:fall[sd]?|fell|drop[sd]?|dropped|decline[sd]?)\b",
         r"\b(?:inventory|crude|oil) (?:draw|drawdown)\b|\bsupply disruption\b",
         r"减产|減產|供应中断|供應中斷|油价上涨|油價上漲|原油上涨|原油上漲|原油库存下降|原油庫存下降",
     )
     negative = (
         r"\b(?:oil|crude|wti|brent)(?:\s+(?:oil|crude|prices?|futures))*\s+(?:fall[sd]?|drop[sd]?|slide[sd]?|slump[sd]?|tumble[sd]?)\b",
         r"\b(?:boosts?|raises?|increases?) (?:oil )?(?:output|production)\b|\b(?:output|production) (?:increase|hike)\b",
-        r"\b(?:oil |crude |crude oil )?(?:inventories|stockpiles)\b.{0,25}\b(?:rise[sd]?|increase[sd]?|build[sd]?|surge[sd]?)\b",
+        r"\b(?:oil |crude |crude oil )?(?:inventories|stockpiles)\b.{0,25}\b(?:rise[sd]?|rose|increase[sd]?|build[sd]?|surge[sd]?)\b",
         r"\b(?:inventory|crude|oil) build\b|\boversupply\b|\b(?:oil )?demand (?:falls|weakens)\b",
         r"增产|增產|供应过剩|供應過剩|油价下跌|油價下跌|原油下跌|原油库存增加|原油庫存增加|原油库存上升|原油庫存上升",
     )
@@ -2454,6 +2509,7 @@ def _oil_news_direction(text: str) -> float:
 
 
 def _oil_news_reason(text: str, score: float) -> str:
+    text = _oil_inventory_text(text)
     if abs(score) <= 0.08:
         return "对油价的净影响待确认：方向证据不足或供需与价格信号冲突，需核对原文及市场预期。"
     tone = "利多油价" if score > 0 else "利空油价"

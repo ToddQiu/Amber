@@ -9,6 +9,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 from .models import iso_utc, utc_now
 from .public_quotes import fetch_korean_quote
@@ -183,6 +184,9 @@ def _fetch_yahoo_quote(symbol: str, timeout_seconds: int) -> dict[str, Any]:
                 and meta.get('instrumentType') == 'CURRENCY' and meta.get('currency') == symbol[:3].upper())
     if actual != symbol.upper() and not fx_alias:
         raise ValueError("报价主体与请求代码不一致")
+    is_fx = symbol.upper() in {"CNY=X", "HKD=X", "KRW=X"}
+    if is_fx and (meta.get("instrumentType") != "CURRENCY" or meta.get("currency") != symbol[:3].upper()):
+        raise ValueError("汇率报价的品种类型或计价币种不一致")
     price = float(meta.get("regularMarketPrice") or 0.0)
     if not math.isfinite(price) or price <= 0:
         raise ValueError(f"{symbol} 暂无有效价格")
@@ -218,6 +222,20 @@ def _fetch_yahoo_quote(symbol: str, timeout_seconds: int) -> dict[str, Any]:
             latest = _US_SESSION_QUOTES.fetch(symbol, timeout_seconds)
         except (OSError, ValueError):
             pass  # Keep timestamped chart data when the session feed is unavailable.
+    fx_fields = {}
+    if is_fx:
+        now = utc_now()
+        local = now.astimezone(ZoneInfo("America/New_York"))
+        weekend = (local.weekday() == 5 or local.weekday() == 4 and local.hour >= 17
+                   or local.weekday() == 6 and local.hour < 17)
+        age = now.timestamp() - timestamp
+        # Preserve a recent weekend reference, but never turn an old/missing rate
+        # into a verified rate just because the FX market is closed.
+        limit = 3 * 86400 if weekend else 20 * 60
+        status = "closed" if weekend else "live"
+        if not timestamp or not -60 <= age <= limit:
+            status = "stale"
+        fx_fields = {"status": status, "market_session": "closed" if weekend else "regular"}
     return {
         "symbol": symbol,
         "name": meta.get("longName") or meta.get("shortName"),
@@ -232,6 +250,7 @@ def _fetch_yahoo_quote(symbol: str, timeout_seconds: int) -> dict[str, Any]:
         "day_low": min(lows) if lows else price,
         "chart": chart[-240:],
         **us_quote_fields(result, latest=latest),
+        **fx_fields,
     }
 
 
