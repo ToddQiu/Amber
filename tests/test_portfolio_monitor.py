@@ -9,6 +9,25 @@ from quant_news_monitor.portfolio_monitor import PortfolioMonitor, build_portfol
 
 
 class PortfolioAnalysisTests(unittest.TestCase):
+    def test_unconfirmed_news_does_not_dilute_portfolio_signal(self):
+        position = {"market": "US", "symbol": "MU", "name": "Micron", "currency": "USD",
+                    "quantity": 1, "average_cost": 100}
+        snapshot = {"quotes": [], "fx_rates": {"USD": 7}}
+        pending = {"market": "US", "symbol": "MU", "direction_eligible": False, "score": 0}
+        result = build_portfolio_analysis([position], snapshot, [pending], [])["positions"][0]
+        self.assertFalse(result["signal_available"])
+        news = [pending, {**pending, "direction_eligible": True, "score": -.6}]
+        result = build_portfolio_analysis([position], snapshot, news, [])["positions"][0]
+        self.assertEqual((result["news_count"], result["directional_news_count"], result["news_score"]), (2, 1, -.6))
+
+        report = {**pending, "direction_eligible": True, "score": .6, "published_at": "2026-11-29T08:00:00Z",
+                  "title": "Micron wins a new contract - Reuters", "event_key": "first-source"}
+        syndicated = {**report, "title": "Micron wins a new contract - AP", "event_key": "second-source"}
+        separate = {**report, "title": "Micron cuts guidance", "score": -.6, "event_key": "guidance"}
+        stories = [report, syndicated, {**report, "title": "Contract publication"}, separate, pending]
+        result = build_portfolio_analysis([position], snapshot, stories, [])["positions"][0]
+        self.assertEqual((result["news_count"], result["directional_news_count"], result["news_score"]), (5, 2, 0))
+
     def test_historical_fund_nav_is_not_todays_profit(self) -> None:
         position = {"market": "FUND", "symbol": "110022", "name": "Fund", "quantity": 100,
                     "average_cost": 1, "currency": "CNY"}

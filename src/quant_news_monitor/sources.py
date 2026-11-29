@@ -299,8 +299,7 @@ def _fetch_rss(url: str, source_name: str, timeout_seconds: int, *, cache_second
 
 
 def _parse_entry(entry: ET.Element, source_name: str) -> dict[str, str]:
-    title = _first_text(entry, {"title"})
-    summary = _first_text(entry, {"description", "summary", "content"})
+    title = _clean_html(_first_text(entry, {"title"}))
     published = _first_text(entry, {"pubDate", "published", "updated", "date"})
     source = _first_text(entry, {"source"}) or source_name
     link = ""
@@ -310,12 +309,32 @@ def _parse_entry(entry: ET.Element, source_name: str) -> dict[str, str]:
             if link:
                 break
     return {
-        "title": _clean_html(title),
-        "summary": _clean_html(summary),
+        "title": title,
+        "summary": _entry_summary(entry, title),
         "published_at": published,
         "source": _clean_html(source),
         "url": html.unescape(link.strip()),
     }
+
+
+def _entry_summary(entry: ET.Element, title: str) -> str:
+    namespace = entry.tag.removesuffix(_local_name(entry.tag))
+    body_tags = {f"{namespace}content", "{http://purl.org/rss/1.0/modules/content/}encoded"}
+    article_tags = body_tags | {f"{namespace}summary", f"{namespace}description"}
+    candidates = []
+    for child in entry:
+        if child.tag not in article_tags:
+            continue
+        if child.tag in body_tags:
+            mime = child.get("type", "text").split(";", 1)[0].strip().lower()
+            if mime not in {"text", "html", "xhtml", "text/plain", "text/html", "application/xhtml+xml"}:
+                continue
+        value = _clean_html(" ".join(child.itertext()))
+        if value:
+            candidates.append(value[:4000].rstrip() if child.tag in body_tags else value)
+    # Prefer reporting over a repeated headline, even if the actual news is shorter.
+    title_key = re.sub(r"[\W_]+", "", title.casefold())
+    return max(candidates, key=lambda s: (re.sub(r"[\W_]+", "", s.casefold()) != title_key, len(s)), default="")
 
 
 def _first_text(entry: ET.Element, names: set[str]) -> str:

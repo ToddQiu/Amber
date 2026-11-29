@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import Protocol
 
 from .models import Analysis, NewsItem, WatchItem, iso_utc, news_event_key
+from .news_event_signals import RELATED_PARTY_RESULT, financial_evidence, missing_operating_evidence, nondirectional_disclosure
 from .news_impact import explain_news_impact, price_target_revision
 from .stock_mentions import news_clauses
 
@@ -32,11 +33,8 @@ POSITIVE_PHRASES = {
     "净利润增长": 1.3,
     "回购": 1.2,
     "增持": 1.2,
-    "获批": 1.4,
     "中标": 1.1,
     "大额订单": 1.3,
-    "创纪录": 1.4,
-    "历史新高": 1.2,
     "需求强劲": 1.1,
     "供不应求": 1.0,
     "净值上涨": 0.8,
@@ -58,7 +56,6 @@ POSITIVE_PHRASES = {
     "raises outlook": 1.8,
     "raised outlook": 1.8,
     "buyback": 1.2,
-    "approved": 1.2,
     "wins approval": 1.4,
     "record revenue": 1.5,
     "record profit": 1.6,
@@ -238,7 +235,7 @@ NEGATIVE_PHRASES = {
 }
 
 EVENT_PATTERNS = (
-    ("earnings", ("财报", "业绩", "营收", "利润", "earnings", "revenue", "profit")),
+    ("earnings", ("财报", "业绩", "营收", "盈利", "利润", "earnings", "revenue", "profit", "net income")),
     ("guidance", ("指引", "guidance", "预告", "outlook")),
     ("regulation", ("监管", "调查", "处罚", "probe", "investigation")),
     ("order", ("订单", "中标", "contract", "tender")),
@@ -280,19 +277,25 @@ PRICE_ACTION_PHRASES = {
 
 def assertion_status(text: str) -> str:
     cleaned = re.sub(r"\bnot only\b|不仅|不僅|不但", "", text, flags=re.I)
+    if re.search(r"^(?:will|could|should|can|would|did|does|is|are)\s+|^(?:why|how)\s+(?:is|are|did|can|will)\b", cleaned, re.I):
+        return "conditional"
     if re.search(r"是否|会否|會否|能否|何以|为何|為何|买的啥|買的啥|\b(?:will|could|should)\b.+\?", cleaned, re.I):
         return "conditional"
-    if re.search(r"否认|否認|辟谣|闢謠|不实|不實|未获确认|未獲確認|未经确认|未經確認|未确认|未確認|\bden(?:y|ies|ied|ying)\b|\bunconfirmed\b", cleaned, re.I):
+    if re.search(r"否认|否認|辟谣|闢謠|不实|不實|未获确认|未獲確認|未经(?:确认|证实|核实)|未經確認|未确认|未確認|\bden(?:y|ies|ied|ying)\b|\bunconfirmed\b", cleaned, re.I):
         return "denied_or_unconfirmed"
+    if re.search(r'尚未|暂未|並未|并未|还未|仍未|并无|从未|未予|未能|未(?:签|签署|达成|取得|订立|履行|成交|批准|同意|收到|作出|披露|公布|发布|终止|取消)|尚待|有待(?:审批|签署|核实)|无约束力|不具(?:有)?约束力|\b(?:unsigned|non.binding|awaiting approval|pending (?:approval|signature)|yet to (?:sign|agree|approve|receive|close|finali[sz]e))\b|n[’\x27]t\b', cleaned, re.I):
+        return 'negated'
     if re.search(r"(?:并非|並非|不是|没有|沒有|未曾|不会|不會|不再|不|没|沒|未)(?:\s|将|將|计划|計劃|宣布|出现|出現|上调|上調|下调|下調|超|低于|低於|获|獲|亏|虧|调查|調查|增|减|減)|\b(?:not|never|no longer|did not|does not|has not|is not|isn't|wasn't|didn't|doesn't|hasn't|won't)\b", cleaned, re.I):
         return "negated"
-    if re.search(r"去年|前年|此前曾|曾经|曾經|\d{4}年曾|\b(?:last year|years? ago|previously|used to)\b", cleaned, re.I):
+    # The comparator names a baseline, while the reported change belongs to now.
+    time_context = re.sub(r'(?:较|比|相比|对比|同比于?)(?:上年|去年|上季度)(?:同期|度)?|(?:上年同期|去年同期)相比|\b(?:from|versus|over|compared (?:to|with)) (?:a year earlier|the prior year|last year)\b', '', cleaned, flags=re.I)
+    if re.search(r"去年|前年|上年同期|此前曾|曾经|曾經|\d{4}年曾|\b(?:last year|years? ago|previously(?! (?:agreed|signed|announced|disclosed|approved))|used to)\b", time_context, re.I):
         return "historical"
-    if re.search(r"如果|假如|若|可能|或将|或將|预计|預計|\b(?:if|unless|may|might|could|expects? to|expected to|predicts?|forecasts?)\b", cleaned, re.I):
+    if re.search(r"如果|假如|若|可能|或将|或將|预计|預計|拟.{0,12}(?:签|订立|取得|取消)|(?:计划|有望|考虑|寻求).{0,12}(?:签|获得|达成|下调|上调)|意向书|\b(?:if|unless|may|might|could|would|plans? to|seeks? to|in talks to|expects?|expected to|hopes? to|predicts?|forecasts?)\b", cleaned, re.I):
         return "conditional"
     if re.search(r"分析师|分析師|\b(?:analysts?|bullish|bearish|buy rating|sell rating|price target)\b", cleaned, re.I):
         return "opinion"
-    if re.search(r'["“”]', cleaned) and not re.search(r"公告|宣布|表示|称|稱|说|說|\b(?:said|says|reports?|announc(?:es|ed))\b", cleaned, re.I):
+    if re.search(r'["“”]', cleaned) and not re.search(r"公告|宣布|公布|表示|称|稱|说|說|\b(?:said|says|reports?|announc(?:es|ed))\b", cleaned, re.I):
         return "unattributed_quote"
     return "asserted"
 
@@ -301,9 +304,14 @@ def accepted_news_clauses(item: NewsItem, watchlist: tuple[WatchItem, ...] = ())
     clauses = news_clauses(item, watchlist)
     previous = None
     for clause in clauses:
-        clause["status"] = assertion_status(clause["text"]) if clause["belongs_to_target"] else "wrong_or_missing_company"
+        clause['statement_status'] = assertion_status(clause['text'])
+        clause["status"] = clause['statement_status'] if clause["belongs_to_target"] else "wrong_or_missing_company"
+        if RELATED_PARTY_RESULT.search(clause['text']):
+            clause['status'] = 'wrong_or_missing_company'
         if (clause.get("continues_assertion") and previous and previous["field"] == clause["field"]
                 and previous["owner"] == clause["owner"] and clause["status"] == "asserted"
+                and not (previous['status'] == 'historical' and re.match(r'本季(?:度)?|本期|今年|当前|this (?:quarter|year)|now\b', clause['text'], re.I))
+                and not (previous['status'] == 'negated' and re.match(r'(?:另外|同时)?(?:公告|披露|公布|确认)|(?:also )?(?:reported|announced|confirmed)\b', clause['text'], re.I))
                 and previous["status"] in {"denied_or_unconfirmed", "negated", "historical", "conditional", "unattributed_quote", "opinion"}):
             clause["status"] = previous["status"]
         previous = clause
@@ -320,7 +328,7 @@ def accepted_news_clauses(item: NewsItem, watchlist: tuple[WatchItem, ...] = ())
 
 
 class RuleAnalyzer:
-    name = "rules-v7-evidence"
+    name = "rules-v9-events"
     analysis_id = name
 
     def __init__(self, watchlist: tuple[WatchItem, ...] = ()):
@@ -328,7 +336,10 @@ class RuleAnalyzer:
 
     def analyze(self, item: NewsItem) -> Analysis:
         clauses = accepted_news_clauses(item, self.watchlist)
+        signals = financial_evidence(item, clauses)
         accepted = [clause for clause in clauses if clause["status"] in {"asserted", "opinion"}]
+        signal_quotes = {(s['field'], s['quote']) for s in signals}
+        facts = [c for c in clauses if c in accepted or (c['field'], c['text']) in signal_quotes]
         for clause in accepted:
             clause["positive_matches"] = [phrase for phrase, _ in _find_weighted_phrases(clause["text"].casefold(), POSITIVE_PHRASES)]
             clause["negative_matches"] = [phrase for phrase, _ in _find_weighted_phrases(clause["text"].casefold(), NEGATIVE_PHRASES)]
@@ -361,6 +372,17 @@ class RuleAnalyzer:
             positive.append(("目标价数值上调", 1.4))
         if any(row["new"] < row["old"] for row in revisions) and not any(phrase in {"下调目标价", "price target cut", "cuts price target"} for phrase, _ in negative):
             negative.append(("目标价数值下调", 1.4))
+        # A level word such as “亏损” or “growth” is part of the measured trend,
+        # not a second independent fact pointing in the opposite direction.
+        qualified = {s.get('measure_quote', s['quote']) for s in signals if s['area'] in {'亏损收窄', '经营增速放缓', '经营增速加快'}}
+        if qualified:
+            other_text = '。'.join(c['text'].casefold() for c in accepted if c['text'] not in qualified)
+            negative = [(p, w) for p, w in negative if p != '亏损' or p in other_text]
+            growth_words = {'净利润增长', '利润增长', '营收增长', 'profit growth', 'revenue growth'}
+            positive = [(p, w) for p, w in positive if p not in growth_words or p in other_text]
+        for signal in signals:
+            matches = positive if signal['exposure'] > 0 else negative
+            matches.append((signal['area'], abs(signal['exposure'])))
         fundamental_present = any(phrase not in PRICE_ACTION_PHRASES for phrase, _ in positive + negative)
         positive_total = sum(weight * (0.25 if fundamental_present and phrase in PRICE_ACTION_PHRASES else 1) for phrase, weight in positive)
         negative_total = sum(weight * (0.25 if fundamental_present and phrase in PRICE_ACTION_PHRASES else 1) for phrase, weight in negative)
@@ -408,6 +430,22 @@ class RuleAnalyzer:
                                 and any(p not in PRICE_ACTION_PHRASES for p, _ in negative))
         status = ("price_only" if price_only else "mixed" if fundamental_conflict else
                   "supported" if matched else "insufficient")
+        disclosure = nondirectional_disclosure(accepted) if status == 'insufficient' else None
+        if disclosure:
+            status = 'neutral'
+            event_type = disclosure[0]
+        if status == 'supported' and signals:
+            primary = signals[0]
+            # Count independent economic channels once even if both fields repeat a fact.
+            corroboration = min(.10, .05 * (len({s['event'] for s in signals}) - 1))
+            direction = primary['exposure']
+            importance = min(.95, primary['importance'] + corroboration)
+            confidence = min(.9, primary['confidence'] + corroboration)
+            event_type = primary['event']
+            evidence_clauses = [c for c in facts if (c['field'], c['text']) in signal_quotes]
+            relevance = .90 if any(c['attribution'] in {'explicit', 'ambiguous'} for c in evidence_clauses) else .70
+            if all(c['status'] == 'opinion' for c in evidence_clauses) and event_type != 'analyst':
+                confidence = min(.45, confidence)
         if status != "supported":
             direction = 0.0
         direction = _clamp(direction, -1.0, 1.0)
@@ -420,29 +458,38 @@ class RuleAnalyzer:
         evidence = "、".join(matched[:5]) if matched else "无明确方向证据"
         strength = "强" if abs(direction) >= 0.75 else "中" if abs(direction) >= 0.35 else "弱"
         risk_flags = ["本地金融语义规则，未读取原文全文"]
-        if not item.summary.strip():
-            risk_flags.append("当前主要依据新闻标题")
+        substantive = has_substantive_summary(item)
+        if not substantive:
+            risk_flags.append("仅标题：摘要未提供独立于标题的报道细节")
         if price_only:
             risk_flags.append("方向词主要描述已发生的价格变化")
         if has_conflict:
             risk_flags.append("标题同时包含利多与利空线索")
-        rejected = [clause for clause in clauses if clause not in accepted]
+        rejected = [clause for clause in clauses if clause not in facts]
         if rejected:
             risk_flags.append("已排除非本公司、否定、历史、条件或无归属引用证据")
         if not baseline_present:
             risk_flags.append("未提供可核对的预期基准，不确认超预期")
         if any(clause["status"] == "opinion" for clause in accepted):
             risk_flags.append("包含观点或评级，不等于公司已披露事实")
-        if not matched:
+        if status == 'insufficient':
             risk_flags.append("本公司方向证据不足")
         impact = explain_news_impact(event_type, direction, text)
+        if status == 'supported' and signals:
+            impact.update(area=signals[0]['area'], reason=signals[0]['reason'])
+        elif disclosure:
+            impact.update(area=disclosure[1], reason=f'报道确认了{disclosure[1]}，正文未披露由此产生的盈利、现金流或需求变化。')
 
         summary = (f"{impact['label']}：{impact['area']}。{impact['reason']}"
                    f"金融语义为{tone}（{strength}信号），方向依据：{evidence}。")
+        missing = []
         if status == "insufficient":
-            summary = "方向待核实：现有报道未提供足够的标的影响依据；信息缺失不等于利空，也不等于利多。"
+            missing = [missing_operating_evidence(item)]
+            summary = '方向待核实。' + (missing[0] if missing[0].endswith('。') else f'缺少{missing[0]}。')
         elif status == "price_only":
             summary = "行情事实：报道描述已发生的价格变化，不能据此判断后续继续上涨或下跌，原因仍待核实。"
+        elif disclosure:
+            summary = impact['reason']
         elif status == "mixed":
             summary = "正反证据并存：" + evidence + "。缺少衡量净影响的依据，暂不计入方向评分。"
         return Analysis(
@@ -460,9 +507,11 @@ class RuleAnalyzer:
             analyzer=self.name,
             metadata={"judgment_version": "evidence-v1", "evidence_status": status,
                       "direction_eligible": status == "supported", "allow_direction_fallback": False,
-                      "facts": [{"field": c["field"], "quote": c["text"]} for c in accepted],
-                      "missing_information": ["影响盈利、现金流或估值的具体事实"] if status == "insufficient" else [],
-                      "evidence_text": text, "clauses": clauses, "expected_baseline_available": baseline_present,
+                      "financial_evidence": signals, "impact_area": impact['area'], "impact_reason": impact['reason'],
+                      "input_scope": 'title_and_summary' if substantive else 'title_only',
+                      "facts": [{"field": c["field"], "quote": c["text"]} for c in facts],
+                      "missing_information": missing,
+                      "evidence_text": '。'.join(c['text'] for c in facts), "clauses": clauses, "expected_baseline_available": baseline_present,
                       "event_key": news_event_key(item.market, item.symbol, item.title, item.summary, iso_utc(item.published_at)),
                       "score_kind": "uncalibrated_research_signal", "published_at": iso_utc(item.published_at)},
         )
@@ -553,9 +602,9 @@ def _normalized_evidence(text: str) -> str:
 
 
 def has_substantive_summary(item: NewsItem) -> bool:
-    title = re.sub(r"\s+(?:-|\|)\s+[^|]{2,60}$", "", item.title)
+    title_parts = re.split(r"\s+(?:-|\||—)\s+(?=[^|]{2,60}$)", item.title, maxsplit=1)
     summary = _normalized_evidence(item.summary)
-    for value in (title, item.source):
+    for value in (*title_parts, item.source):
         summary = summary.replace(_normalized_evidence(value), "") if value else summary
     return len(summary) >= 8
 

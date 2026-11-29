@@ -38,11 +38,15 @@ class NewsMonitor:
         self.analyzer = RecordingAnalyzer(analyzer,self.ledger)
         self.store = store
 
-    def run_once(self, *, offline: bool = False) -> RunSummary:
+    def run_once(self, *, offline: bool = False, rescore_rules: bool = False,
+                 history_days: int | None = None, limit: int | None = None) -> RunSummary:
         errors: list[str] = []
         collected: list[NewsItem] = []
 
-        sources = [source for source in self.sources if not (offline and source.is_network)]
+        rules = isinstance(self.analyzer.analyzer, RuleAnalyzer)
+        if rescore_rules and not rules:
+            raise ValueError("历史规则重评需要使用规则分析器")
+        sources = [source for source in self.sources if not rescore_rules and not (offline and source.is_network)]
         with ThreadPoolExecutor(max_workers=min(3,max(1,len(sources)))) as executor:
             futures = {executor.submit(source.collect,self.config.watchlist,self.config.max_items_per_asset):source for source in sources}
             for future in as_completed(futures):
@@ -56,12 +60,14 @@ class NewsMonitor:
 
         now = utc_now()
         cutoff = now - timedelta(hours=self.config.lookback_hours)
+        if rescore_rules:
+            cutoff = now - timedelta(days=history_days) if history_days is not None else None
         watches = {(w.market, w.symbol): w for w in self.config.watchlist}
         def eligible(item: NewsItem) -> bool:
             if not offline and (item.source == "demo" or item.title.startswith("[演示数据]")):
                 return False
             watch = watches.get((item.market, item.symbol))
-            return bool(watch and cutoff <= item.published_at <= now + timedelta(minutes=5)
+            return bool(watch and (cutoff is None or cutoff <= item.published_at) and item.published_at <= now + timedelta(minutes=5)
                         and (item.source in {"manual", "local-inbox"} or matches_stock(f"{item.title} {item.summary}", watch)))
         recent = [item for item in collected if eligible(item)]
         for item in recent:
@@ -71,13 +77,18 @@ class NewsMonitor:
         analyzed = 0
         alerts: list[Alert] = []
         analyzer_id = getattr(self.analyzer, "analysis_id", self.analyzer.name)
-        batch_limit = 500 if isinstance(self.analyzer.analyzer, RuleAnalyzer) else 20
-        for item in self.store.pending_items(limit=batch_limit, analyzer=analyzer_id, eligible=eligible):
+        batch_limit = limit or (500 if rules else 20)
+        pending = self.store.pending_analyses(batch_limit, analyzer=analyzer_id, eligible=eligible,
+                                              rules_only=rules, replay=rescore_rules, published_since=cutoff)
+        for item, previous_analyzer in pending:
+            previous_rule = previous_analyzer if rules else None
             try:
                 watch = watches[(item.market, item.symbol)]
                 item = replace(item, target_name=watch.name, target_aliases=watch.aliases)
                 analysis = self.analyzer.analyze(item)
-                self.store.save_analysis(item, analysis, utc_now())
+                if not self.store.save_analysis(item, analysis, utc_now(), previous_rule=previous_rule,
+                                                require_pending=rules and previous_rule is None):
+                    continue
                 analyzed += 1
             except Exception as exc:
                 self.store.save_error(item, f"{type(exc).__name__}: {exc}", analyzer=analyzer_id)
@@ -85,7 +96,7 @@ class NewsMonitor:
                 continue
 
             self.store.reconcile_alert(item.fingerprint, self.config.alert_threshold)
-            if abs(analysis.score) < self.config.alert_threshold:
+            if previous_rule or abs(analysis.score) < self.config.alert_threshold:
                 continue
 
             alert = Alert(

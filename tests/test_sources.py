@@ -51,6 +51,34 @@ class SourceTests(unittest.TestCase):
         )
         self.assertEqual(parsed["summary"], "Revenue was above expectations.")
 
+    def test_rss_content_encoded_recovers_evidence_from_headline_only_description(self):
+        entry = ET.fromstring("""
+            <item xmlns:content="http://purl.org/rss/1.0/modules/content/">
+              <title>Update on the company's quarterly business and outlook</title>
+              <description>Update on the company's quarterly business and outlook</description>
+              <content:encoded><![CDATA[<p>Operating profit fell 12%.</p>]]></content:encoded>
+            </item>""")
+        self.assertEqual(_parse_entry(entry, "rss")["summary"], "Operating profit fell 12%.")
+
+    def test_atom_reads_xhtml_body_and_ignores_media_metadata(self):
+        entry = ET.fromstring("""
+            <entry xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+              <title>Company guidance</title>
+              <media:content><media:description>This is the caption of an unrelated product photograph and must not be used.</media:description></media:content>
+              <summary>Company guidance</summary>
+              <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Sales rose.</p><p>Orders fell.</p></div></content>
+            </entry>""")
+        self.assertEqual(_parse_entry(entry, "atom")["summary"], "Sales rose. Orders fell.")
+
+    def test_source_without_article_text_keeps_the_available_description(self):
+        entry = ET.fromstring("""
+            <entry xmlns="http://www.w3.org/2005/Atom">
+              <title>Company update</title>
+              <summary>Company update</summary>
+              <content type="image/png">aGVsbG8gd29ybGQ=</content>
+            </entry>""")
+        self.assertEqual(_parse_entry(entry, "atom")["summary"], "Company update")
+
     def test_generic_feed_item_is_not_attached_to_unrelated_stock(self) -> None:
         watch = WatchItem(
             "US",

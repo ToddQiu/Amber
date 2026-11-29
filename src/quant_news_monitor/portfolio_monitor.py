@@ -10,7 +10,7 @@ from typing import Any, Callable
 from .adr_monitor import _fetch_yahoo_quote
 from .config_store import ConfigStore
 from .fund_data import fetch_china_fund_quote
-from .models import iso_utc, utc_now
+from .models import iso_utc, news_event_key, utc_now
 from .startup_cache import SnapshotStore, restore_quotes
 from .portfolio_alerts import evaluate_risk, quote_usable
 from .system_notifier import WindowsSystemNotifier
@@ -414,10 +414,20 @@ def build_portfolio_analysis(
             if str(item.get("market", "")).upper() == market
             and _normalized_symbol(item.get("symbol")) == _normalized_symbol(symbol)
         ]
-        news_score = (
-            sum(float(item.get("score") or 0.0) for item in related_news) / len(related_news)
-            if related_news else 0.0
-        )
+        directional_scores = []
+        seen_events = set()
+        for item in related_news:
+            score = float(item.get("score") or 0)
+            if item.get("direction_eligible") is not True or abs(score) <= .04:
+                continue
+            # Syndicators may supply different summaries of a single original headline.
+            title_key = news_event_key(market, symbol, str(item.get("title") or ""), "", str(item.get("published_at") or ""))
+            keys = {key for key in (item.get("event_key"), title_key) if key}
+            repeated = bool(keys & seen_events)
+            seen_events.update(keys)
+            if not repeated:
+                directional_scores.append(score)
+        news_score = sum(directional_scores) / len(directional_scores) if directional_scores else 0.0
         trump_factor = factors.get((market, _normalized_symbol(symbol)), {})
         trump_score = float(trump_factor.get("score") or 0.0)
         trend_available = change_pct is not None and quote.get("status") not in {"stale", "error", "waiting"}
@@ -453,9 +463,10 @@ def build_portfolio_analysis(
                 "latest_nav_pnl_cny": latest_nav_pnl_cny,
                 "news_score": round(news_score, 4),
                 "news_count": len(related_news),
+                "directional_news_count": len(directional_scores),
                 "trump_score": round(trump_score, 4),
                 "signal_score": round(signal_score, 4),
-                "signal_available": not is_repo and (trend_available or bool(related_news) or bool(trump_factor.get("post_count")) or trump_score != 0),
+                "signal_available": not is_repo and (trend_available or bool(directional_scores) or bool(trump_factor.get("post_count")) or trump_score != 0),
                 "weight_pct": None,
             }
         )

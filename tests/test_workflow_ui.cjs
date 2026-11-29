@@ -136,8 +136,8 @@ test('portfolio updates its research module explicitly after the base view', () 
   const {run} = setup();
   run(`var updates=[], portfolio={name:'Test portfolio',positions:[]};
     document.querySelector=()=>({});
-    for(const id of ['portfolio-market-value','portfolio-cost-value'])
-      document.getElementById(id).parentElement={querySelector:()=>({})};
+    for(const id of ['portfolio-market-value','portfolio-cost-value','portfolio-net-assets'])
+      document.getElementById(id).parentElement={querySelector:()=>({classList:{toggle(){}}})};
     renderPortfolioAlerts=setPortfolioMetric=syncPortfolioSortControls=()=>{};
     window.PortfolioResearch={update:value=>{
       updates.push(value);
@@ -231,4 +231,45 @@ test('fresh Korean quote produces an explicitly uncalibrated signal and ignores 
   assert.equal(run('rows.every(row => row.available === true && row.story_count === 0)'), true);
   assert.equal(run('outlook.summary.story_count'), 0);
   assert.match(run('outlook.forecast.text'), /尚未校准/);
+});
+
+test('stock outlook keeps signal magnitude and excludes pending stories and duplicate events', () => {
+  const {run} = setup();
+  run(`var def=KOREA_STOCK_DEFINITIONS[0], now=new Date().toISOString();
+    var krQuote={symbol:def.symbol,price:100,change_pct:0,status:'live',quote_time:now};
+    var story={market:def.market,symbol:def.symbol,evidence_status:'supported',score:.15,published_at:now,title:'Quarterly results',event_key:'results'};
+    function evaluate(stories) {
+      const data={news:stories,korea_quotes:{market_open:true,quotes:[krQuote]}};
+      const results=calculateKoreaProbability(data,def);
+      return {signal:results[0],outlook:buildKoreaStockOutlook(def,data,null,krQuote,results)};
+    }
+    var weak=evaluate([story]), strong=evaluate([{...story,score:.75}]);
+    var noisy=evaluate([story,{...story,title:'Reprint'}, {...story,event_key:'another-key'},
+      {...story,title:'Speculation',event_key:'rumour',evidence_status:'insufficient',score:-1},
+      {...story,title:'Price rises',event_key:'move',evidence_status:'price_only',score:1}]);`);
+  assert.ok(run('weak.signal.up_probability > 50 && weak.signal.up_probability < strong.signal.up_probability'));
+  assert.equal(run('noisy.signal.up_probability'), run('weak.signal.up_probability'));
+  assert.equal(run('noisy.outlook.forecast.confidence'), run('weak.outlook.forecast.confidence'));
+  assert.equal(run('noisy.signal.story_count'), 1);
+  assert.equal(run('noisy.outlook.summary.pending_count'), 2);
+  assert.equal(run('noisy.outlook.summary.neutral_count'), 0);
+});
+
+test('news feed keeps neutral disclosures separate from unresolved and price-only stories', () => {
+  const {run} = setup();
+  run(`document.getElementById("news-search").value = "";
+    document.getElementById("market-filter").value = "all";
+    state.newsLanguage = "all";
+    state.dashboard = {watchlist:[],news:[
+      {evidence_status:"supported",score:-.23,title:"Supply contract cancelled"},
+      {evidence_status:"neutral",score:0,title:"Earnings call scheduled"},
+      {evidence_status:"insufficient",score:0,title:"Project under discussion"},
+      {evidence_status:"price_only",score:0,title:"Shares rose yesterday"}
+    ]};
+    var shown=[];
+    renderNews = (_, rows) => {shown=rows.map(row=>row.title)};
+    function filterStories(value) {state.sentimentFilter=value; applyNewsFilters(); return Array.from(shown).join("|");}`);
+  assert.equal(run('filterStories("neutral")'), "Earnings call scheduled");
+  assert.equal(run('filterStories("bearish")'), "Supply contract cancelled");
+  assert.equal(run('filterStories("pending")'), "Project under discussion|Shares rose yesterday");
 });

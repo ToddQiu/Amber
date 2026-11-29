@@ -251,6 +251,13 @@ class NewsStore:
         eligible: Callable[[NewsItem], bool] | None = None,
         now: datetime | None = None,
     ) -> list[NewsItem]:
+        return [item for item, _ in self.pending_analyses(limit, analyzer=analyzer, eligible=eligible, now=now)]
+
+    def pending_analyses(
+        self, limit: int, *, analyzer: str | None, eligible: Callable[[NewsItem], bool] | None = None,
+        now: datetime | None = None, rules_only: bool = False, replay: bool = False,
+        published_since: datetime | None = None,
+    ) -> list[tuple[NewsItem, str | None]]:
         items = []
         with self._session() as connection:
             conditions = "analyzed_at IS NULL"
@@ -258,6 +265,13 @@ class NewsStore:
             if analyzer:
                 conditions = f"({conditions} OR COALESCE(analyzer, '') != ?)"
                 parameters.append(analyzer)
+            if rules_only:
+                conditions += " AND (analyzed_at IS NULL OR analyzer GLOB 'rules-v[0-9]*')"
+            if replay:
+                conditions += " AND analyzed_at IS NOT NULL"
+            if published_since is not None:
+                conditions += " AND published_at >= ?"
+                parameters.append(iso_utc(published_since))
             conditions += " AND (retry_after IS NULL OR retry_after <= ?"
             parameters.append(iso_utc(now or utc_now()))
             if analyzer:
@@ -278,28 +292,31 @@ class NewsStore:
                         discovered_at=parse_datetime(row["discovered_at"]),
                     )
                     if eligible is None or eligible(item):
-                        items.append(item)
+                        items.append((item, row["analyzer"] if row["analyzed_at"] else None))
                     if len(items) >= max(1, min(limit, 1000)):
                         break
             finally:
                 rows.close()
         return items
 
-    def save_analysis(self, item: NewsItem, analysis: Analysis, analyzed_at: datetime) -> None:
+    def save_analysis(self, item: NewsItem, analysis: Analysis, analyzed_at: datetime, *,
+                      previous_rule: str | None = None, require_pending: bool = False) -> bool:
         with self._session() as connection:
             metadata = dict(analysis.metadata)
             old = connection.execute("SELECT analysis_metadata FROM news_items WHERE fingerprint=?", (item.fingerprint,)).fetchone()
             legacy = _analysis_metadata(old["analysis_metadata"] if old else None).get("legacy_judgment")
             if legacy:
                 metadata["legacy_judgment"] = legacy
-            connection.execute(
+            updated = connection.execute(
                 """
                 UPDATE news_items SET
                     analyzed_at = ?, analyzer = ?, event_type = ?, direction = ?,
                     importance = ?, surprise = ?, relevance = ?, confidence = ?,
                     horizon = ?, analysis_summary = ?, risk_flags = ?, score = ?,
                     attempts = 0, last_error = NULL, retry_after = NULL, attempted_analyzer = NULL, analysis_metadata = ?, event_key = ?
-                WHERE fingerprint = ?
+                WHERE fingerprint = ? AND ((? IS NULL AND ? = 0) OR
+                    (superseded_by IS NULL AND news_summary = ? AND source = ? AND published_at = ?
+                     AND ((? = 1 AND analyzed_at IS NULL) OR (analyzer = ? AND analyzed_at IS NOT NULL))))
                 """,
                 (
                     iso_utc(analyzed_at),
@@ -317,10 +334,15 @@ class NewsStore:
                     json.dumps(metadata, ensure_ascii=False),
                     news_event_key(item.market, item.symbol, item.title, item.summary, iso_utc(item.published_at)),
                     item.fingerprint,
+                    previous_rule, require_pending, item.summary, item.source, iso_utc(item.published_at),
+                    require_pending, previous_rule,
                 ),
             )
+            if not updated.rowcount:
+                return False
             if not _direction_eligible(metadata):
                 connection.execute("DELETE FROM alerts WHERE fingerprint=?", (item.fingerprint,))
+            return True
 
     def save_error(self, item: NewsItem, error: str, *, analyzer: str = "", now: datetime | None = None) -> None:
         with self._session() as connection:
@@ -602,6 +624,11 @@ def _serialize_news_row(row: sqlite3.Row) -> dict[str, object]:
         score,
         str(metadata.get("evidence_text", f"{row['title']} {row['news_summary']}")),
     )
+    if (eligible and metadata.get("financial_evidence")) or status == "neutral":
+        for field in ("area", "reason"):
+            detail = metadata.get(f"impact_{field}")
+            if isinstance(detail, str) and detail.strip():
+                impact[field] = detail
     return {
         "fingerprint": row["fingerprint"],
         "market": row["market"],

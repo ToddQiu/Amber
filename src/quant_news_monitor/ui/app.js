@@ -612,7 +612,7 @@ function renderNewsDetailText(item) {
 
 function newsJudgment(item) {
   const metadata = item.analysis_metadata || {}, status = item.evidence_status || metadata.evidence_status;
-  const eligible = status === "supported" && metadata.direction_eligible !== false && Number.isFinite(item.score);
+  const eligible = status === "supported" && item.direction_eligible !== false && metadata.direction_eligible !== false && Number.isFinite(item.score);
   const label = status === "price_only" ? "行情事实" : status === "mixed" ? "多空并存"
     : status === "neutral" ? "中性" : eligible ? scoreLabel(item.score) : "待核实";
   const polarity = eligible ? item.score > 0.04 ? "bullish" : item.score < -0.04 ? "bearish" : "neutral" : status === "neutral" ? "neutral" : "pending";
@@ -644,12 +644,18 @@ function newsEvidenceDetails(item) {
 
 function newsAnalysisPreview(item) {
   const status = item.evidence_status || item.analysis_metadata?.evidence_status;
+  if (status === "insufficient") {
+    const missing = item.analysis_metadata?.missing_information;
+    if (Array.isArray(missing) && typeof missing[0] === "string" && missing[0].trim()) {
+      return `待核实：${missing[0]}`;
+    }
+  }
   if (!status || status === "insufficient" || item.analysis_metadata?.direction_eligible === false && status === "supported") return "证据不足，暂不判断方向。";
   if (status === "mixed") return "正反证据并存，净影响待确认。";
   if (status === "legacy") return "旧规则记录，方向待复核。";
   if (status === "price_only") return "仅描述已发生的行情变化，暂不判断未来利多利空。";
   if (status === "neutral") return item.analysis_summary || "已评估现有材料，暂无明确方向影响。";
-  return item.impact_reason || item.analysis_summary || "";
+  return item.analysis_metadata?.impact_reason || item.analysis_metadata?.transmission || item.impact_reason || item.analysis_summary || "";
 }
 
 function renderNews(container, items, { expanded = false, limit = null, emptyTitle = null, emptyCopy = undefined } = {}) {
@@ -2176,6 +2182,21 @@ function collectKoreaStockNews(data, definition) {
   });
 }
 
+function directionalNewsEvents(rows) {
+  const seenKeys = new Set(), seenTitles = new Set();
+  return rows.filter(row => newsJudgment(row).eligible)
+    .sort((a, b) => Date.parse(a.published_at) - Date.parse(b.published_at))
+    .filter(row => {
+      let title = (row.title || "").normalize("NFKC").trim().toLowerCase();
+      const sourceSuffix = ` - ${(row.source || "").trim().toLowerCase()}`;
+      if (row.source && title.endsWith(sourceSuffix)) title = title.slice(0, -sourceSuffix.length);
+      const duplicate = (row.event_key && seenKeys.has(row.event_key)) || (title && seenTitles.has(title));
+      if (row.event_key) seenKeys.add(row.event_key);
+      if (title) seenTitles.add(title);
+      return !duplicate;
+    });
+}
+
 function collectKoreaStockMovement(data, definition) {
   const target = normalizeStockSymbol(definition.symbol);
   const candidates = (data.movements || []).filter((item) =>
@@ -2197,7 +2218,7 @@ function collectKoreaStockQuote(data, definition) {
 function calculateKoreaProbability(item, definition) {
   const now = Date.now();
   const quote = collectKoreaStockQuote(item, definition);
-  const news = collectKoreaStockNews(item, definition);
+  const news = directionalNewsEvents(collectKoreaStockNews(item, definition).filter(row => Date.parse(row.published_at) <= now && now - Date.parse(row.published_at) <= 24 * 3600_000));
   const quoteAge = now - Date.parse(String(quote?.quote_time || ""));
   const price = Number(quote?.price);
   const marketOpen = item.korea_quotes?.market_open === true;
@@ -2223,24 +2244,25 @@ function calculateKoreaProbability(item, definition) {
       confidence: null, direction: "待确认", story_count: windowItems.length,
       headlines: [], reason: unavailableReason,
     };
-    let positiveWeight = 0;
-    let negativeWeight = 0;
+    let weightedScore = 0;
+    let totalWeight = 0;
+    let signalStrength = 0;
     for (const row of windowItems) {
       const direction = normalizeNewsScore(row.score);
       const ageHours = (now - Date.parse(String(row.published_at))) / 3600000;
       const recency = Math.exp(-ageHours / 12);
-      if (direction >= 0) positiveWeight += direction * recency;
-      else negativeWeight += -direction * recency;
+      weightedScore += direction * recency;
+      totalWeight += recency;
+      signalStrength += Math.abs(direction) * recency;
     }
 
-    const total = positiveWeight + negativeWeight || 1;
-    const sentimentScore = (positiveWeight - negativeWeight) / total;
+    const sentimentScore = weightedScore / Math.max(1, totalWeight);
     const liveChangePct = quote.change_pct;
     const movementBoost = clamp(Number(liveChangePct || 0), -1.5, 1.5) * 4;
     const upProbability = clamp(50 + sentimentScore * 36 + movementBoost, 8, 92);
     const downProbability = 100 - upProbability;
     const confidence = Math.round(clamp(
-      (windowItems.length / 8) * 35 + Math.abs(Number(liveChangePct || 0)) * 8,
+      (signalStrength / 8) * 35 + Math.abs(Number(liveChangePct || 0)) * 8,
       8,
       92,
     ));
@@ -2253,7 +2275,7 @@ function calculateKoreaProbability(item, definition) {
       confidence,
       direction: directionText,
       story_count: windowItems.length,
-      headlines: windowItems.slice(0, 2).map((entry) => String(entry.title || "")),
+      headlines: windowItems.slice(-2).reverse().map((entry) => String(entry.title || "")),
     };
   });
 }
@@ -2291,7 +2313,8 @@ function buildKoreaStockOutlook(definition, data, movement, quote, probabilities
   let totalWeight = 0;
   const themeRank = new Map();
   const channelSet = new Set();
-  recentNews.forEach((item) => {
+  const directionalEvents = directionalNewsEvents(recentNews);
+  directionalEvents.forEach((item) => {
     const score = normalizeNewsScore(item.score);
     const publishedAt = Date.parse(String(item.published_at || ""));
     const ageHours = Number.isFinite(publishedAt) ? (now - publishedAt) / 3600_000 : 12;
@@ -2306,11 +2329,12 @@ function buildKoreaStockOutlook(definition, data, movement, quote, probabilities
   });
 
   const aggregateScore = totalWeight === 0 ? 0 : weightedScore / totalWeight;
-  const positive = recentNews.filter((row) => normalizeNewsScore(row.score) > 0).length;
-  const negative = recentNews.filter((row) => normalizeNewsScore(row.score) < 0).length;
-  const neutral = recentNews.length - positive - negative;
+  const positive = directionalEvents.filter(row => newsJudgment(row).polarity === "bullish").length;
+  const negative = directionalEvents.filter(row => newsJudgment(row).polarity === "bearish").length;
+  const neutral = recentNews.filter(row => newsJudgment(row).polarity === "neutral").length;
+  const pending = recentNews.filter(row => newsJudgment(row).polarity === "pending").length;
   const trendScore = Number(quote?.change_pct ?? movement?.change_pct ?? 0);
-  const tone = !recentNews.length ? "样本不足" : aggregateScore > 0.08 ? "偏多" : aggregateScore < -0.08 ? "偏空" : "中性";
+  const tone = !directionalEvents.length && !neutral ? "样本不足" : aggregateScore > 0.08 ? "偏多" : aggregateScore < -0.08 ? "偏空" : "中性";
   const themes = [...themeRank.entries()]
     .sort((left, right) => right[1] - left[1])
     .slice(0, 2)
@@ -2338,13 +2362,13 @@ function buildKoreaStockOutlook(definition, data, movement, quote, probabilities
   const expectedLow = basePrice > 0 ? basePrice * (1 - forecastMove / 100) : null;
   const expectedHigh = basePrice > 0 ? basePrice * (1 + forecastMove / 100) : null;
   const confidence = clamp(
-    Math.round((topForecast?.confidence || 45) * 0.75 + Math.min(20, recentNews.length * 2.8) + Math.abs(trendScore) * 0.7),
+    Math.round((topForecast?.confidence || 45) * 0.75 + Math.min(20, directionalEvents.length * 2.8) + Math.abs(trendScore) * 0.7),
     10,
     95,
   );
   const forecastDirection = topForecast ? topForecast.direction : tone;
 
-  const topEvents = recentNews
+  const topEvents = directionalEvents
     .map((item) => {
       const publishedAt = Date.parse(String(item.published_at || ""));
       const ageHours = Number.isFinite(publishedAt) ? Math.max(0, (now - publishedAt) / 3600_000) : 999;
@@ -2378,7 +2402,8 @@ function buildKoreaStockOutlook(definition, data, movement, quote, probabilities
       bullish_count: positive,
       bearish_count: negative,
       neutral_count: neutral,
-      text: `过去24小时共收录 ${recentNews.length} 条有效消息，利多 ${positive} 条、利空 ${negative} 条、中性 ${neutral} 条。${themes.length ? ` 重点方向：${themes.join("、")}` : ""}`,
+      pending_count: pending,
+      text: `过去24小时收录 ${recentNews.length} 条消息。去重后利多事件 ${positive} 项，利空事件 ${negative} 项。中性消息 ${neutral} 条，待判断 ${pending} 条。${themes.length ? ` 重点方向：${themes.join("、")}` : ""}`,
       key_events: topEvents,
     },
     forecast: available ? {

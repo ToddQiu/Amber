@@ -459,7 +459,7 @@ class RecordingAnalyzer:
         self.analyzer, self.ledger = analyzer, ledger
         self.name = analyzer.name
         self.analysis_id = getattr(analyzer,"analysis_id",analyzer.name)
-        self.code_sha256 = engine_fingerprint("analyzers.py", "models.py", "stock_mentions.py")
+        self.code_sha256 = engine_fingerprint("analyzers.py", "news_event_signals.py", "models.py", "stock_mentions.py")
 
     def analyze(self, item: NewsItem):
         version = self.ledger.observe_news(item)

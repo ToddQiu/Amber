@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import closing
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -189,6 +191,45 @@ class MonitorTests(unittest.TestCase):
                 store.pending_items(analyzer=RuleAnalyzer.analysis_id),
                 [],
             )
+
+    def test_rule_replay_keeps_model_manual_and_point_in_time_records(self):
+        from quant_news_monitor.config import load_config
+        from test_webapp import make_config
+
+        with tempfile.TemporaryDirectory() as folder:
+            config = replace(load_config(make_config(Path(folder))), alert_threshold=.01)
+            store = NewsStore(config.storage.database)
+            watch = config.watchlist[0]
+            now = datetime.now(timezone.utc)
+            old = now - timedelta(days=30)
+            item = NewsItem(watch.market, watch.symbol, f"{watch.name} raises its earnings guidance",
+                            "", "test", "https://example.com/replay", old, old)
+            model = replace(item, url=item.url + "/model", published_at=now)
+            manual = replace(model, url=item.url + "/review")
+            fresh = replace(model, url=item.url + "/unread")
+            store.add_items([item, model, manual, fresh])
+            rule = RuleAnalyzer(config.watchlist)
+            initial = rule.analyze(item)
+            for story, engine in [(item, "rules-v6"), (model, "custom-model:evidence-v1"), (manual, "manual")]:
+                store.save_analysis(story, replace(initial, analyzer=engine), old)
+            monitor = NewsMonitor(config, [], rule, store)
+            self.assertEqual(monitor.run_once(rescore_rules=True, history_days=3).analyzed, 0)
+            replay = monitor.run_once(rescore_rules=True)
+            self.assertEqual((replay.analyzed, replay.alerts, replay.errors), (1, (), ()))
+            self.assertEqual(monitor.run_once(rescore_rules=True).analyzed, 0)
+            rows = {r["url"]: r for r in store.recent_news()}
+            self.assertEqual(rows[item.url]["published_at"], old.isoformat())
+            self.assertEqual(rows[item.url]["discovered_at"], old.isoformat())
+            self.assertGreaterEqual(rows[item.url]["analyzed_at"], now.isoformat())
+            self.assertEqual(rows[model.url]["analyzer"], "custom-model:evidence-v1")
+            self.assertEqual(rows[manual.url]["analyzer"], "manual")
+            self.assertNotIn(fresh.url, rows)
+            self.assertFalse(config.storage.alerts.exists())
+            with closing(sqlite3.connect(config.storage.database.parent / "research.db")) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM analysis_records").fetchone()[0], 1)
+            self.assertEqual(monitor.run_once().analyzed, 1)
+            self.assertFalse(store.save_analysis(model, initial, now, previous_rule="rules-v6"))
+            self.assertFalse(store.save_analysis(model, initial, now, require_pending=True))
 
     def test_neutral_headlines_do_not_dilute_directional_sentiment(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
