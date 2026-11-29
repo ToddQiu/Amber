@@ -12,6 +12,7 @@ from test_webapp import make_config
 from quant_news_monitor.config_store import ConfigStore
 from quant_news_monitor.portfolio_account import apply_account
 from quant_news_monitor.portfolio_dividends import summarize
+from quant_news_monitor.portfolio_monitor import build_portfolio_analysis
 from quant_news_monitor.webapp import AppState, DashboardServer
 
 
@@ -41,7 +42,8 @@ class DividendTests(unittest.TestCase):
         self.save()
         self.assertEqual(self.account()["cash"], 130)
         self.assertEqual(len(self.account()["dividends"]), 1)
-        self.assertEqual(self.account()["positions"], [self.position])
+        self.assertEqual(self.account()["positions"][0]["average_cost"], self.position["average_cost"])
+        self.assertEqual(self.account()["positions"][0]["quantity"], self.position["quantity"])
 
     def test_expected_does_not_credit_until_received(self):
         row = self.save(status="expected", cash_action="record_only", tax="", fee="")
@@ -82,7 +84,7 @@ class DividendTests(unittest.TestCase):
     def test_fx_credit_requires_matching_cash_currency(self):
         with self.assertRaisesRegex(ValueError, "币种"):
             self.save(currency="USD")
-        self.save(currency="USD", cash_action="record_only")
+        self.save(currency="USD", cash_action="record_only", cost_fx_rate=7)
         self.assertEqual(self.account()["cash"], 50)
         summary = summarize(self.account()["dividends"], lambda n,c:None)
         self.assertIsNone(summary["received_net_base"])
@@ -116,26 +118,30 @@ class DividendTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"股息记录"):
             self.store.delete_portfolio("default")
 
-    def test_price_pnl_and_cost_are_unchanged_cash_not_counted_twice(self):
-        row = dict(self.position,price=10,market_value=1000,cost_value=900,pnl=100,daily_pnl=10)
-        before = apply_account({"summary":{},"positions":[copy.deepcopy(row)]},{},self.account())
+    def snapshot(self):
+        account = self.account()
+        quotes = [dict(market=p['market'],symbol=p['symbol'],price=11,previous_close=10,status='live') for p in account['positions']]
+        return build_portfolio_analysis(account['positions'], {'quotes':quotes,'fx_rates':{'CNY':1,'USD':7}}, [], [], account=account)
+
+    def test_net_reduces_cost_without_counting_cash_twice(self):
+        before = self.snapshot()
         self.save()
-        after = apply_account({"summary":{},"positions":[copy.deepcopy(row)]},{},self.account())
-        self.assertEqual(after["summary"]["total_pnl_base"],before["summary"]["total_pnl_base"])
+        after = self.snapshot()
+        self.assertAlmostEqual(after["summary"]["total_pnl_base"]-before["summary"]["total_pnl_base"],80)
         self.assertEqual(after["summary"]["net_assets_base"]-before["summary"]["net_assets_base"],80)
         self.assertEqual(after["positions"][0]["dividends"]["received_net_base"],80)
-        self.assertEqual(after["positions"][0]["average_cost"],.998)
+        self.assertAlmostEqual(after["positions"][0]["average_cost"],.998-80/100200)
 
     def test_empty_and_missing_fx_are_not_zero_or_partial_totals(self):
         self.assertIsNone(summarize([], lambda n,c:n)["received_net_base"])
         a = self.save(cash_action="record_only")
-        b = self.save(id=str(uuid.uuid4()),currency="USD",cash_action="record_only")
+        b = self.save(id=str(uuid.uuid4()),currency="USD",cash_action="record_only",cost_fx_rate=7)
         self.assertIsNone(summarize([a,b],lambda n,c:n if c=="CNY" else None)["received_net_base"])
 
     def test_currency_rounding(self):
         r=self.save(gross_amount="100.015",tax=".005",fee=0)
         self.assertEqual(r["net_amount"],100.01)
-        r=self.save(currency="KRW",gross_amount="100.5",tax=".1",fee=0,cash_action="record_only")
+        r=self.save(id=str(uuid.uuid4()),currency="KRW",gross_amount="100.5",tax=".1",fee=0,cash_action="record_only",cost_fx_rate=.005)
         self.assertEqual(r["net_amount"],101)
 
     def test_http_save_dashboard_delete_and_static_assets(self):

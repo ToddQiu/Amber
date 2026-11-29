@@ -121,9 +121,12 @@ class PortfolioTradeTests(unittest.TestCase):
         dividend = {"id":"dividend-1", "market":"US", "symbol":"AAPL", "currency":"USD", "status":"received",
                     "payment_date":"2026-11-05", "gross_amount":20, "tax":1, "fee":1, "net_amount":18}
         result = summarize(after["trades"], lambda value, currency: value, dividends=[dividend, {**dividend, "status":"expected"}])
-        self.assertEqual([row["trade_type"] for row in result["records"]], ["清仓", "建仓", "分红"])
+        self.assertEqual([row["trade_type"] for row in result["records"]], ["清仓", "建仓", "股息到账", "股息待到账"])
         self.assertAlmostEqual(result["records"][0]["closed_return_pct"], 55 / 303 * 100, places=7)
-        self.assertEqual(result["records"][-1]["cash_change"], 18)
+        self.assertEqual(result["records"][-2]["cash_change"], 18)
+        self.assertIsNone(result["records"][-1]["cash_change"])
+        self.assertEqual(result["records"][-2]["fee"], 1)
+        self.assertEqual(result["records"][-2]["deductions"], 2)
         self.assertEqual(result["summary"]["realized_net_base"], 55)
         self.assertEqual(result["summary"]["fees_base"], 5)
 

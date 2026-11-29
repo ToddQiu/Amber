@@ -239,9 +239,9 @@ def trade_details(row):
 def _dividend_trade(row):
     tax, fee = row.get("tax"), row.get("fee")
     deductions = amount(Decimal(str(tax)) + Decimal(str(fee))) if tax is not None and fee is not None else None
-    return {**row, "action": "dividend", "trade_type": "分红", "trade_date": row["payment_date"],
-            "recorded_at": row.get("created_at"), "fee": deductions, "fee_complete": deductions is not None,
-            "cash_change": row.get("net_amount"), "origin": "dividend"}
+    return {**row, "action": "dividend", "trade_type": "股息到账" if row["status"] == "received" else "股息待到账", "trade_date": row["payment_date"] or row.get("ex_date") or row["created_at"][:10],
+            "recorded_at": row.get("created_at"), "deductions": deductions, "fee_complete": deductions is not None,
+            "cash_change": row.get("net_amount") if row["status"] == "received" else None, "origin": "dividend"}
 
 
 def _cycle_return(rows, close):
@@ -270,7 +270,7 @@ def _cycle_return(rows, close):
             balance -= quantity
             if row.get("cost_amount") is None or row.get("net_pnl") is None:
                 return {}, "需要补齐卖出对应成本和已实现净盈亏"
-            allocated += Decimal(str(row["cost_amount"]))
+            allocated += Decimal(str(row.get("acquisition_cost_amount", row["cost_amount"])))
             extra += Decimal(str(row.get("extra_buy_fee") or 0))
             net += Decimal(str(row["net_pnl"]))
         if balance < 0 or balance == 0 and row is not close:
@@ -314,7 +314,9 @@ def _mark_closed_returns(rows):
 
 def summarize(records, convert, *, dividends=()):
     """Do not present a partial fee/FX subtotal as a complete realized net result."""
+    from .portfolio_dividends import cost_reduction
     rows, by_currency = [], {}
+    allocated_dividends = []
     sell_count = complete_count = incomplete_count = 0
     known_net, known_fees = [], []
     sold_costs = []
@@ -322,6 +324,16 @@ def summarize(records, convert, *, dividends=()):
     fx_complete = fees_complete = True
     for original in records:
         row = trade_details(original)
+        reduction = float(sum((cost_reduction(d, trade_id=row["id"]) for d in dividends), Decimal(0)))
+        if reduction and row["action"] == "sell":
+            row["acquisition_cost_amount"] = row["cost_amount"]
+            row["cost_amount"] -= reduction
+            row["basis_amount"] = row["cost_amount"]
+            row["average_cost"] = row["cost_amount"] / row["quantity"]
+            if row.get("net_pnl") is not None:
+                row["net_pnl"] += reduction
+                allocated_dividends.append(convert(reduction, row["currency"]))
+            row["dividend_cost_reduction"] = reduction
         currency = row["currency"]
         group = by_currency.setdefault(currency, {"currency": currency, "net_pnl": 0., "fees": 0.,
                                                   "sell_count": 0, "complete_count": 0, "incomplete_count": 0})
@@ -365,10 +377,11 @@ def summarize(records, convert, *, dividends=()):
         group["known_net_pnl"] = group["net_pnl"]
         if group["incomplete_count"]:
             group["net_pnl"] = None
-    dividends = [_dividend_trade(row) for row in dividends if row.get("status") == "received"]
+    dividends = [_dividend_trade(row) for row in dividends]
     return {"records": rows + dividends, "summary": {
         "record_count": len(rows), "sell_count": sell_count, "complete_count": complete_count,
         "dividend_count": len(dividends),
+        "dividend_cost_allocated_base": sum(allocated_dividends) if all(v is not None for v in allocated_dividends) else None,
         "incomplete_count": incomplete_count, "fx_complete": fx_complete, "fees_complete": fees_complete,
         "realized_net_base": net_total if incomplete_count == 0 and fx_complete else None,
         "realized_cost_base": sold_cost, "realized_return_pct": realized_pct,

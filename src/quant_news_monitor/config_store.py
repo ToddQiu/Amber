@@ -582,6 +582,11 @@ class ConfigStore:
             position = next((item for item in positions if _same_position(item, market, symbol)), None)
             if position is None:
                 raise ValueError("持仓不存在")
+            last_receipt = max((r['payment_date'] for r in account.get('dividends', [])
+                if r.get('status') == 'received' and position.get('dividend_basis_id') and
+                (r.get('cost_basis') or {}).get('position_id') == position['dividend_basis_id']), default='')
+            if when < last_receipt:
+                raise ValueError("成交日期早于已确认股息到账日，请先核对交易顺序，避免倒算已调整的持仓成本")
             source = position.get("whitelist_source")
             current_quantity = Decimal(str(position["quantity"]))
             current_cost = Decimal(str(position["average_cost"]))
@@ -604,6 +609,7 @@ class ConfigStore:
                     execution_price=execution_price, cost_amount=allocated_cost, fee=fee,
                     extra_buy_fee=extra_fee, fee_complete=fee_complete, trade_date=when, note=note,
                     closed=closed, rationale=rationale)
+                portfolio_dividends.allocate_sale(account, position, trade)
                 if closed:
                     positions.remove(position)
                 else:

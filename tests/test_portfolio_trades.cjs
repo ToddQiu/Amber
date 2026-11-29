@@ -96,7 +96,7 @@ test('inline ledger displays actual trades and imported balances without requiri
   h.context.details={portfolio_id:'book-a',trades:{...h.context.book.trades,initial_positions:[{id:'initial-1',action:'initial',name:'导入资产',market:'HK',symbol:'1357.HK',quantity:20000,average_cost:3,currency:'HKD',original_cost:2.9929,cost_currency:'CNY',recorded_at:'2026-11-26T14:00:00Z',source:'实际持仓截图'}]}};
   h.run("portfolioContext.id='book-a';window.PortfolioTrades.update(book);api=async()=>details");
   await h.run("window.PortfolioTrades.mount(document.getElementById('inline-ledger'))");
-  assert.match(host.textContent,/持仓成交流水/);assert.match(host.textContent,/加仓/);
+  assert.match(host.textContent,/交易记录/);assert.match(host.textContent,/加仓/);
   assert.match(host.textContent,/期初持仓导入/);assert.match(host.textContent,/导入资产/);
   assert.match(host.textContent,/实际成交日期和费用待补/);
   assert.equal(h.node('portfolio-trades-dialog').open,false);

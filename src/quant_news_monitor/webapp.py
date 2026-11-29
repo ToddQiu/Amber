@@ -1796,6 +1796,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return
+        if parsed.path == "/api/portfolio/dividend-announcements":
+            try:
+                from . import dividend_announcements
+                query = parse_qs(parsed.query)
+                identifier = (query.get("portfolio_id") or ["default"])[0]
+                account = get_portfolio(self.server.app_state.config_store.read(), identifier)
+                market = (query.get("market") or [""])[0]
+                symbol = (query.get("symbol") or [""])[0]
+                if not any(p["market"] == market and p["symbol"] == symbol for p in account.get("positions", [])):
+                    raise ValueError("请选择当前组合的持仓")
+                self._send_json(dividend_announcements.lookup(market, symbol))
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return
         if parsed.path in {"/api/runtime", "/api/portfolio/details"}:
             try:
                 query = parse_qs(parsed.query)

@@ -630,7 +630,7 @@ def _portfolio_suggestions(
         suggestions.append("基金仅在净值日期为今天时计入当日盈亏；其他日期的净值变动单独展示，不冒充今日收益。")
     if not suggestions:
         suggestions.append("当前没有明显的集中度或负面信号，继续跟踪财报、行业景气与关键价格位。")
-    suggestions.append("浮动盈亏只针对当前持仓，不含已卖出收益、分红及税费；当日变动按当前数量估算，不是完整交易账单。")
+    suggestions.append("浮动盈亏按当前持仓的股息调整后成本计算，不含已卖出收益；当日变动按当前数量估算，不是完整交易账单。")
     return suggestions
 
 

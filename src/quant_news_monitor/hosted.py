@@ -44,7 +44,7 @@ RELEASE_NOTICE = {
 SHARED_GET = frozenset({
     "/api/dashboard", "/api/runtime", "/api/investment", "/api/investment/export", "/api/news/instrument", "/api/research/cards", "/api/research/etf",
     *("/api/portfolio/"+p for p in (
-        "snapshot", "details", "records", "chart", "backtests", "research", "export.xlsx",
+        "snapshot", "details", "records", "chart", "backtests", "research", "export.xlsx", "dividend-announcements",
         "instrument-analysis", "instrument-analysis.pdf", "instrument-analysis/portfolio.pdf")),
 })
 SHARED_REPORTS = frozenset({

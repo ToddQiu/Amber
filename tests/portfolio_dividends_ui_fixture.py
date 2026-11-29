@@ -12,6 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1] / 'src'))
 from test_webapp import make_config
 from quant_news_monitor.models import iso_utc, utc_now
 from quant_news_monitor.webapp import AppState, DashboardServer
+from quant_news_monitor import dividend_announcements
 
 
 if __name__ == '__main__':
@@ -19,11 +20,15 @@ if __name__ == '__main__':
     with TemporaryDirectory(prefix='stock-dividends-qa-') as directory:
         path = make_config(Path(directory))
         data = json.loads(path.read_text(encoding='utf-8'))
-        symbols = ['515000.SS','512480.SS','515230.SS','512890.SS','513310.SS','601169.SS','000543.SZ','513010.SS']
+        symbols = ['000333.SZ','515000.SS','512480.SS','515230.SS','512890.SS','513310.SS','601169.SS','000543.SZ','513010.SS']
         positions = [dict(market='CN',symbol=symbol,name='测试持仓',quantity=100,average_cost=10,currency='CNY') for symbol in symbols]
         data['portfolio'] = dict(name='股息验证（隔离数据）',positions=positions,cash=100,cash_currency='CNY',base_currency='CNY')
         path.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
         state = AppState(path,start_asset_monitor=False)
+        dividend_announcements.lookup=lambda market,symbol: {'items':[dict(symbol=symbol,currency='CNY',per_share=.5,
+            notice_date='2026-01-01',record_date='2026-01-02',ex_date='2026-01-03',payment_date='',
+            description='隔离测试公告：10派5元(含税)',source_url='https://example.test/disclosure')],
+            'note':'隔离测试公告，不代表真实派息。'}
         state.portfolio_monitor._notifier = Mock(available=False)
         def refresh():
             stamp=iso_utc(utc_now())

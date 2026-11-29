@@ -484,7 +484,7 @@
     body.append(fact('相关消息与信号', `${Number(item.news_count || 0)} 条相关消息`,
       item.signal_available === false ? '综合信号资料不足' : `综合信号 ${finite(item.signal_score) ? item.signal_score.toFixed(2) : '未取得'}`));
     if (item.dividends?.received_count) {
-      body.append(fact('已收净股息', formatPortfolioMoney(item.dividends.received_net_base, state.dashboard?.portfolio?.base_currency || 'CNY', true), '已登记净股息，独立于浮动盈亏；原始均价不变'));
+      body.append(fact('已收净股息', formatPortfolioMoney(item.dividends.received_net_base, state.dashboard?.portfolio?.base_currency || 'CNY', true), '确认到账的净股息冲减持仓成本，明细见交易记录'));
     }
     const cards = item.workspace?.cards || [];
     if (cards.length) cards.forEach(card => body.append(researchDetails(item, card)));

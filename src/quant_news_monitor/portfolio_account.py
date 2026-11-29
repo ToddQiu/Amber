@@ -8,7 +8,7 @@ from .market_sessions import CalendarUnavailable, MARKETS, SessionCalendar
 from .models import utc_now
 from .portfolio_alerts import _time as quote_time_utc
 from .portfolio_alerts import conversion_current, quote_usable
-from .portfolio_dividends import summarize
+from .portfolio_dividends import summarize, position_reduction
 from .portfolio_trades import summarize as summarize_trades
 from . import portfolio_cash
 
@@ -78,6 +78,32 @@ def apply_account(result, snapshot, account, *, now=None):
             return number
         return number * rate / denominator if number is not None and rate and denominator and rate > 0 and denominator > 0 else None
     summary = result["summary"]
+    # Keep acquisition cash flows intact while showing the dividend-adjusted cost.
+    cost_reductions = []
+    for row in result["positions"]:
+        stored = next((p for p in account.get("positions", []) if
+                       (p["market"], p["symbol"]) == (row["market"], row["symbol"])), row)
+        reduction = float(position_reduction(stored, account.get("dividends", [])))
+        row["dividend_cost_reduction"] = reduction
+        if not reduction:
+            continue
+        currency = row.get("currency", "CNY")
+        row["acquisition_average_cost"] = row["average_cost"]
+        row["average_cost"] -= reduction / row["quantity"]
+        row["cost_value"] -= reduction
+        if row.get("pnl") is not None:
+            row["pnl"] += reduction
+        row["pnl_pct"] = row["pnl"] / row["cost_value"] * 100 if row.get("pnl") is not None and row["cost_value"] > 0 else None
+        rate = amount(rates.get(currency))
+        for field in ("cost_value", "pnl"):
+            row[field + "_cny"] = row[field] * rate if row.get(field) is not None and rate else None
+        cost_reductions.append((reduction, currency))
+    if cost_reductions:
+        for field in ("total_cost_cny", "priced_cost_cny", "total_pnl_cny"):
+            key = "cost_value_cny" if field != "total_pnl_cny" else "pnl_cny"
+            values = [r[key] for r in result["positions"] if r.get(key) is not None and
+                      (field != "priced_cost_cny" or r.get("pnl_cny") is not None)]
+            summary[field] = sum(values) if values else None
     source_current = snapshot.get("status") not in {"stale", "error", "waiting"} and not snapshot.get("restored_from_cache")
     sessions = {}
     daily_times = []
@@ -210,7 +236,10 @@ def apply_account(result, snapshot, account, *, now=None):
         received = dividends["received_net_base"] if dividends["received_count"] else 0
         costs_complete = all(row["cost_value_base"] is not None for row in result["positions"])
         if principal_base is not None and costs_complete and realized is not None and received is not None:
-            cash = principal_base - summary["total_cost_base"] + realized + received
+            remaining = [convert(value, currency) for value, currency in cost_reductions]
+            allocated = trades["summary"].get("dividend_cost_allocated_base", 0)
+            if all(v is not None for v in remaining) and allocated is not None:
+                cash = principal_base - summary["total_cost_base"] - sum(remaining) + realized - allocated + received
     cash_status = "unavailable" if cash is None else "estimated" if cash_mode == "auto" else "manual"
     total = summary["total_market_value_base"]
     unresolved = account.get("unresolved_positions") or []

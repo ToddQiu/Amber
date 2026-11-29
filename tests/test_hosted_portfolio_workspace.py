@@ -16,6 +16,23 @@ class SharedPortfolioWorkspaceTests(unittest.TestCase):
     request = test_hosted.HostedRoutesTests.request
     tearDown = test_hosted.HostedRoutesTests.tearDown
 
+    def test_dividend_prefill_and_receipt_are_shared_only_with_granted_members(self):
+        import uuid
+        with patch('quant_news_monitor.dividend_announcements.lookup',return_value={'items':[]}) as lookup:
+            self.api('/api/portfolio/dividend-announcements?market=US&symbol=MU',self.winnie)
+            self.api('/api/portfolio/dividend-announcements?market=US&symbol=AAPL',self.winnie,status=400)
+            self.api('/api/portfolio/dividend-announcements?market=US&symbol=MU',self.guest,status=403)
+            lookup.assert_called_once_with('US','MU')
+        payload=dict(id=str(uuid.uuid4()),market='US',symbol='MU',currency='USD',status='expected',payment_date='',
+                     gross_amount=10,tax='',fee=0,cash_action='record_only')
+        self.api('/api/portfolio/dividends',self.winnie,body=payload)
+        result=self.api('/api/portfolio/details',self.harry)
+        self.assertEqual(result['trades']['records'][-1]['status'],'expected')
+        self.api('/api/portfolio/dividends',self.guest,body=payload,status=403)
+        self.api('/api/portfolio/dividends',self.harry,body=payload|{'status':'received','payment_date':'2026-01-05','tax':2})
+        result=self.api('/api/portfolio/snapshot',self.winnie)
+        self.assertEqual(result['portfolio']['positions'][0]['average_cost'],96)
+
     def test_etf_disclosure_uses_granted_book_ledger_and_rejects_other_targets(self):
         self.state.config_store.add_position({'portfolio_id': self.book, 'market': 'US',
                                              'symbol': 'BUG', 'quantity': 2, 'average_cost': 20})

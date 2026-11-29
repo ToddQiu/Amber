@@ -1,7 +1,8 @@
-"""Cash distributions are separate from original position costs and price P&L."""
+"""Confirmed net distributions reduce cost; announcements do not book cash."""
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from uuid import UUID
+from uuid import UUID, uuid4
+from urllib.parse import urlsplit
 from . import portfolio_cash
 
 
@@ -44,7 +45,7 @@ def normalize(payload, account, old=None):
             dates[key] = date.fromisoformat(value).isoformat() if value else ""
         except (ValueError, TypeError):
             raise ValueError("请填写有效日期") from None
-    if not dates["payment_date"]:
+    if status == "received" and not dates["payment_date"]:
         raise ValueError("请填写派发 / 到账日期")
     if status == "received" and dates["payment_date"] > datetime.now(timezone(timedelta(hours=8))).date().isoformat():
         raise ValueError("未来股息请登记为待派发")
@@ -60,13 +61,94 @@ def normalize(payload, account, old=None):
         raise ValueError("扣税与费用合计不能超过税前股息")
     net = gross - tax - fee if tax is not None and fee is not None else None
     now = datetime.now(timezone.utc).isoformat()
-    return {"id": record_id, "market": security["market"], "symbol": security["symbol"],
+    source_url = str(payload.get("source_url") or "").strip()
+    if source_url and (len(source_url) > 2000 or urlsplit(source_url).scheme not in {"https", "http"} or not urlsplit(source_url).hostname):
+        raise ValueError("公告来源须为有效网页地址")
+    row = {"id": record_id, "market": security["market"], "symbol": security["symbol"],
             "name": security.get("name", security["symbol"]), "currency": currency,
             "status": status, "cash_action": action, **dates,
             "gross_amount": float(gross), "tax": float(tax) if tax is not None else None,
             "fee": float(fee) if fee is not None else None, "net_amount": float(net) if net is not None else None,
             "note": str(payload.get("note") or "").strip()[:300],
+            "source_url": source_url, "announcement": (old or {}).get("announcement"),
             "created_at": old["created_at"] if old else now, "updated_at": now}
+    if payload.get("announcement"):
+        info = payload["announcement"]
+        if not isinstance(info, dict):
+            raise ValueError("公告字段无效")
+        amounts = {}
+        for field in ("per_share", "eligible_quantity"):
+            try:
+                value = Decimal(str(info.get(field)))
+            except InvalidOperation:
+                raise ValueError("请核对公告每股股息和登记日数量") from None
+            if not value.is_finite() or not 0 < value <= 10**12:
+                raise ValueError("公告每股股息和登记日数量须为有效正数")
+            amounts[field] = float(value)
+        for field in ("notice_date", "record_date"):
+            try:
+                amounts[field] = date.fromisoformat(info[field]).isoformat() if info.get(field) else ""
+            except (ValueError, TypeError):
+                raise ValueError("公告日期无效") from None
+        row["announcement"] = amounts
+        if amounts["notice_date"] and source_url:
+            for existing in account.get("dividends", []):
+                if existing["id"] != record_id and (existing["market"], existing["symbol"]) == (row["market"], row["symbol"]) and existing.get("source_url") == source_url and (existing.get("announcement") or {}).get("notice_date") == amounts["notice_date"]:
+                    raise ValueError("该公告已登记，请在交易记录中核对或确认原记录，避免重复扣减成本")
+    if old and old.get("cost_basis"):
+        row["cost_basis"] = dict(old["cost_basis"])
+    elif status == "received":
+        position = next((p for p in account.get("positions", [])
+                         if (p["market"], p["symbol"]) == (row["market"], row["symbol"])), None)
+        if position and position.get("quantity", 0) > 0:
+            latest = max((t["trade_date"] for t in account.get("trades", []) if t.get("origin") in {"opening", "adjust"}
+                          and (t["market"], t["symbol"]) == (row["market"], row["symbol"])), default="")
+            if row["payment_date"] < latest:
+                raise ValueError("到账日早于最近一次持仓调整，请核对到账日期后再确认，避免将历史股息扣入当前成本")
+            rate = Decimal(1)
+            if currency != position["currency"]:
+                try:
+                    rate = Decimal(str(payload.get("cost_fx_rate")))
+                except InvalidOperation:
+                    raise ValueError("到账币种与成本币种不同，请填写到账时的换算率") from None
+                if not rate.is_finite() or not 0 < rate <= 1000000:
+                    raise ValueError("到账成本换算率须为有效正数")
+            identifier = position.setdefault("dividend_basis_id", uuid4().hex)
+            row["cost_basis"] = {"position_id": identifier, "currency": position["currency"],
+                                 "fx_rate": str(rate), "quantity": position["quantity"], "sold": {}}
+    if old and old.get("cost_basis") and currency != old["currency"]:
+        raise ValueError("已确认到账的股息不能更换币种，请先撤销该记录后重新登记")
+    return row
+
+
+def cost_reduction(row, *, trade_id=None):
+    basis = row.get("cost_basis")
+    if row.get("status") != "received" or not basis:
+        return Decimal(0)
+    sold = basis.get("sold", {})
+    fraction = Decimal(str(sold.get(trade_id, 0))) if trade_id else Decimal(1) - sum((Decimal(str(v)) for v in sold.values()), Decimal(0))
+    return Decimal(str(row["net_amount"])) * Decimal(basis["fx_rate"]) * fraction
+
+
+def position_reduction(position, records):
+    identifier = position.get("dividend_basis_id")
+    return sum((cost_reduction(r) for r in records if identifier and
+                (r.get("cost_basis") or {}).get("position_id") == identifier), Decimal(0))
+
+
+def allocate_sale(account, position, trade):
+    """Freeze allocation fractions, so correcting a receipt also corrects its cost slices."""
+    identifier = position.get("dividend_basis_id")
+    if not identifier:
+        return
+    ratio = Decimal(str(trade["quantity"])) / Decimal(str(position["quantity"]))
+    for row in account.get("dividends", []):
+        basis = row.get("cost_basis") or {}
+        if basis.get("position_id") != identifier:
+            continue
+        sold = basis.setdefault("sold", {})
+        remaining = Decimal(1) - sum((Decimal(str(v)) for v in sold.values()), Decimal(0))
+        sold[trade["id"]] = str(remaining * ratio)
 
 
 def reconcile_cash(account, old, new):

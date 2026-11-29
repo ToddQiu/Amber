@@ -11,8 +11,8 @@
   commandbar.remove();
   while (portfolio.firstChild) original.append(portfolio.firstChild);
   const tabs = document.createElement('div'); tabs.className='investment-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','组合栏目');
-  const sections = [['holdings','我的资产'],['analysis','组合分析'],['dividends','股息'],['plan','配置计划'],['trades','方案流水'],['exposure','ETF 底层持仓']];
-  tabs.innerHTML = sections.map(([id,label])=>`<button type="button" role="tab" id="investment-tab-${id}" data-section="${id}" aria-controls="${id==='holdings'?'investment-original':id==='analysis'?'portfolio-insights':id==='dividends'?'portfolio-dividends':'investment-assets'}" aria-selected="${id==='holdings'}" aria-pressed="${id==='holdings'}" tabindex="${id==='holdings'?0:-1}">${label}</button>`).join('');
+  const sections = [['holdings','我的资产'],['analysis','组合分析'],['exposure','ETF穿透'],['trades','交易记录']];
+  tabs.innerHTML = sections.map(([id,label])=>`<button type="button" role="tab" id="investment-tab-${id}" data-section="${id}" aria-controls="${id==='holdings'?'investment-original':id==='analysis'?'portfolio-insights':'investment-assets'}" aria-selected="${id==='holdings'}" aria-pressed="${id==='holdings'}" tabindex="${id==='holdings'?0:-1}">${label}</button>`).join('');
   original.setAttribute('role','tabpanel'); original.setAttribute('aria-labelledby','investment-tab-holdings');
   const root = document.createElement('section'); root.className='investment-surface'; root.hidden=true; root.id='investment-assets';
   root.setAttribute('role','tabpanel');
@@ -193,10 +193,7 @@
       ${!p.trades.length?'<p class="investment-empty">尚无实际流水。配置金额不会自动生成成交。</p>':''}`;
   }
   function renderTrades(p) {
-    if (p) renderPlanTrades(p);
-    const plan = p ? root.innerHTML : toolbar() + '<p class="investment-note">可新建或导入独立配置方案，保留方案自己的模拟账本。</p>';
-    root.innerHTML = '<section class="portfolio-ledger-inline" data-portfolio-ledger></section>' +
-      '<details class="investment-section"><summary>独立配置方案账本</summary>' + plan + '</details>';
+    root.innerHTML = '<section class="portfolio-ledger-inline" data-portfolio-ledger></section>';
     window.PortfolioTrades?.mount(root.querySelector('[data-portfolio-ledger]'));
   }
   function renderExposure(p) {
@@ -207,7 +204,7 @@
     const filtered=result.rows.filter(r=>(r.name+' '+r.key).toLowerCase().includes(M.search.toLowerCase()))
       .sort((a,b)=>compareValues(value(a),value(b),M.exposureOrder));
     M.page=Math.min(M.page,Math.max(0,Math.ceil(filtered.length/50)-1)); const page=filtered.slice(M.page*50,M.page*50+50);
-    root.innerHTML=`<h3>ETF 底层持仓</h3><div class="investment-toolbar"><select data-mode aria-label="穿透金额来源"><option value="actual" ${M.mode==='actual'?'selected':''}>当前持仓</option>${p?`<option value="target" ${M.mode==='target'?'selected':''}>配置计划</option><option value="book" ${M.mode==='book'?'selected':''}>方案账本</option>`:''}</select><input data-search type="search" placeholder="公司名称或代码" value="${esc(M.search)}" aria-label="搜索底层持仓"><span>${filtered.length} 个底层项目</span>${icon('refresh-etf','refresh-cw','更新成分披露')}</div>
+    root.innerHTML=`<h3>ETF穿透</h3><div class="investment-toolbar"><select data-mode aria-label="穿透金额来源"><option value="actual" ${M.mode==='actual'?'selected':''}>当前持仓</option>${p?`<option value="target" ${M.mode==='target'?'selected':''}>配置计划</option><option value="book" ${M.mode==='book'?'selected':''}>方案账本</option>`:''}</select><input data-search type="search" placeholder="公司名称或代码" value="${esc(M.search)}" aria-label="搜索底层持仓"><span>${filtered.length} 个底层项目</span>${icon('refresh-etf','refresh-cw','更新成分披露')}</div>
       <p class="investment-note">${M.mode==='target'?'按目标金额，比例以总预算为分母。':'按已有市值估算，比例以已选证券市值为分母。'}成分权重来自披露报告，非当日实时持仓；未知代码不跨基金强行合并。</p>
       ${inputs.filter(r=>r.is_etf).map(r=>{const status=M.fundChecks[C.key(r.market,r.symbol)];return status?.pending?`<p class="investment-note">${esc(r.name)} · 正在获取成分披露，已有数据继续展示</p>`:(status?.warnings||[]).map(w=>`<p class="investment-note">${esc(r.name)} · ${esc(w)}</p>`).join('');}).join('')}
       ${!inputs.length?'<p class="investment-empty">当前组合还没有标的。添加 ETF / 基金后会自动获取可用成分披露。</p>':''}
@@ -237,9 +234,8 @@
   }
   function render() {
     window.PortfolioTrades?.unmount();
-    const p=current()?.plan;original.hidden=M.tab!=='holdings';root.hidden=['holdings','analysis','dividends'].includes(M.tab);
+    const p=current()?.plan;original.hidden=M.tab!=='holdings';root.hidden=['holdings','analysis'].includes(M.tab);
     const insights=document.getElementById('portfolio-insights');if(insights)insights.hidden=M.tab!=='analysis';
-    const dividends=document.getElementById('portfolio-dividends');if(dividends)dividends.hidden=M.tab!=='dividends';
     root.setAttribute('aria-labelledby','investment-tab-'+M.tab);
     tabs.querySelectorAll('button').forEach(b=>{const chosen=b.dataset.section===M.tab;b.setAttribute('aria-pressed',String(chosen));b.setAttribute('aria-selected',String(chosen));b.tabIndex=chosen?0:-1;});
     if(p&&M.tab==='plan')renderPlan(p);else if(M.tab==='trades')renderTrades(p);else if(M.tab==='exposure')renderExposure(p);
