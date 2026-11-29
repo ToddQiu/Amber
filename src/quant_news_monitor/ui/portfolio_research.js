@@ -14,7 +14,11 @@
   let data={histories:{},events:[],peers:[],imports:[],records:[]}, portfolio={},target='US:AAPL',poll=null,loadSequence=0;
   let targetReady=false,companyLoading=false,companyError='';
   let holdingNames=new Map();
-  const holdingLabel=id=>`<span title="${esc(id)}">${esc(holdingNames.get(id)||id)}</span>`;
+  const holdingLabel=id=>{
+    const name=holdingNames.get(id),symbol=String(id).split(':').slice(1).join(':')||id;
+    const label=String(id).startsWith('US:')?symbol:name||symbol;
+    return `<span title="${esc(name?`${id} · ${name}`:id)}">${esc(label)}</span>`;
+  };
   let riskBasis='total',riskWindow=60,researchTab='events',valuationTarget='',valuationResult=null;
   let performanceYear=new Date().getUTCFullYear();
   let analysisTab='overview';

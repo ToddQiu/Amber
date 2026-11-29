@@ -160,8 +160,12 @@ def analysis_workbook(account, payload, *, captured_at):
         if note and len(note) > 55:
             sheet.row_dimensions[index].height = min(100, 24 * (1 + len(note) // 42))
 
-    sheet = _table(book, '年度相关性矩阵', 'AnnualCorrelationMatrix', ['证券代码', *keys],
-                   [[target, *[_ratio(value) for value in row]] for target, row in zip(keys, matrix)],
+    labels = {key: key.split(':', 1)[1] if key.startswith('US:') else value for key, value in names.items()}
+    matrix_labels = [labels[key] for key in keys]
+    matrix_labels = [f'{label} ({key})' if matrix_labels.count(label) > 1 else label
+                     for key, label in zip(keys, matrix_labels)]
+    sheet = _table(book, '年度相关性矩阵', 'AnnualCorrelationMatrix', ['标的', *matrix_labels],
+                   [[label, *[_ratio(value) for value in row]] for label, row in zip(matrix_labels, matrix)],
                    freeze='B2', widths={1: 24})
     for row in sheet.iter_rows(min_row=2, max_row=len(keys) + 1, min_col=2):
         for cell in row:
@@ -175,7 +179,7 @@ def analysis_workbook(account, payload, *, captured_at):
     for period, entries in ((f'{year}年', annual_pairs), (f'{risk_window}日窗口', rolling_pairs)):
         for row in entries:
             coefficient = _ratio(row.get('correlation'))
-            pair_rows.append([period, row['a'], names[row['a']], row['b'], names[row['b']], coefficient,
+            pair_rows.append([period, row['a'], labels[row['a']], row['b'], labels[row['b']], coefficient,
                               _number(row.get('samples')), _text(row.get('from')), _text(row.get('to')),
                               '高正相关' if coefficient is not None and coefficient > 0.7 else None,
                               _text(row.get('reason')) or ('缺少有效相关系数' if coefficient is None else None)])
