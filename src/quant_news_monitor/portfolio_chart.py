@@ -140,7 +140,15 @@ def chart_session_status(market: str, symbol: str, data: dict, *, now: datetime 
     return "unknown"
 
 
-def fetch_portfolio_chart(
+def fetch_portfolio_chart(market, symbol, period=None, *, mode="daily", timeout_seconds=12):
+    result = _fetch_portfolio_chart(market, symbol, period, mode=mode, timeout_seconds=timeout_seconds)
+    if str(market).upper() == "CN" and str(symbol).upper() == "204007.SS":
+        result.update(currency="%", unit="%", instrument_type="REPO")
+        result["note"] = "GC007 年化利率（%），不是本金价格或持仓收益率。" + result.get("note", "")
+    return result
+
+
+def _fetch_portfolio_chart(
     market: str, symbol: str, period: str | None = None, *, mode: str = "daily",
     timeout_seconds: int = 12,
 ) -> dict[str, Any]:

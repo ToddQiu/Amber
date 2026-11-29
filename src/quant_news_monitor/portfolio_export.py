@@ -28,7 +28,7 @@ WHITELIST_HEADERS = ["标的名称", "证券代码", "股票池状态", "个股�
 TRADE_HEADERS = ["交易编号", "组合名称", "账户名称", "交易日期", "交易时间", "证券代码", "标的名称", "交易类型",
     "交易价格", "交易数量", "交易资金", "税费", "资金变动", "实现盈亏", "建仓日期", "清仓日期", "持仓天数", "当期总收益率", "交易数量计算", "成本核算（中间值）"]
 QUOTE_HEADERS = ["市场", "原币", "报价时间（北京时间）", "报价来源", "报价状态", "交易时段", "报价说明", "来源链接"]
-ASSET_LABELS = {"stock": "股票", "fund": "基金", "etf": "ETF", "etn": "ETN", "leveraged_etf": "杠杆 ETF", "inverse_etf": "反向 ETF", "other": "其他"}
+ASSET_LABELS = {"stock": "股票", "fund": "基金", "etf": "ETF", "etn": "ETN", "reverse_repo": "国债逆回购", "leveraged_etf": "杠杆 ETF", "inverse_etf": "反向 ETF", "other": "其他"}
 STATUS_LABELS = {"live": "最新报价", "ready": "已采集", "closed": "休市报价", "delayed": "延迟报价", "stale": "历史缓存/待确认", "waiting": "等待报价", "error": "报价失败", "partial": "部分可用", "empty": "无持仓", "reference": "模板/手工参考价（非实时）", "missing": "缺失", "nav": "净值", "manual": "手动", "unavailable": "不可用"}
 SESSION_LABELS = {"pre": "盘前", "regular": "常规交易", "post": "盘后", "closed": "休市"}
 NUMBER = '#,##0.00;[Green]-#,##0.00;0.00'
@@ -140,10 +140,13 @@ def _sheet(workbook, title, headers, rows, *, freeze, table_name, widths, height
 
 def _quote_fields(row):
     status = row.get("quote_status") or "waiting"
+    note = row.get("quote_error") or row.get("source_note")
+    if row.get("price_kind") == "repo_principal":
+        note = "现价列为每份本金100元；市场年化利率：" + (f"{row['repo_rate_pct']:.3f}%" if row.get("repo_rate_pct") is not None else "待更新") + "；未计未确认利息。" + (note or "")
     return {"市场": row.get("market"), "原币": row.get("currency"), "报价时间（北京时间）": _time(row.get("quote_time")),
             "报价来源": row.get("quote_source"), "报价状态": STATUS_LABELS.get(status, status),
             "交易时段": SESSION_LABELS.get(row.get("quote_session") or row.get("market_session"), row.get("quote_session") or row.get("market_session")),
-            "报价说明": row.get("quote_error") or row.get("source_note"), "来源链接": row.get("source_url")}
+            "报价说明": note, "来源链接": row.get("source_url")}
 
 
 def _valuation(row):

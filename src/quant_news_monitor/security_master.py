@@ -17,6 +17,8 @@ _lock = threading.RLock()
 
 def normalize(market: str, symbol: str) -> tuple[str, str]:
     market, symbol = str(market).strip().upper(), str(symbol).strip().upper()
+    if market == "CN" and symbol in {"GC007", "204007"}:
+        symbol = "204007.SS"
     if market not in CURRENCIES:
         raise ValueError("请选择美股、港股、A股、韩股或中国基金")
     if market == "US" and not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,23}", symbol):
@@ -58,6 +60,8 @@ def cached_identity(market: str, symbol: str) -> dict | None:
         base = cached[1] if cached and time.monotonic() - cached[0] < 86400 else next((row for row in catalog() if row["market"] == market and row["symbol"] == symbol), {})
         profile = _profiles.get(key, {})
         result = {**base, **profile}
+        if market == "CN" and symbol in {"204007.SS", "518850.SS"}:
+            result.update({k: base[k] for k in ("asset_type", "investment_focus") if k in base})
         result['name'] = preferred_name(market, profile.get('name'), base.get('name'))
         return copy.deepcopy(result) if result.get('name') else None
 

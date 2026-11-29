@@ -890,6 +890,8 @@ def _position_whitelist_source(data: dict[str, Any], market: str, symbol: str,
 
 def _normalize_position_symbol(market: str, value: Any) -> str:
     symbol = str(value or "").strip().upper()
+    if market == "CN" and symbol in {"GC007", "204007"}:
+        return "204007.SS"
     if not symbol:
         raise ValueError("股票代码不能为空")
     if market == "FUND":

@@ -385,6 +385,12 @@ def build_portfolio_analysis(
         price = price if price is not None and price > 0 else None
         previous_close = previous_close if previous_close is not None and previous_close > 0 else None
         change_pct = _finite_number(quote.get("change_pct"))
+        is_repo = market == "CN" and symbol == "204007.SS"
+        repo_rate = price if is_repo else None
+        if is_repo:
+            # Exchange quotes are annualized rates, not prices of the principal.
+            price, previous_close, change_pct = 100.0, None, None
+            position["asset_type"] = "reverse_repo"
         fx_rate = fx_rates.get(currency)
         market_value = quantity * price if price is not None else None
         cost_value = quantity * average_cost
@@ -427,8 +433,9 @@ def build_portfolio_analysis(
                 "change_pct": change_pct,
                 "quote_time": quote.get("quote_time"),
                 "nav_date": quote.get("nav_date"),
-                "price_kind": quote.get("price_kind") or "market_quote",
-                "price_label": quote.get("price_label") or "最新价",
+                "price_kind": "repo_principal" if is_repo else quote.get("price_kind") or "market_quote",
+                "price_label": "每份本金" if is_repo else quote.get("price_label") or "最新价",
+                "repo_rate_pct": repo_rate,
                 "quote_source": quote.get("source") or market_snapshot.get("source"),
                 "quote_status": quote.get("status") or "waiting",
                 **{key: quote.get(key) for key in ("market_session", "quote_session", "session_periods", "regular_price", "regular_quote_time", "regular_previous_close", "extended_change_pct", "session_change_pct", "quote_error", "source_note")},
@@ -448,7 +455,7 @@ def build_portfolio_analysis(
                 "news_count": len(related_news),
                 "trump_score": round(trump_score, 4),
                 "signal_score": round(signal_score, 4),
-                "signal_available": trend_available or bool(related_news) or bool(trump_factor.get("post_count")) or trump_score != 0,
+                "signal_available": not is_repo and (trend_available or bool(related_news) or bool(trump_factor.get("post_count")) or trump_score != 0),
                 "weight_pct": None,
             }
         )
@@ -557,6 +564,9 @@ def build_portfolio_analysis(
 
 
 def _position_analysis(item: dict[str, Any]) -> dict[str, Any]:
+    if item.get("price_kind") == "repo_principal":
+        return {"action": "现金管理", "direction": "中性", "risk_level": "低",
+                "reason": "本金按每份100元计入市值；实际利息以成交及到期结算为准", "risks": []}
     signal = float(item.get("signal_score") or 0.0)
     pnl_pct = item.get("pnl_pct")
     weight = float(item.get("weight_pct") or 0.0)

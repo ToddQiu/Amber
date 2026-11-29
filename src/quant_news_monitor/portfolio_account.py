@@ -103,6 +103,8 @@ def apply_account(result, snapshot, account, *, now=None):
         row["valuation_current"] = bool(source_current
             and quote_usable(quote, now, fund=market == "FUND", market=market)
             and fx_current)
+        if row.get("price_kind") == "repo_principal":
+            row["valuation_current"] = fx_current
         daily_quote = quote
         row["daily_change_pct"] = row.get("change_pct")
         row["daily_previous_value_base"] = convert((amount(row.get("quantity")) or 0) * (amount(row.get("previous_close")) or 0), currency)

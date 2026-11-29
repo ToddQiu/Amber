@@ -1236,12 +1236,15 @@ function renderPortfolio(data) {
 
 function renderPortfolioPosition(item) {
   const isFund = item.market === "FUND";
+  const isRepo = item.asset_type === "reverse_repo";
+  const unit = isFund || isRepo || item.asset_type === "etf" ? "份" : "股";
+  const priceMarket = item.market === "CN" && item.asset_type === "etf" ? "FUND" : item.market;
   const baseCurrency = state.dashboard?.portfolio?.base_currency || "CNY";
   const row = el("article", "portfolio-position-row");
   row.classList.toggle("portfolio-position-compact", Boolean(window.PortfolioWorkspace));
   row.classList.toggle("fund-position", isFund);
   row.tabIndex = 0;
-  row.title = isFund ? `双击查看 ${item.name} 历史净值` : `双击查看 ${item.name} K 线`;
+  row.title = isRepo ? `双击查看 ${item.name} 年化利率走势` : isFund ? `双击查看 ${item.name} 历史净值` : `双击查看 ${item.name} K 线`;
   row.setAttribute("aria-label", `${item.name} 持仓，${row.title}`);
   row.addEventListener("dblclick", (event) => {
     if (event.target instanceof Element && event.target.closest("button, a, input, select, textarea, summary, details")) return;
@@ -1253,26 +1256,28 @@ function renderPortfolioPosition(item) {
   });
   const asset = el("div", "portfolio-asset");
   const assetTop = el("div", "portfolio-asset-heading");
-  assetTop.append(el("span", "market-badge", marketLabels[item.market] || item.market), el("strong", "", instrumentName(item)));
+  assetTop.append(el("span", "market-badge", isRepo ? "回购" : item.asset_type === "etf" ? "ETF" : marketLabels[item.market] || item.market), el("strong", "", instrumentName(item)));
   assetTop.title = instrumentLabel(item);
   const assetMeta = el("span", "portfolio-asset-meta", [item.symbol, item.holding_status || "已建仓", isFund ? item.fund_type : ""].filter(Boolean).join(" · "));
   assetMeta.title = assetMeta.textContent;
   const quoteLine = el("div", "portfolio-asset-quote");
   const hasQuote = isFund || ["live", "closed", "break"].includes(item.quote_status);
-  const quoteLink = el("a", "portfolio-quote-link", hasQuote ? formatPortfolioUnitPrice(item.price, item.currency, item.market) : "实时源缺失");
+  const quoteLink = el("a", "portfolio-quote-link", hasQuote ? formatPortfolioUnitPrice(item.price, item.currency, priceMarket) : "实时源缺失");
   quoteLink.href = item.source_url;
   quoteLink.target = "_blank";
   quoteLink.rel = "noopener noreferrer";
   quoteLink.title = isFund ? `${item.price_label || "已确认净值"} · ${item.quote_source || "基金数据源"}` : `打开 ${item.name} 行情页`;
+  if (isRepo) quoteLink.textContent = hasQuote && item.repo_rate_pct != null ? `年化利率 ${Number(item.repo_rate_pct).toFixed(3)}%` : "年化利率待更新";
   const quoteCaption = isFund
     ? `${signedPercent(item.change_pct)} · ${item.nav_date ? item.nav_date.slice(5) : "等待净值"}`
     : hasQuote ? signedPercent(item.change_pct) : "";
-  quoteLine.append(quoteLink, el("span", scoreClass(item.change_pct), quoteCaption));
+  quoteLine.append(quoteLink, el("span", scoreClass(item.change_pct), isRepo ? "" : quoteCaption));
   asset.append(assetTop, instrumentBriefNode(item, true), assetMeta, quoteLine);
   const classification = portfolioClassification(item);
   const classificationLine = el('small', 'portfolio-classification-label', `${classification.strategy} · ${classification.industry}`);
   classificationLine.title = `策略：${classification.strategy}；行业：${classification.industry}`;
   asset.append(classificationLine);
+  if (isRepo) asset.append(el("small", "portfolio-session-note", `本金计价 · 利息以实际结算为准${item.quote_time ? ' · ' + formatDate(item.quote_time, true) : ''}`));
   if(item.market === "US") {
     const sessionLine=el("small","portfolio-session-note",`${item.price_label || "最新价"} · ${item.quote_time ? formatDate(item.quote_time,true) : "等待报价"}`);
     sessionLine.title=[item.source_note,item.quote_error].filter(Boolean).join(" · ");
@@ -1284,7 +1289,7 @@ function renderPortfolioPosition(item) {
   const quantity = portfolioStat(
     "portfolio-quantity",
     isFund ? "持有份额" : "持仓数量",
-    `${formatPositionQuantity(item.quantity)} ${isFund ? "份" : "股"}`,
+    `${formatPositionQuantity(item.quantity)} ${unit}`,
     window.PortfolioWorkspace ? '' : `均价 ${formatPortfolioUnitPrice(item.average_cost, item.currency, item.market)}`,
   );
   const displayBaseCost = item.cost_display_currency === baseCurrency;
@@ -1293,8 +1298,8 @@ function renderPortfolioPosition(item) {
     ? (Number.isFinite(item.cost_value_base) && item.quantity > 0 ? item.cost_value_base / item.quantity : null)
     : item.average_cost;
   const cost = portfolioStat('portfolio-unit-cost', displayBaseCost && item.currency !== baseCurrency ? '折算成本价' : '成本价',
-    formatPortfolioUnitPrice(unitCost, costCurrency, item.market), '');
-  cost.title = `每${isFund ? '份' : '股'}持仓成本 · ${costCurrency}`;
+    formatPortfolioUnitPrice(unitCost, costCurrency, priceMarket), '');
+  cost.title = `每${unit}持仓成本 · ${costCurrency}`;
   if (displayBaseCost && item.currency !== baseCurrency) cost.title += `；原币账面成本 ${formatPortfolioUnitPrice(item.average_cost, item.currency, item.market)}`;
   const value = portfolioStat(
     "portfolio-value",
@@ -1317,7 +1322,7 @@ function renderPortfolioPosition(item) {
   const pnlTone = pnlValue > 0 ? "positive" : pnlValue < 0 ? "negative" : "";
   const pnl = portfolioStat(
     "portfolio-pnl",
-    "浮动盈亏",
+    isRepo ? "本金盈亏" : "浮动盈亏",
     formatPortfolioMoney(item.pnl_base, baseCurrency, true),
     pnlPercent(item.pnl_pct),
     pnlTone,
@@ -1401,7 +1406,7 @@ function renderPortfolioPosition(item) {
     const direction = signal.querySelector('strong');
     direction.textContent = analysis.direction || '中性';
     direction.classList.add('pw-quote-direction');
-    quoteLine.append(direction);
+    if (!isRepo) quoteLine.append(direction);
     const reason = signal.querySelector('span');
     reason.textContent = reason.textContent.replace(/当日\s*[+−-]?\d+(?:\.\d+)?%[，,。]?\s*/g, '').trim();
     const signalTone = text => {
@@ -1426,7 +1431,7 @@ function renderPortfolioPosition(item) {
       el('span', signalTone(scoreText), scoreText)
     );
     assetTop.append(assetMeta);
-    asset.append(signalSummary, signal);
+    if (!isRepo) asset.append(signalSummary, signal);
     row.append(asset, window.PortfolioWorkspace.render(item, {quantity, cost, value, daily, pnl, weight}), actions);
   } else row.append(asset, quantity, value, daily, pnl, weight, actions, signal);
   return row;
@@ -4125,6 +4130,7 @@ function setPositionAction(action) {
   document.getElementById("position-adjust-note").textContent = action === "buy"
     ? "加仓按成交金额加本次费用重新计算平均成本，买入费用不会在卖出时重复扣除。"
     : `减仓不改变剩余${isFund ? "份额" : "持仓"}均价；卖完会清仓，成交及扣费后的已实现盈亏永久保留。删除持仓记录不等于卖出。`;
+  if (form.dataset.assetType === "reverse_repo") document.getElementById("position-adjust-note").textContent += " 逆回购请填写每份实际收付金额（本金100元），不要填写年化利率；利息以实际结算为准。";
 }
 
 function positionRationale(form, action) {
@@ -4184,6 +4190,7 @@ function openPositionAdjust(item, action) {
   form.elements.market.value = item.market;
   form.elements.symbol.value = item.symbol;
   form.dataset.quantity = item.quantity;
+  form.dataset.assetType = item.asset_type || "stock";
   form.dataset.portfolioId = portfolioContext.id;
   form.dataset.saving = "";
   form.elements.request_id.value = window.crypto?.randomUUID?.() || `trade-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -4194,9 +4201,11 @@ function openPositionAdjust(item, action) {
   form.elements.cost_fees_confirmed.checked = false;
   document.getElementById("position-trade-fee-label").textContent = `本次交易费用合计（${item.currency}）`;
   const priceDigits = item.market === "FUND" ? 4 : item.currency === "KRW" ? 0 : 2;
-  form.elements.execution_price.value = Number(item.price || item.average_cost || 0).toFixed(priceDigits);
+  form.elements.execution_price.value = Number(item.price || item.average_cost || 0).toFixed(item.asset_type === "etf" ? 4 : priceDigits);
+  form.elements.execution_price.title = item.asset_type === "reverse_repo" ? "填写每份实际收付金额（本金100元），不要填写年化利率；利息按实际结算填入" : "成交价格";
+  form.elements.execution_price.closest('label').querySelector('span').textContent = item.asset_type === "reverse_repo" ? "每份收付金额（本金100元）" : "成交价格";
   form.elements.quantity.max = action === "sell" ? String(item.quantity) : "";
-  document.getElementById("position-adjust-title").textContent = `${item.name} · ${formatPositionQuantity(item.quantity)} ${item.market === "FUND" ? "份" : "股"}`;
+  document.getElementById("position-adjust-title").textContent = `${item.name} · ${formatPositionQuantity(item.quantity)} ${item.market === "FUND" || ["etf", "reverse_repo"].includes(item.asset_type) ? "份" : "股"}`;
   const whitelist = item.whitelist_source || positionWhitelistItem(item.market, item.symbol);
   form.elements.entry_analysis.value = item.plan?.entry_analysis ?? whitelist?.analysis ?? "";
   form.elements.buy_reason.value = item.plan?.buy_reason ?? whitelist?.reason ?? "";
