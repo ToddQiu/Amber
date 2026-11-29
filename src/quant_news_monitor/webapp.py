@@ -1727,9 +1727,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/movements/investigation":
             query = parse_qs(parsed.query)
             try:
-                self._send_json(self.server.app_state.movement_investigation.snapshot(
-                    (query.get("market") or [""])[0], (query.get("symbol") or [""])[0],
-                    (query.get("movement_signature") or [""])[0]))
+                investigation = self.server.app_state.movement_investigation
+                market, symbol = (query.get("market") or [""])[0], (query.get("symbol") or [""])[0]
+                if query.get("automatic") == ["1"]:
+                    self._send_json(investigation.ensure(market, symbol, force=query.get("force") == ["1"]))
+                else:
+                    self._send_json(investigation.snapshot(
+                        market, symbol, (query.get("movement_signature") or [""])[0]))
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return

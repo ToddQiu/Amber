@@ -13,6 +13,7 @@ from .config import load_config
 from .instrument_analysis import _error_message
 from .market_scanner import _classify_event, _looks_like_article
 from .models import WatchItem, iso_utc, utc_now
+from .movement_assessment import VERSION as AUTOMATIC_VERSION, automatic_assessment, collect_market_context
 from .movement_reason import company_search_name
 from .portfolio_book import all_positions
 from .security_master import normalize
@@ -139,31 +140,37 @@ def _has_event_detail(row):
     return _classify_event(f"{row.get('title', '')} {excerpt}".casefold()) != 'other'
 
 
-def collect_evidence(config, movement, now):
+def collect_evidence(config, movement, now, *, audit=None):
     market, symbol = normalize(movement['market'], movement['symbol'])
     name = _text(movement.get('name'), 160) or symbol
     watch = WatchItem(market, symbol, name, f'{name} {symbol}', (company_search_name(name),))
     detected = _time(movement['detected_at'])
     records = []
-    for enabled, provider in ((config.sources.bing_news_rss, BingNewsRssSource),
-                              (config.sources.google_news_rss, GoogleNewsRssSource),
-                              (config.sources.yahoo_finance_rss, YahooFinanceRssSource)):
+    for enabled, provider, provider_name in ((config.sources.bing_news_rss, BingNewsRssSource, 'Bing News'),
+                              (config.sources.google_news_rss, GoogleNewsRssSource, 'Google News'),
+                              (config.sources.yahoo_finance_rss, YahooFinanceRssSource, 'Yahoo Finance')):
         if not enabled:
             continue
+        entry = {'source': provider_name, 'status': 'ok', 'received': 0, 'accepted': 0}
+        if audit is not None:
+            audit.append(entry)
         try:
             items = provider(timeout_seconds=6, cache_seconds=0).collect((watch,), 8)
         except (OSError, RuntimeError, ValueError):
+            entry['status'] = 'error'
             continue
+        entry['received'] = len(items)
         for item in items:
             if (not item.title or not _url(item.url) or not now - timedelta(hours=72) <= item.published_at <= now
                     or not matches_stock(f'{item.title} {item.summary}', watch) or not _news_page(item.url, item.title)):
                 continue
+            entry['accepted'] += 1
             excerpt = _excerpt(item.summary, item.title, item.source)
             records.append({'title': _text(item.title, 400), 'excerpt': excerpt,
                             'url': _url(item.url), 'source': _text(item.source, 120),
                             'published_at': iso_utc(item.published_at),
                             'scope': 'title_summary' if excerpt else 'title_only'})
-        if records:
+        if any(_has_event_detail(row) and _time(row['published_at']) <= detected for row in records):
             break
     # A previously collected article remains attributable even when the feed is unavailable.
     published = _time(movement.get('evidence_published_at'))
@@ -352,6 +359,59 @@ class MovementInvestigation:
             if result['status'] == 'running':
                 self.executor.submit(self._run, signature, deepcopy(movement), config)
             return deepcopy(result)
+
+    def ensure(self, market, symbol, *, force=False):
+        """Return concrete calculations immediately, then check public sources.
+
+        Automatic records have their own signature so opening a row cannot
+        trigger, replace or reuse a paid-model job. Polling uses snapshot as usual.
+        """
+        base_signature, movement, result = self._identity(market, symbol)
+        signature = hashlib.sha256(f'{base_signature}:automatic:{AUTOMATIC_VERSION}'.encode()).hexdigest()[:24]
+        result['movement_signature'] = signature
+        with self.lock:
+            cached = self.cache.get(signature)
+            if cached and (cached['status'] == 'running' or not force):
+                return deepcopy(cached)
+            result.update(status='running', analysis=automatic_assessment(movement))
+            if self.closing or len(self.pending) >= MAX_PENDING:
+                # Keep the useful calculations without pretending remote checks
+                # have finished; a later ensure can retry because this is uncached.
+                result.update(status='ready', error='公开证据核对暂在排队，已有测算可用，稍后重试。')
+                return result
+            config = load_config(self.app.config_path)
+            self.pending.add(signature)
+            self.cache[signature] = result
+            for old in list(self.cache):
+                if len(self.cache) <= MAX_CACHE:
+                    break
+                if old not in self.pending:
+                    self.cache.pop(old)
+            self.executor.submit(self._run_automatic, signature, deepcopy(movement), config)
+            return deepcopy(result)
+
+    def _run_automatic(self, signature, movement, config):
+        now = utc_now()
+        audit, sources = [], []
+        try:
+            sources = collect_evidence(config, movement, now, audit=audit)
+        except Exception:
+            # A failed provider must not erase calculations or disclose raw errors.
+            audit.append({'source': '新闻检索', 'status': 'error'})
+        try:
+            context = collect_market_context(movement, now=now)
+        except Exception:
+            context = {'pending': False, 'quote_attempt': '公开报价交叉核对',
+                       'benchmark_attempt': '公开市场指数'}
+        context['news_audit'] = audit
+        try:
+            analysis = automatic_assessment(movement, news=sources, context=context, now=now)
+        except Exception:
+            analysis = automatic_assessment(movement, context={'pending': False, 'news_audit': audit}, now=now)
+        with self.lock:
+            self.pending.discard(signature)
+            if signature in self.cache:
+                self.cache[signature].update(status='ready', analysis=analysis, error=None)
 
     def _run(self, signature, movement, config):
         try:
