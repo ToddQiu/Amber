@@ -4,8 +4,8 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../src/quant_news_monitor/ui/movement_investigation.js'),'utf8');
-function setup(responses=[]) {
-  const roots=[],requests=[],timers=[];
+function setup(responses=[],useObserver=false) {
+  const roots=[],requests=[],timers=[],observations=new Set();let intersect;
   class Element {
     constructor(tag,cls='',text=''){this.tag=tag;this.className=cls;this.text=text;this.children=[];this.dataset={};this.handlers={};this.classList={toggle(){}};}
     append(...nodes){this.children.push(...nodes);}
@@ -15,13 +15,15 @@ function setup(responses=[]) {
     querySelector(selector){return this.querySelectorAll(selector)[0];}
     querySelectorAll(selector){return this.children.flatMap(child=>child instanceof Element?[...(child.className.split(' ').includes(selector.slice(1))?[child]:[]),...child.querySelectorAll(selector)]:[]);}
   }
-  const context=vm.createContext({window:{setTimeout:fn=>timers.push(fn)},
+  const window={setTimeout:fn=>timers.push(fn)};
+  if(useObserver)window.IntersectionObserver=class {constructor(fn){intersect=fn;}observe(node){observations.add(node);}unobserve(node){observations.delete(node);}};
+  const context=vm.createContext({window,
     el:(tag,cls,text)=>new Element(tag,cls,text),formatDate:x=>x,
     document:{createTextNode:text=>text,querySelectorAll:s=>roots.flatMap(r=>r.querySelectorAll(s))},
     api:async(url,options)=>{requests.push({url,options});const r=responses.shift();if(r instanceof Error)throw r;return r;}});
   vm.runInContext(source,context);
   const module=context.window.MovementInvestigation;
-  return {module,requests,timers,append:item=>{const root=new Element('div');roots.push(root);module.append(root,item);return root;}};
+  return {module,requests,timers,observations,intersect:node=>intersect([{target:node,isIntersecting:true}]),append:item=>{const root=new Element('div');roots.push(root);module.append(root,item);return root;}};
 }
 const item={market:'US',symbol:'XLAB',name:'Exasale Labs Holdings Inc.',price:2.13,change_pct:104.47,relative_volume:26.9,detected_at:'2026-11-12T19:20:00+00:00'};
 const result=(status,extra={})=>({market:item.market,symbol:item.symbol,movement:{...item},status,...extra});
@@ -88,4 +90,14 @@ test('automatic network work is bounded to two concurrent targets',async()=>{
   const ctx=setup(responses);ctx.append(item);ctx.append({...item,symbol:'SECOND'});ctx.append({...item,symbol:'THIRD'});await flush();
   assert.equal(ctx.requests.length,2);ctx.timers.shift()();await flush();
   assert.equal(ctx.requests.length,4);assert.match(ctx.requests[3].url,/symbol=THIRD/);
+});
+test('batched detached rows remain observed after their fragment is attached',async()=>{
+  const ctx=setup([result('ready',{analysis:{method:'automatic',conclusion:'核对完成',calculations:[],checks:[],sources:[]}})],true);
+  const first=ctx.append(item), second=ctx.append({...item,symbol:'SECOND'});
+  // The table attaches its DocumentFragment only after building every row.
+  for(const root of [first,second])for(const node of root.querySelectorAll('.movement-investigation'))node.isConnected=true;
+  await flush();assert.equal(ctx.observations.size,2);assert.equal(ctx.requests.length,0);
+  ctx.intersect(first.querySelector('.movement-investigation'));await flush();
+  assert.equal(ctx.requests.length,1);assert.match(ctx.requests[0].url,/automatic=1/);
+  assert.equal(first.querySelector('.mi-local').hidden,true);
 });

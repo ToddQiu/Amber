@@ -141,6 +141,7 @@
   }
 
   const observed = new Set();
+  let cleanupScheduled = false;
   const observer = typeof window.IntersectionObserver === "function" ? new window.IntersectionObserver(entries => {
     entries.forEach(entry => {
       if (entry.isIntersecting) {
@@ -174,8 +175,16 @@
     parent.append(node);
     paint(node, item, jobs.get(node.dataset.target));
     if (observer) {
-      for (const old of observed) if (!old.isConnected) { observer.unobserve(old); observed.delete(old); }
       observed.add(node); observer.observe(node);
+      // Rows are assembled in a detached DocumentFragment. Prune only after the
+      // synchronous render has attached the whole batch to the document.
+      if (!cleanupScheduled) {
+        cleanupScheduled = true;
+        Promise.resolve().then(() => {
+          cleanupScheduled = false;
+          for (const old of observed) if (!old.isConnected) { observer.unobserve(old); observed.delete(old); }
+        });
+      }
     } else queueAutomatic(item);
   }
 
