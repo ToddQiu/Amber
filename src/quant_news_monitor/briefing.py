@@ -353,7 +353,7 @@ class BriefingMonitor:
         report_id = str(record["id"])
         if record["market"] not in REPORT_MARKETS or record["kind"] not in {"morning", "close"} or not report_id or any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in report_id):
             raise ValueError("报告标识无效，无法导出 PDF")
-        filename = f"STock-{record['market']}-{day.isoformat()}-{record['kind']}-{report_id}-digest-v2.pdf"
+        filename = f"STock-{record['market']}-{day.isoformat()}-{record['kind']}-{report_id}-digest-v3.pdf"
         return self.path.parent / "reports" / f"{day.year:04d}" / f"{day.month:02d}" / filename
 
     def _pdf_metadata(self, record, row):

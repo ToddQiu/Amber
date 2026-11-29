@@ -30,13 +30,25 @@
     }
     return list;
   }
-  function items(title,rows,cls=''){
+  function items(title,rows,cls='',showDetail=true){
     const section=node('section','briefing-digest-items '+cls);
     if(title)section.append(node('h4','briefing-digest-section-title',title));
     for(const row of rows || []){
       const item=node('article','briefing-digest-item'),heading=node('h4');heading.append(link(row.title,row.url));item.append(heading);
-      if(row.detail)item.append(node('p','',row.detail));
+      if(showDetail&&row.detail)item.append(node('p','',row.detail));
       if(row.meta)item.append(node('small','briefing-report-source',row.meta));section.append(item);
+    }
+    return section;
+  }
+  function reasoning(rows){
+    const section=node('section','briefing-digest-reasoning');
+    for(const row of rows || []){
+      const card=node('article','briefing-digest-reason'),heading=node('h4');
+      heading.append(node('span','briefing-digest-reason-label','观察 '),link(row.title,row.url));card.append(heading);
+      for(const [label,key] of [['反推','inference'],['其他解释','alternative'],['验证','validation']]){
+        if(row[key]){const line=node('p');line.append(node('strong','briefing-digest-reason-label',label+' '),node('span','',row[key]));card.append(line);}
+      }
+      if(row.meta)card.append(node('small','briefing-report-source',row.meta));section.append(card);
     }
     return section;
   }
@@ -46,6 +58,7 @@
     if(digest.market_note)section.append(node('p','briefing-report-source',digest.market_note));
     if(digest.assets?.length)section.append(quotes(digest.assets,'briefing-digest-preview-assets'));
     if(digest.headline)section.append(node('p','briefing-digest-headline',digest.headline));
+    if(digest.reasoning?.length){section.append(node('h3','','行情反推'),reasoning(digest.reasoning.slice(0,2)));}
     if(digest.events?.length)section.append(items('关键驱动',digest.events.slice(0,3)));
     section.append(metricRows(digest.metrics));return section;
   }
@@ -81,21 +94,34 @@
     if(digest.assets?.length){right.append(node('h4','briefing-digest-section-title','跨资产'),quotes(digest.assets));}
     right.append(metricRows(digest.metrics));market.append(left,right);
     page(digest.market_title || (digest.kind==='morning'?'隔夜行情':'今日行情'),market);
-    const focusCount=(digest.watchpoints?.length || 0)+(digest.portfolios?.length || 0)+(digest.sectors?.length || 0);
-    const separateFocus=focusCount>6,focusTitle=digest.kind==='morning'?'今日关注':'下一交易日关注';
-    const events=items(focusCount&&!separateFocus?'关键驱动':'',digest.events,'briefing-digest-events');
+    const hasReasoning=Boolean(digest.reasoning?.length);
+    const focusCount=(digest.watchpoints?.length || 0)+(digest.portfolios?.length || 0)+(digest.sectors?.length || 0)+(digest.reviews?.length || 0);
+    const inlineSectors=hasReasoning&&digest.reasoning.length<=2&&Boolean(digest.sectors?.length)&&focusCount-digest.sectors.length<=2;
+    const separateFocus=focusCount>(hasReasoning?2:6)&&!inlineSectors,focusTitle=digest.kind==='morning'?'今日关注':'下一交易日关注';
+    const events=items(hasReasoning?'关键事件':focusCount&&!separateFocus?'关键驱动':'',digest.events,'briefing-digest-events',!hasReasoning);
     if(!digest.events?.length)events.append(node('p','quiet-note','本期没有已核实的重要新事件。'));
-    if(focusCount&&!separateFocus){
+    const appendFocus=container=>{
+      if(digest.watchpoints?.length)container.append(items(focusTitle,digest.watchpoints));
+      if(digest.portfolios?.length)container.append(items('组合表现',digest.portfolios));
+      if(digest.sectors?.length&&!inlineSectors)container.append(items('行业强弱',digest.sectors));
+      if(digest.reviews?.length)container.append(items('历史反推验证',digest.reviews));
+    };
+    if(hasReasoning){
+      const combined=node('div','briefing-digest-combined briefing-digest-with-reasoning'),related=node('aside','briefing-digest-sidebar'),analysis=node('section');
+      analysis.append(reasoning(digest.reasoning));
+      if(inlineSectors)analysis.append(items('行业强弱',digest.sectors,'briefing-digest-inline-sectors'));
+      related.append(events);if(focusCount&&!separateFocus)appendFocus(related);
+      combined.append(analysis,related);page('行情反推与关键事件',combined);
+    }else if(focusCount&&!separateFocus){
       const combined=node('div','briefing-digest-combined'),related=node('aside','briefing-digest-sidebar');
-      if(digest.watchpoints?.length)related.append(items(focusTitle,digest.watchpoints));
-      if(digest.portfolios?.length)related.append(items('组合表现',digest.portfolios));
-      if(digest.sectors?.length)related.append(items('行业强弱',digest.sectors));
+      appendFocus(related);
       combined.append(events,related);page('关键驱动与关注',combined);
     }else page('关键驱动',events);
     if(separateFocus){
       const focus=node('div','briefing-digest-focus'),left=node('div'),right=node('div');
       if(digest.watchpoints?.length)left.append(items('关注事项',digest.watchpoints));
       else if(digest.sectors?.length)left.append(items('行业强弱',digest.sectors));
+      if(digest.reviews?.length)left.append(items('历史反推验证',digest.reviews));
       if(digest.portfolios?.length)right.append(items('组合表现',digest.portfolios));
       if(digest.watchpoints?.length&&digest.sectors?.length)right.append(items('行业强弱',digest.sectors));
       if(left.children.length)focus.append(left);if(right.children.length)focus.append(right);

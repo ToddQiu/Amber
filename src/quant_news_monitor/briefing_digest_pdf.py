@@ -19,8 +19,12 @@ def render_digest_pdf(record, destination, fonts, text):
     canvas = Canvas(str(destination), pagesize=PAGE_SIZE)
     canvas.setTitle(digest['title'])
     canvas.setAuthor('STock')
-    focus_count = sum(len(digest[key]) for key in ('watchpoints', 'portfolios', 'sectors'))
-    separate_focus = focus_count > 6
+    reasoning = digest.get('reasoning') or []
+    focus_keys = ('watchpoints', 'portfolios', 'sectors', 'reviews')
+    focus_count = sum(len(digest.get(key) or []) for key in focus_keys)
+    inline_sectors = (0 < len(reasoning) <= 2 and bool(digest['sectors'])
+                      and focus_count - len(digest['sectors']) <= 2)
+    separate_focus = focus_count > (2 if reasoning else 6) and not inline_sectors
     total = 3 if separate_focus else 2
 
     def write(value, x, top, width, *, size=13, lines=2, color=INK, url=None):
@@ -120,12 +124,41 @@ def render_digest_pdf(record, destination, fonts, text):
     canvas.showPage()
 
     combined = bool(focus_count) and not separate_focus
-    header(('隔夜驱动与今日关注' if digest['kind']=='morning' else '今日驱动与后续关注') if combined
+    header('关键驱动与反推' if reasoning else ('隔夜驱动与今日关注' if digest['kind']=='morning' else '今日驱动与后续关注') if combined
            else ('隔夜关键驱动' if digest['kind']=='morning' else '今日关键驱动'), 2)
     event_width = 550 if combined else 845
-    if not digest['events']:
+    if reasoning:
+        for i, item in enumerate(reasoning[:3]):
+            top = 82+i*140
+            used = write(item['title'], 32, top, 574, size=12, lines=2, url=item.get('url'))
+            for label, key, size, lines in [('反推', 'inference', 11, 3),
+                                           ('其他解释', 'alternative', 10, 2),
+                                           ('验证', 'validation', 10, 2)]:
+                if item.get(key):
+                    used += write(f'{label}｜{item[key]}', 32, top+used+1, 574,
+                                  size=size, lines=lines) + 1
+            write(item.get('meta'), 32, top+used+1, 574, size=7.5, lines=1, color=MUTED)
+            rule(top+139, 32, 574)
+        if inline_sectors:
+            top = 82+len(reasoning)*140
+            rect(32, top, 574, 21, PALE)
+            write('行业强弱', 40, top+2, 558, size=12, lines=1, color=BLUE)
+            for i, item in enumerate(digest['sectors']):
+                x, row_top = 40+(i%2)*291, top+25+(i//2)*55
+                write(item['title'], x, row_top, 267, size=11, lines=1, url=item.get('url'))
+                write(item['detail'], x, row_top+15, 267, size=10.5, lines=1)
+                write(item['meta'], x, row_top+30, 267, size=7.5, lines=2, color=MUTED)
+        rect(630, 87, 298, 22, PALE)
+        write('关键事件', 638, 90, 282, size=12, lines=1, color=BLUE)
+        for i, item in enumerate(digest['events'][:5]):
+            top = 116+i*46
+            height = write(item['title'], 638, top, 282, size=11, lines=2, url=item.get('url'))
+            write(item['meta'], 638, top+height+1, 282, size=8, lines=1, color=MUTED)
+        if not digest['events']:
+            write('本期无符合时间窗口的重大事件。', 638, 116, 282, size=11, lines=2, color=MUTED)
+    elif not digest['events']:
         write('本期没有筛选到符合时间窗口的重大事件。', 32, 110, 896, size=15)
-    for i, item in enumerate(digest['events'][:5]):
+    for i, item in enumerate([] if reasoning else digest['events'][:5]):
         top = 87+i*82
         write(f'{i+1:02d}', 32, top+1, 30, size=18, lines=1, color=BLUE)
         height = write(item['title'], 75, top, event_width, size=14, lines=2, url=item.get('url'))
@@ -135,45 +168,43 @@ def render_digest_pdf(record, destination, fonts, text):
         write(item['meta'], 75, top+height+detail_height+3, event_width, size=9, lines=1, color=MUTED)
         rule(top+80, 75, event_width)
     if combined:
-        top = 87
+        top = 350 if reasoning else 87
+        x, width = (630, 298) if reasoning else (650, 278)
         for label, key in [('今日关注' if digest['kind']=='morning' else '后续关注', 'watchpoints'),
-                           ('组合表现', 'portfolios'), ('行业强弱', 'sectors')]:
-            rows = digest[key]
-            if not rows:
+                           ('组合表现', 'portfolios'), ('行业强弱', 'sectors'), ('反推复核', 'reviews')]:
+            rows = digest.get(key) or []
+            if not rows or (inline_sectors and key == 'sectors'):
                 continue
-            rect(650, top, 278, 22, PALE)
-            write(label, 658, top+3, 262, size=12, lines=1, color=BLUE)
-            top += 26
+            rect(x, top, width, 20, PALE)
+            write(label, x+8, top+2, width-16, size=11, lines=1, color=BLUE)
+            top += 23
             for item in rows:
-                write(item['title'], 658, top, 262, size=12, lines=1, url=item.get('url'))
-                write(item['detail'], 658, top+17, 262, size=11, lines=1)
-                write(item['meta'], 658, top+33, 262, size=8, lines=1, color=MUTED)
-                top += 52
+                write(item['title'], x+8, top, width-16, size=11, lines=1, url=item.get('url'))
+                write(item['detail'], x+8, top+15, width-16, size=10.5, lines=1)
+                write(item['meta'], x+8, top+30, width-16, size=8, lines=1, color=MUTED)
+                top += 48
     canvas.showPage()
 
     if separate_focus:
         header('今日关注' if digest['kind']=='morning' else '下一交易日关注', 3)
-        write('关注事项', 32, 87, 430, size=16, lines=1, color=BLUE)
-        for i, item in enumerate(digest['watchpoints'][:4]):
-            top=118+i*93
-            height=write(item['title'], 32, top, 426, size=14, lines=2, url=item.get('url'))
-            write(item['detail'], 32, top+height+3, 426, size=12, lines=2)
-            write(item['meta'], 32, top+74, 426, size=9, lines=1, color=MUTED)
-            rule(top+88, 32, 426)
-        if not digest['watchpoints']:
-            write('本期暂无明确的后续日程或验证条件。', 32, 118, 426, size=13, color=MUTED)
-        top=87
-        for label, key in [('组合表现', 'portfolios'), ('行业强弱', 'sectors')]:
-            rows=digest[key]
-            if not rows:
-                continue
-            write(label, 492, top, 436, size=16, lines=1, color=BLUE)
-            top+=30
-            for item in rows:
-                height=write(item['title'], 492, top, 436, size=13, lines=1, url=item.get('url'))
-                write(item['detail'], 492, top+height+2, 436, size=12, lines=1)
-                write(item['meta'], 492, top+36, 436, size=8, lines=1, color=MUTED)
-                top+=54
-            top+=6
+        left_groups = [('关注事项', 'watchpoints'), ('反推复核', 'reviews')]
+        right_groups = [('组合表现', 'portfolios'), ('行业强弱', 'sectors')]
+        if not any(digest.get(key) for _, key in left_groups):
+            left_groups = [('行业强弱', 'sectors')]
+            right_groups = [('组合表现', 'portfolios')]
+        for x, groups in [(32, left_groups), (492, right_groups)]:
+            top=87
+            for label, key in groups:
+                rows=digest.get(key) or []
+                if not rows:
+                    continue
+                rect(x, top, 436, 21, PALE)
+                write(label, x+8, top+2, 420, size=12, lines=1, color=BLUE)
+                top+=24
+                for item in rows:
+                    write(item['title'], x+8, top, 420, size=12, lines=1, url=item.get('url'))
+                    write(item['detail'], x+8, top+17, 420, size=11, lines=2)
+                    write(item['meta'], x+8, top+46, 420, size=8, lines=1, color=MUTED)
+                    top+=60
         canvas.showPage()
     canvas.save()

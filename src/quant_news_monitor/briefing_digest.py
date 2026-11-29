@@ -247,6 +247,135 @@ def _sectors(report, order):
     return result[:4]
 
 
+_CAUSAL_LIMIT = re.compile(r"不能|不代表|不等于|无法|缺少|尚无|晚于|未确认|待确认|不足|未能|并非|不证明")
+
+
+def _reason_text(value, limit):
+    """Keep causal caveats even when a long frozen explanation needs shortening."""
+    text = re.sub(r"\s+", " ", unescape(str(value or ""))).strip()
+    text = re.sub(r"</?[A-Za-z][^>]*>|[\[【][QNE]\d+[\]】]", "", text).strip()
+    if len(text) <= limit:
+        return text
+    clauses = [piece.strip() for piece in re.split(r"(?<=[。；！？])|(?<=[.!?])\s+", text) if piece.strip()]
+    protected = [piece for piece in clauses if _CAUSAL_LIMIT.search(piece)]
+    # A late/absent observation must not disappear while a causal assertion remains.
+    ordered = protected + [piece for piece in clauses if piece not in protected]
+    selected = []
+    for piece in ordered:
+        remaining = limit - sum(len(x) for x in selected) - len(selected)
+        if len(piece) <= remaining:
+            selected.append(piece)
+        elif not selected:
+            fragments = [part.strip() for part in re.split(r"(?<=[，,；;])", piece) if part.strip()]
+            caveats = [part for part in fragments if _CAUSAL_LIMIT.search(part)]
+            relevant = caveats + [part for part in fragments if part not in caveats]
+            for part in relevant:
+                space = limit - sum(len(x) for x in selected) - len(selected)
+                if len(part) <= space:
+                    selected.append(part)
+            if not selected:
+                match = _CAUSAL_LIMIT.search(piece)
+                start = max(0, match.start() - 12) if match and match.start() >= limit else 0
+                selected.append(("…" if start else "") + piece[start:start + limit - 2] + "…")
+    return " ".join(selected)[:limit]
+
+
+def _reasoning(report, end):
+    narrative = report.get("narrative") or {}
+    evidence = {row.get("id"): row for row in narrative.get("evidence") or []}
+    source_rows = {row.get("url") or row.get("source_url"): row
+                   for row in [*(report.get("news") or []), *(report.get("quotes") or [])]}
+
+    def rank(row):
+        mechanism = str(row.get("mechanism") or "")
+        specific = bool(mechanism) and not GENERIC.search(mechanism)
+        quotes = [evidence[ref] for ref in row.get("supporting_refs") or [] if ref in evidence and evidence[ref].get("kind") == "quote"]
+        observed = any((_time(q.get("as_of")) is not None) and (end is None or _time(q["as_of"]) <= end)
+                       and (_number(q.get("change_pct")) is not None or _number(q.get("price")) is not None) for q in quotes)
+        return specific, observed
+
+    result, seen = [], set()
+    for row in sorted(narrative.get("reasoning") or [], key=rank, reverse=True):
+        raw_title = str(row.get("phenomenon") or row.get("hypothesis") or "")
+        if not raw_title or LIFESTYLE.search(raw_title) or re.search(r"【视频】.{0,80}(?:真的|体验|试驾)", raw_title):
+            continue
+        title = _reason_text(raw_title.removeprefix("来源报道："), 100)
+        if title in seen:
+            continue
+        hypothesis = _reason_text(row.get("hypothesis"), 170)
+        mechanism = _reason_text(row.get("mechanism"), 170)
+        if hypothesis and mechanism and mechanism != hypothesis:
+            combined = hypothesis + " " + mechanism
+            if len(combined) > 170:
+                combined = _reason_text(row.get("hypothesis"), 100) + " " + _reason_text(row.get("mechanism"), 69)
+        else:
+            combined = hypothesis or mechanism
+        if not combined:
+            continue
+        supporting = list(dict.fromkeys(str(ref) for ref in row.get("supporting_refs") or []))
+        contrary = list(dict.fromkeys(str(ref) for ref in row.get("contrary_refs") or []))
+        refs = [evidence[ref] for ref in supporting if ref in evidence]
+        source = next((ref for ref in refs if ref.get("kind") == "news"), refs[0] if refs else {})
+        origin = source_rows.get(source.get("url"), {})
+        source_name = source.get("source") or origin.get("source") or ""
+        stamp = source.get("as_of") or origin.get("published_at") or origin.get("as_of")
+        weak = bool(_CAUSAL_LIMIT.search(str(row.get("hypothesis") or "") + str(row.get("mechanism") or "")))
+        parts = ["证据有限" if weak else "待验证推断"]
+        if supporting:
+            parts.append("支持 " + "/".join(supporting))
+        if contrary:
+            parts.append("反证 " + "/".join(contrary))
+        if source_name:
+            parts.append(_reason_text(source_name, 24))
+        if stamp:
+            parts.append(_stamp(stamp))
+        alternative = row.get("alternative") or ""
+        if not alternative and contrary:
+            alternative = "；".join(evidence[ref].get("label", "") for ref in contrary if ref in evidence)
+        result.append({"title": title, "inference": combined, "alternative": _reason_text(alternative, 90),
+                       "validation": _reason_text(row.get("validation"), 100),
+                       "meta": _reason_text(" · ".join(parts), 100), "url": _url(source.get("url") or origin.get("source_url"))})
+        seen.add(title)
+        if len(result) == 3:
+            break
+    return result
+
+
+def _reviews(report, end):
+    """Only completed numerical checkpoints from the existing review schema."""
+    labels = {"intraday": "后续盘中", "next_day": "下一交易日", "week": "一周后"}
+    candidates = []
+    for item in (report.get("narrative_review") or {}).get("items") or []:
+        if LIFESTYLE.search(str(item.get("event") or "")):
+            continue
+        observed = []
+        for stage in labels:
+            row = item.get(stage) or {}
+            stamp = _time(row.get("as_of"))
+            if (row.get("status") in {"aligned", "opposed", "flat", "observed", "completed"}
+                    and _number(row.get("change_pct")) is not None and stamp and (end is None or stamp <= end)):
+                observed.append((stamp, stage, row))
+        if not observed:
+            continue
+        stamp, stage, row = max(observed, key=lambda value: value[0])
+        title = f"{item.get('name') or item.get('target') or item.get('event') or '历史判断'} · {labels[stage]}"
+        detail = f"较冻结基准{_percent(row['change_pct'])}"
+        if row.get("reason"):
+            detail += " · " + str(row["reason"])
+        card = {"title": _reason_text(title, 100), "detail": _reason_text(detail, 140),
+                "meta": _reason_text(" · ".join(str(x) for x in (_stamp(row.get("as_of")), row.get("source"), f"原报告 {item.get('origin_date')}" if item.get("origin_date") else "") if x), 80),
+                "url": _url(row.get("source_url") or item.get("event_url"))}
+        candidates.append((stamp, card))
+    result, seen = [], set()
+    for _, card in sorted(candidates, key=lambda entry: entry[0], reverse=True):
+        key = (card["title"], card["meta"])
+        if key not in seen:
+            result.append(card); seen.add(key)
+        if len(result) == 2:
+            break
+    return result
+
+
 def build_digest(report):
     """Return a bounded display model without changing, fetching or rescoring its input."""
     kind = "morning" if report.get("kind") == "morning" else "close"
@@ -258,11 +387,12 @@ def build_digest(report):
     day = str(report.get("session_date") or "")
     headline = "；".join(f"{row['name']}{row['change']}" for row in [row for row in markets if row["change"]][:3])
     headline = _short(headline, 140) if headline else "本期未取得有效指数涨跌数据"
-    return {"version": 2, "title": "STock 早报" if kind == "morning" else "STock 晚报", "kind": kind,
+    return {"version": 3, "title": "STock 早报" if kind == "morning" else "STock 晚报", "kind": kind,
             "session_date": day, "generated_at": _stamp(report.get("generated_at")),
             "market_title": "隔夜行情" if kind == "morning" else "今日行情",
             "market_note": ("休市 · 展示最近已完成交易日，各行注明交易日" if closed else
                             "美股优先 · 各市场按所列交易日收盘" if kind == "morning" else "A股、港股、韩股优先 · 海外市场按所列最近收盘"),
             "headline": headline, "markets": markets, "assets": _asset_rows(report), "metrics": _metrics(report),
             "events": _events(report, end), "watchpoints": _watchpoints(report, end),
-            "portfolios": _portfolios(report), "sectors": _sectors(report, order)}
+            "portfolios": _portfolios(report), "sectors": _sectors(report, order),
+            "reasoning": _reasoning(report, end), "reviews": _reviews(report, end)}

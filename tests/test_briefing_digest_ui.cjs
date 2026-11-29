@@ -52,6 +52,31 @@ test('no empty focus slide; legacy reports keep their complete readable DOM',()=
   const h=setup();h.api.mount(h.body,{...record,digest:{...digest,watchpoints:[]}});assert.equal(h.byClass('briefing-slide').length,2);
   const legacy=setup();legacy.api.mount(legacy.body,{id:'legacy',report:{}});assert.equal(legacy.body.children[0],legacy.archive);assert.equal(legacy.byClass('briefing-slide').length,0);
 });
+test('reverse reasoning remains on page two with alternatives and verification, and light focus shares the sidebar',()=>{
+  const h=setup();h.api.mount(h.body,{...record,digest:{...digest,reasoning:[{title:'指数上涨但成交缩量',inference:'可能是估值修复，尚未确认盈利变化',alternative:'也可能是空头回补',validation:'核对随后成交与盈利预期',meta:'冻结来源 11/27',url:'https://example.test/evidence'}],reviews:[{title:'已完成验证',detail:'次日表现与此前方向相反',meta:'11/28'}]}});
+  assert.equal(h.byClass('briefing-slide').length,2);
+  const second=h.byClass('briefing-slide')[1],text=h.all(second).map(n=>n.textContent).join(' ');
+  for(const value of ['行情反推','指数上涨但成交缩量','估值修复','空头回补','核对随后成交','历史反推验证','方向相反'])assert.ok(text.includes(value),value);
+  assert.ok(h.byClass('briefing-digest-sidebar')[0].children.some(n=>n.className.includes('briefing-digest-events')));
+});
+test('reasoning with more than two focus items uses exactly three pages including completed reviews',()=>{
+  const h=setup(),row={title:'已完成验证',detail:'已观察到相对涨跌'};
+  h.api.mount(h.body,{...record,digest:{...digest,reasoning:[{title:'价格变化',inference:'原因推断'}],reviews:[row,row]}});
+  assert.equal(h.byClass('briefing-slide').length,3);
+  const third=h.byClass('briefing-slide')[2];assert.ok(h.all(third).some(n=>n.textContent==='历史反推验证'));
+});
+
+test('one or two reasoning chains fit sector cards below with remaining focus in the sidebar',()=>{
+  const row={title:'银行领涨',detail:'已核实的行业表现'},h=setup();
+  h.api.mount(h.body,{...record,digest:{...digest,reasoning:[{title:'估值变化',inference:'待后续确认'},{title:'成交变化',inference:'量能尚未跟随'}],sectors:Array(4).fill(row),portfolios:[row]}});
+  assert.equal(h.byClass('briefing-slide').length,2);
+  assert.equal(h.byClass('briefing-digest-inline-sectors').length,1);
+  const sidebar=h.byClass('briefing-digest-sidebar')[0];
+  assert.ok(!h.all(sidebar).some(n=>n.textContent==='行业强弱'));
+  assert.ok(h.all(sidebar).some(n=>n.textContent==='组合表现'));
+  const full=setup();full.api.mount(full.body,{...record,digest:{...digest,reasoning:Array(3).fill({title:'完整反推',inference:'保留关键事实'}),sectors:Array(4).fill(row)}});
+  assert.equal(full.byClass('briefing-slide').length,3);
+});
 test('compact links and titles cannot execute input, and preview opens with market figures',()=>{
   const h=setup(),bad={...digest,events:[{title:'<img src=x>',detail:'literal',url:'javascript:alert(1)'}]};h.api.mount(h.body,{...record,digest:bad});
   const nodes=h.all(h.body);assert.ok(nodes.some(n=>n.textContent==='<img src=x>'));assert.ok(!nodes.some(n=>n.tag==='img'||n.href?.startsWith('javascript:')));

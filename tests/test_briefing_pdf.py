@@ -174,6 +174,67 @@ class PdfRenderTests(unittest.TestCase):
         self.assertFalse(any(url.startswith("javascript:") for url in links))
 
     @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
+    def test_reverse_reasoning_retains_alternative_validation_and_chronology_limit(self):
+        record = self.market_record()
+        narrative = record["report"]["narrative"]
+        narrative["reasoning"] = [{
+            "hypothesis": "订单改善抬高盈利预期",
+            "phenomenon": "股价已经先行上涨。",
+            "mechanism": "订单改善可支持收入预期，但公告晚于收盘，不能解释此前涨幅。",
+            "alternative": "估值修复也可能造成上涨。",
+            "validation": "核对交付、毛利率与后续相对收益。",
+            "supporting_refs": ["N1"], "contrary_refs": ["E1"],
+        }]
+        narrative["evidence"] = [
+            {"id": "N1", "kind": "news", "label": "收盘后订单公告", "source": "公司公告",
+             "as_of": "2026-11-09T06:45:00+00:00", "url": "https://example.test/after-close-order"},
+            {"id": "E1", "kind": "event", "label": "盘中回落", "as_of": "2026-11-09T04:00:00+00:00",
+             "url": "javascript:alert(1)"},
+        ]
+        untouched = copy.deepcopy(record)
+        reader = self.read_pdf(record)
+        content = "".join("".join(page.extract_text().split()) for page in reader.pages)
+        for expected in ("订单改善抬高盈利预期", "公告晚于收盘", "不能解释此前涨幅", "估值修复", "交付", "毛利率"):
+            self.assertIn(expected, content)
+        links = [str(annotation.get_object()["/A"]["/URI"]) for page in reader.pages
+                 for annotation in page.get("/Annots", []) if "/A" in annotation.get_object()
+                 and "/URI" in annotation.get_object()["/A"]]
+        self.assertIn("https://example.test/after-close-order", links)
+        self.assertFalse(any(url.startswith("javascript:") for url in links))
+        self.assertLessEqual(len(reader.pages), 3)
+        self.assertEqual(record, untouched)
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
+    def test_only_completed_checks_known_at_report_cutoff_are_visible(self):
+        record = self.market_record()
+        completed = {
+            "origin_date": "2026-11-06", "origin_kind": "morning", "event": "订单回看已完成",
+            "target": "KR:005930.KS", "signal": "bullish",
+            "next_day": {"status": "opposed", "change_pct": -1.5, "session_date": "2026-11-09",
+                         "as_of": "2026-11-09T06:55:00+00:00", "source": "冻结收盘核对",
+                         "reason": "收盘走势与原判断方向相反",
+                         "source_url": "https://example.test/completed-check"},
+            "week": {"status": "pending", "reason": "一周检查尚未到期"},
+        }
+        future = copy.deepcopy(completed)
+        future["event"] = "未来验证不得提前展示"
+        future["target"] = "US:FUTURE-CHECK"
+        future["next_day"]["as_of"] = "2026-11-09T08:00:00+00:00"
+        record["report"]["narrative_review"] = {"items": [completed, future] + [
+            {"event": "未到期回看不展示", "target": "US:PENDING-CHECK", "week": {"status": "pending", "reason": "等待第五个交易日"}}
+        ] * 60}
+        untouched = copy.deepcopy(record)
+        reader = self.read_pdf(record)
+        content = "".join("".join(page.extract_text().split()) for page in reader.pages)
+        self.assertIn("KR:005930.KS", content)
+        self.assertIn("收盘走势与原判断方向相反", content)
+        self.assertIn("-1.50%", content)
+        for excluded in ("US:FUTURE-CHECK", "US:PENDING-CHECK", "一周检查尚未到期"):
+            self.assertNotIn(excluded, content)
+        self.assertLessEqual(len(reader.pages), 3)
+        self.assertEqual(record, untouched)
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
     def test_long_archive_does_not_expand_digest_or_mutate_saved_information(self):
         record = self.market_record()
         report = record["report"]
@@ -185,12 +246,21 @@ class PdfRenderTests(unittest.TestCase):
         } for i in range(30)]
         report["news"] = [{**report["news"][0], "title": "完整档案新闻标记" + str(i)} for i in range(200)]
         report["narrative_review"] = {"items": [{"event": "历史验证档案标记", "week": {"status": "pending"}}] * 60}
+        report["narrative"]["reasoning"] = [{
+            "hypothesis": f"反推链编号{i}：盈利预期影响价格",
+            "phenomenon": "价格已先行上涨，等待盈利验证。",
+            "mechanism": "该解释受公告时序限制。" + "订单到利润仍取决于交付和成本。" * 100,
+            "alternative": "估值变化也可能解释上涨。", "validation": "观察后续盈利披露。",
+            "supporting_refs": ["N1"],
+        } for i in range(30)]
         report["sections"] = [{"title": "历史原始档案", "rows": [{"title": "原始档案结尾标记", "detail": "冗长分析。" * 2000}]}]
         untouched = copy.deepcopy(record)
         reader = self.read_pdf(record)
         content = "".join(page.extract_text() for page in reader.pages)
         self.assertLessEqual(len(reader.pages), 3)
         self.assertLessEqual(content.count("央行宣布政策调整第"), 5)
+        self.assertIn("反推链编号", content)
+        self.assertLessEqual(content.count("反推链编号"), 3)
         for excluded in ("完整档案新闻标记", "历史验证档案标记", "原始档案结尾标记", "叙事引用索引"):
             self.assertNotIn(excluded, content)
         self.assertEqual(record, untouched)
@@ -277,7 +347,7 @@ class PdfMonitorTests(unittest.TestCase):
         report_id = self.insert()
         saved = self.monitor.get(report_id)["report"]
         new_path = self.monitor._pdf_path(self.monitor.get(report_id))
-        old_path = new_path.with_name(new_path.name.replace("-digest-v2.pdf", "-slides-v1.pdf"))
+        old_path = new_path.with_name(new_path.name.replace("-digest-v3.pdf", "-digest-v2.pdf"))
         old_path.parent.mkdir(parents=True, exist_ok=True)
         old_path.write_bytes(b"previous-layout")
         with self.monitor._db() as db:

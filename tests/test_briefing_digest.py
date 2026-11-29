@@ -44,7 +44,7 @@ class BriefingDigestTests(TestCase):
         before = deepcopy(raw)
         result = build_digest(raw)
         self.assertEqual(raw, before)
-        for key in ("markets", "assets", "metrics", "events", "watchpoints", "portfolios", "sectors"):
+        for key in ("markets", "assets", "metrics", "events", "watchpoints", "portfolios", "sectors", "reasoning", "reviews"):
             for item in result[key]:
                 self.assertTrue(all(isinstance(value, str) for value in item.values()), (key, item))
 
@@ -96,3 +96,65 @@ class BriefingDigestTests(TestCase):
         result = build_digest(raw)
         self.assertEqual(len(result["watchpoints"]), 1)
         self.assertEqual(result["watchpoints"][0]["title"], "英伟达财报")
+
+    def test_reasoning_keeps_timing_limits_mechanism_alternative_and_validation(self):
+        raw = report()
+        raw["narrative"] = {"evidence": [
+            {"id": "N1", "kind": "news", "label": "公司公告", "as_of": "2026-11-28T02:00:00Z", "url": "https://example.test/news", "source": "交易所公告"},
+            {"id": "Q1", "kind": "quote", "change_pct": 1.2, "as_of": "2026-11-27T07:00:00Z"},
+            {"id": "E1", "kind": "event", "label": "订单取消", "as_of": "2026-11-28T04:00:00Z"}],
+            "reasoning": [{"phenomenon": "股价上涨1.2%，公司在收盘后披露订单 [N1][Q1]", "hypothesis": "消息晚于所列收盘，不能解释此前涨跌。",
+                           "mechanism": "订单可能增加收入；实际毛利率决定利润兑现。", "alternative": "也可能是行业估值修复，订单取消构成反向证据。",
+                           "validation": "先核对原始公告，再跟踪后续交付与毛利率。", "supporting_refs": ["N1", "Q1"], "contrary_refs": ["E1"]}]}
+        before = deepcopy(raw)
+        result = build_digest(raw)
+        self.assertEqual(result["version"], 3)
+        self.assertEqual(raw, before)
+        item = result["reasoning"][0]
+        for value in ("消息晚于", "不能解释此前", "毛利率"):
+            self.assertIn(value, item["inference"])
+        self.assertIn("估值修复", item["alternative"])
+        self.assertIn("先核对原始公告", item["validation"])
+        self.assertIn("支持 N1/Q1", item["meta"])
+        self.assertIn("反证 E1", item["meta"])
+        self.assertIn("2026-11-28 10:00:00", item["meta"])
+        self.assertEqual(item["url"], "https://example.test/news")
+
+    def test_reasoning_is_bounded_keeps_weak_evidence_and_excludes_lifestyle(self):
+        raw = report()
+        weak = {"phenomenon": "已披露新订单", "hypothesis": "尚缺少消息之后的有效行情，无法判断市场是否在交易它。",
+                "mechanism": "现有报道尚不足以确定影响的是收入、成本还是估值。", "alternative": "可能存在其他行业因素。",
+                "validation": "核对订单履约。", "supporting_refs": []}
+        strong = {**weak, "phenomenon": "产能提高并已获得订单", "hypothesis": "订单或推动收入。" * 30 + "消息晚于收盘，不能解释此前涨跌。",
+                  "mechanism": "毛利率影响利润兑现。", "validation": "对照新增订单交付进度。" * 30}
+        raw["narrative"] = {"reasoning": [weak, {**weak, "phenomenon": "NVIDIA餐厅纪念牌匾恢复"}, strong,
+                                          {**weak, "phenomenon": "原材料价格下降"}, {**weak, "phenomenon": "融资成本变化"}]}
+        rows = build_digest(raw)["reasoning"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["title"], "产能提高并已获得订单")
+        self.assertIn("不能解释此前", rows[0]["inference"])
+        weak_result = next(row for row in rows if row["title"] == "已披露新订单")
+        self.assertIn("缺少消息之后", weak_result["inference"])
+        self.assertIn("现有报道尚不足", weak_result["inference"])
+        self.assertIn("证据有限", weak_result["meta"])
+        self.assertNotIn("牌匾", str(rows))
+        for row in rows:
+            for key, limit in (("title", 100), ("inference", 170), ("alternative", 90), ("validation", 100), ("meta", 100)):
+                self.assertLessEqual(len(row[key]), limit)
+
+    def test_reviews_include_only_frozen_observed_numeric_results(self):
+        raw = report()
+        complete = {"status": "aligned", "change_pct": 2.5, "as_of": "2026-11-28T07:00:00Z", "source": "行情来源", "source_url": "https://example.test/chart", "reason": "价格方向符合原判断"}
+        raw["narrative_review"] = {"items": [
+            {"name": "已核对标的", "origin_date": "2026-11-26", "next_day": complete, "week": {"status": "pending", "change_pct": None}},
+            {"name": "错误填数待到期", "next_day": {**complete, "status": "pending"}},
+            {"name": "晚于截稿", "next_day": {**complete, "as_of": "2026-11-30T07:00:00Z"}},
+            {"name": "没有数值", "next_day": {**complete, "change_pct": None}},
+            {"name": "已核对持平", "next_day": {**complete, "status": "flat", "change_pct": 0}},
+            {"name": "超出上限", "next_day": complete}]}
+        rows = build_digest(raw)["reviews"]
+        self.assertEqual(len(rows), 2)
+        self.assertIn("（+2.50%）", rows[0]["detail"])
+        self.assertIn("（+0.00%）", rows[1]["detail"])
+        self.assertNotIn("待到期", str(rows))
+        self.assertNotIn("晚于截稿", str(rows))
