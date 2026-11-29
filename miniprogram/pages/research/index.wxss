@@ -1,0 +1,26 @@
+@import "../../surface.wxss";
+.tab-scroll { width: 100%; margin: 12px 0 18px; }
+.tabs { display: inline-flex; min-width: 100%; }
+.tab { flex-shrink: 0; padding: 10px 12px; margin: 0; background: transparent; color: #616977; border-bottom: 2px solid transparent; border-radius: 0; font-size: 14px; }
+.tab.active { color: #285bb1; border-bottom-color: #285bb1; font-weight: 600; }
+.company-views { display: flex; margin: 0 0 16px; border-bottom: 1px solid #dce1e8; }
+.company-views .tab { flex: 1; min-width: 0; min-height: 44px; white-space: normal; }
+.table-scroll { width: 100%; margin: 16px 0; }
+.comparison { display: inline-flex; min-width: 100%; vertical-align: top; }
+.fund-column { width: 230px; flex: 0 0 230px; box-sizing: border-box; padding: 0 16px 0 0; }
+.fund-column + .fund-column { padding-left: 16px; border-left: 1px solid #dce1e8; }
+.weight-table { display: inline-block; min-width: 100%; }
+.weight-row { display: flex; padding: 8px 0; border-bottom: 1px solid #dce1e8; font-size: 13px; }
+.weight-row > text { flex: 0 0 100px; width: 100px; overflow-wrap: anywhere; }
+.weight-row > text:first-child { flex-basis: 240px; width: 240px; }
+.field input { min-height: 44px; padding: 8px 12px; box-sizing: border-box; background: #fff; border: 1px solid #dce1e8; border-radius: 4px; }
+.metric-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 13px; }
+.brief { max-height: 70px; overflow: hidden; }
+.earnings-workspace { display: flex; flex-direction: column-reverse; gap: 20px; }
+.financial-detail { min-width: 0; padding: 12px 0; border-block: 1px solid #dce1e8; }
+.financial-detail .picker { margin: 12px 0; }
+.financial-metric { padding: 10px 0; border-bottom: 1px solid #dce1e8; }
+.financial-selected { background: #eaf0fa; }
+@media (min-width: 760px) {
+  .earnings-workspace { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: start; }
+}

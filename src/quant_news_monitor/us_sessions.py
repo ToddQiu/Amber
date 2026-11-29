@@ -10,10 +10,14 @@ from .market_sessions import CalendarUnavailable, SessionCalendar
 
 
 SESSION_LABELS = {"pre": "盘前", "regular": "常规", "post": "盘后", "overnight": "夜盘", "closed": "休市"}
-MAX_QUOTE_AGE_SECONDS = 180
+MAX_QUOTE_AGE_SECONDS = 120
 EXTENDED_CHANGE_THRESHOLD = 2.0
 EXTENDED_SESSIONS = {'pre', 'post', 'overnight'}
 _CALENDAR = SessionCalendar()
+
+
+def boats_realtime(tick):
+    return str(tick.get("quoteSourceName", "")).casefold() == "boats real time price"
 
 
 def overnight_period(timestamp: float) -> dict:
@@ -64,6 +68,19 @@ def chart_session_at(meta: dict, timestamp: float) -> str:
     return "unknown"
 
 
+def us_scheduled_periods(moment):
+    local = moment.astimezone(ZoneInfo("America/New_York"))
+    try:
+        day = _CALENDAR.session("US", local.date())
+    except CalendarUnavailable:
+        return {}
+    if not day:
+        return {}
+    return {"pre":{"start":local.replace(hour=4, minute=0, second=0, microsecond=0).timestamp(), "end":day.open.timestamp()},
+            "regular":{"start":day.open.timestamp(), "end":day.close.timestamp()},
+            "post":{"start":day.close.timestamp(), "end":min(day.close + timedelta(hours=4), local.replace(hour=20, minute=0, second=0, microsecond=0)).timestamp()}}
+
+
 def us_quote_fields(result: dict, *, now: datetime | None = None, latest: dict | None = None) -> dict:
     """Select timestamped US session data, never an untimed full-day price."""
     meta = dict(result.get("meta") or {})
@@ -87,32 +104,24 @@ def us_quote_fields(result: dict, *, now: datetime | None = None, latest: dict |
     if night:
         periods['overnight'] = night
     active = session_at(periods, current)
-    if active == 'closed' and latest:
-        local = now.astimezone(ZoneInfo('America/New_York'))
-        try:
-            scheduled = _CALENDAR.session('US', local.date())
-        except CalendarUnavailable:
-            scheduled = None
-        if scheduled and 4 <= local.hour < 20:
-            periods.update(pre={'start': local.replace(hour=4, minute=0, second=0, microsecond=0).timestamp(), 'end': scheduled.open.timestamp()},
-                           regular={'start': scheduled.open.timestamp(), 'end': scheduled.close.timestamp()},
-                           post={'start': scheduled.close.timestamp(), 'end': local.replace(hour=20, minute=0, second=0, microsecond=0).timestamp()})
-            active = session_at(periods, current)
+    if active == 'closed':
+        periods.update(us_scheduled_periods(now))
+        active = session_at(periods, current)
     regular_price = number(meta.get("regularMarketPrice"))
     regular_price = regular_price if regular_price and regular_price > 0 else None
     regular_time = number(meta.get("regularMarketTime"))
     prior_close = number(meta.get("previousClose") or meta.get("chartPreviousClose"))
     candidates = []
-    if regular_price and regular_price > 0 and regular_time and regular_time <= current + 2:
+    if regular_price and regular_price > 0 and regular_time and regular_time <= current:
         candidates.append((regular_time, regular_price, "regular", 'market_quote'))
     for prefix, session in (('pre', 'pre'), ('post', 'post'), ('overnight', 'overnight')):
         timestamp, price = number(latest.get(prefix + 'MarketTime')), number(latest.get(prefix + 'MarketPrice'))
         if timestamp is None or timestamp <= 0 or price is None or price <= 0 or timestamp > current:
             continue
-        if prefix == 'overnight' and not overnight_period(timestamp):
+        if prefix == 'overnight' and (not overnight_period(timestamp) or not boats_realtime(latest)):
             continue
         if prefix == 'post' and overnight_period(timestamp):
-            session = 'overnight'
+            continue
         candidates.append((timestamp, price, session, 'market_quote'))
     quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
     for timestamp, close in zip(result.get("timestamp") or [], quote.get("close") or []):
@@ -122,7 +131,7 @@ def us_quote_fields(result: dict, *, now: datetime | None = None, latest: dict |
         session = chart_session_at(meta, timestamp)
         if session == 'unknown' and overnight_period(timestamp):
             session = 'overnight'
-        if session in EXTENDED_SESSIONS | {'regular'}:
+        if session in {"pre", "post", "regular"}:
             candidates.append((timestamp, close, session, 'minute_sample'))
     if not candidates:
         return {"market_session": active, "status": "stale", "quote_error": "没有有效时间戳的报价"}
@@ -146,9 +155,11 @@ def us_quote_fields(result: dict, *, now: datetime | None = None, latest: dict |
     active_quote = active != "closed" and quote_session == active and session_at(periods, timestamp) == active
     status = "closed" if active == "closed" else "live" if active_quote and age <= MAX_QUOTE_AGE_SECONDS else "stale"
     # exchangeDataDelayedBy describes the listing exchange, not Blue Ocean's overnight feed.
-    if status == 'live' and quote_session != 'overnight' and latest and (number(latest.get('exchangeDataDelayedBy')) or 0) > 0 and price_kind == 'market_quote':
+    if status == 'live' and quote_session != 'overnight' and any(
+        (number(feed.get('exchangeDataDelayedBy')) or 0) > 0 for feed in (meta, latest)
+    ):
         status = 'delayed'
-    message = "" if status == "live" else "休市，保留最近成交" if status == "closed" else "当前时段报价缺失或超过 3 分钟，暂停异动判断"
+    message = "" if status == "live" else "休市，保留最近成交" if status == "closed" else "当前时段缺少两分钟内的报价，暂停异动判断"
     if status == 'delayed':
         message = ''
     elif active == 'overnight' and status == 'stale':

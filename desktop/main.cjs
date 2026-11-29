@@ -4,22 +4,25 @@ const { app, BrowserWindow, ipcMain, shell, dialog } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { setTimeout: delay } = require("node:timers/promises");
-const { APP_URL, isAppUrl: trustedAppUrl, isExternalUrl, isBriefingPdfUrl } = require("./window-policy.cjs");
+const { APP_URL, isAppUrl: trustedAppUrl, isExternalUrl, isBriefingPdfUrl, isDownloadUrl } = require("./window-policy.cjs");
 const { openReportPdf } = require("./report-window.cjs");
-const { startBackend } = require("./portable-backend.cjs");
 const root = path.resolve(__dirname, "..");
 const smokeTest = process.argv.includes("--smoke-test");
 app.setName("STock");
-const profile = app.isPackaged
-  ? (smokeTest && process.env.STOCK_QA_PROFILE ? path.resolve(process.env.STOCK_QA_PROFILE) : path.join(app.getPath("appData"), "STock"))
-  : path.join(root, smokeTest ? ".qa-runtime/desktop-native" : "data/desktop-profile");
+// A separate cloud profile preserves the former localhost session and local drafts.
+const profile = smokeTest
+  ? path.resolve(process.env.STOCK_QA_PROFILE || path.join(root, '.qa-runtime/desktop-cloud'))
+  : path.join(app.getPath('appData'), 'STock-Cloud');
 fs.mkdirSync(profile, { recursive: true });
 app.setPath("userData", profile);
 app.setAppUserModelId("STock.Desktop");
 const launchLog = path.join(profile, "desktop-launch.log");
 let window;
-let appUrl = APP_URL, backend, stopping = false, loaded = false;
+const appUrl = APP_URL;
+const offlineUrl = require('node:url').pathToFileURL(path.join(__dirname, 'offline.html')).href;
+let loaded = false;
 const isAppUrl = value => trustedAppUrl(value, appUrl);
+const isWindowPage = value => isAppUrl(value) || value === offlineUrl;
 
 function windowState() {
   return { maximized: window.isMaximized(), focused: window.isFocused() };
@@ -32,13 +35,13 @@ function logLaunchFailure(stage, error) {
   catch (logError) { console.error(logError); }
 }
 
-async function loadLocalPage() {
+async function loadCloudPage() {
   let timeout;
   try {
     await Promise.race([
       window.loadURL(appUrl),
       new Promise((_, reject) => {
-        timeout = setTimeout(() => reject(new Error("本地页面加载超时")), 20000);
+        timeout = setTimeout(() => reject(new Error("云端页面加载超时")), 20000);
       }),
     ]);
   } finally {
@@ -49,17 +52,17 @@ async function loadLocalPage() {
 async function createWindow() {
   window = new BrowserWindow({
     title: "STock", width: 1440, height: 940, minWidth: 800, minHeight: 560,
-    frame: false, show: false, backgroundColor: "#f6f7f9",
+    frame: false, show: false, focusable: !smokeTest, skipTaskbar: smokeTest, backgroundColor: "#f6f7f9",
     icon: app.isPackaged ? path.join(__dirname, "logo.ico") : path.join(root, "src/quant_news_monitor/ui/logo.ico"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"), contextIsolation: true,
       nodeIntegration: false, sandbox: true, webSecurity: true,
+      backgroundThrottling: false,
     },
   });
   window.setMenu(null);
   const contents = window.webContents;
-  // This window and its PDF viewer only use the bundled loopback service.
-  if (app.isPackaged) await contents.session.setProxy({ mode: "direct" });
+  // Respect the user's system network/proxy settings for the HTTPS cloud service.
   const publishState = () => {
     if (!contents.isDestroyed()) contents.send("stock:window-state", windowState());
   };
@@ -67,9 +70,13 @@ async function createWindow() {
   contents.on("did-finish-load", publishState);
   contents.on("will-attach-webview", event => event.preventDefault());
   contents.on("will-navigate", (event, url) => {
-    if (isAppUrl(url)) return;
+    if (isWindowPage(url)) return;
     event.preventDefault();
-    if (isExternalUrl(url)) shell.openExternal(url).catch(console.error);
+    if (isDownloadUrl(url, appUrl) || isBriefingPdfUrl(url, appUrl)) contents.downloadURL(url);
+    else if (isExternalUrl(url)) shell.openExternal(url).catch(console.error);
+  });
+  contents.on('will-redirect', (event, url) => {
+    if (!isAppUrl(url)) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url }) => {
     if (isAppUrl(contents.getURL()) && isBriefingPdfUrl(url, appUrl)) {
@@ -77,7 +84,9 @@ async function createWindow() {
         openExternal: target => shell.openExternal(target).catch(console.error)}).catch(console.error);
       return {action: "deny"};
     }
-    if (isAppUrl(contents.getURL()) && isExternalUrl(url)) shell.openExternal(url).catch(console.error);
+    if (isAppUrl(contents.getURL()) && isDownloadUrl(url, appUrl)) contents.downloadURL(url);
+    else if (isAppUrl(contents.getURL()) && isAppUrl(url)) contents.loadURL(url).catch(console.error);
+    else if (isAppUrl(contents.getURL()) && isExternalUrl(url)) shell.openExternal(url).catch(console.error);
     return { action: "deny" };
   });
   contents.session.setPermissionRequestHandler((sender, permission, callback, details) => {
@@ -90,14 +99,18 @@ async function createWindow() {
     ] } });
   });
   try {
-    await loadLocalPage();
+    await loadCloudPage();
   } catch (error) {
     if (window.isDestroyed()) return;
     logLaunchFailure("首次页面连接失败", error);
     contents.stop();
     await delay(350);
     if (window.isDestroyed()) return;
-    await loadLocalPage();
+    try { await loadCloudPage(); }
+    catch (retryError) {
+      logLaunchFailure('云端连接失败', retryError);
+      await window.loadURL(offlineUrl);
+    }
   }
   loaded = true;
   if (!smokeTest && !window.isDestroyed()) { window.maximize(); window.show(); window.focus(); }
@@ -113,31 +126,27 @@ if (!smokeTest && !app.requestSingleInstanceLock()) {
   });
   ipcMain.handle("stock:window-action", (event, action) => {
     if (!window || window.isDestroyed() || event.sender !== window.webContents
-      || event.senderFrame !== window.webContents.mainFrame || !isAppUrl(event.senderFrame.url)) {
+      || event.senderFrame !== window.webContents.mainFrame || !isWindowPage(event.senderFrame.url)) {
       throw new Error("Untrusted window command");
     }
     if (action === "minimize") window.minimize();
     else if (action === "toggle-maximize") window.isMaximized() ? window.unmaximize() : window.maximize();
     else if (action === "close") setImmediate(() => window.close());
+    else if (action === 'reconnect') {
+      loadCloudPage().catch(async error => {
+        logLaunchFailure('重新连接失败', error);
+        if (!window.isDestroyed()) await window.loadURL(offlineUrl);
+      });
+    }
     else if (action !== "state") throw new Error("Unknown window command");
     return windowState();
   });
   app.whenReady().then(async () => {
-    if (app.isPackaged) {
-      backend = await startBackend(__dirname, profile);
-      appUrl = backend.url;
-    }
     await createWindow();
   }).catch(error => {
-    logLaunchFailure(backend ? "本地页面启动失败" : "本地服务启动失败", error);
-    if (!smokeTest) dialog.showErrorBox("STock", `无法打开 STock 本地工作台。\n${error.code || error.message}\n\n启动日志：${launchLog}\n服务日志：${path.join(profile, "desktop-service.log")}`);
+    logLaunchFailure('云端窗口启动失败', error);
+    if (!smokeTest) dialog.showErrorBox("STock", `无法打开 STock 云端工作台。\n${error.code || error.message}\n\n启动日志：${launchLog}`);
     app.quit();
-  });
-  app.on("before-quit", event => {
-    if (!backend || stopping) return;
-    event.preventDefault();
-    stopping = true;
-    backend.stop().finally(() => app.quit());
   });
   app.on("window-all-closed", () => app.quit());
 }

@@ -1,0 +1,23 @@
+{
+  "description": "STock 移动研究入口",
+  "appid": "wxc4a019c56f77fadc",
+  "projectname": "STock",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "./",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "minified": true,
+    "postcss": true
+  },
+  "packOptions": {
+    "ignore": [
+      {
+        "type": "file",
+        "value": "README.md"
+      }
+    ]
+  },
+  "simulatorPluginLibVersion": {}
+}

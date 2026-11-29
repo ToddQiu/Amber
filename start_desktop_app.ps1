@@ -25,6 +25,25 @@ function Test-AppReady {
 
 try {
     New-Item -ItemType Directory -Path $dataDirectory -Force | Out-Null
+    # The normal desktop shortcut connects to the authoritative hosted workspace.
+    # ServiceOnly remains an explicit developer command for the legacy local server.
+    if (-not $ServiceOnly) {
+        $url = 'https://stockfortodd.kdns.fr/'
+        $desktopDirectory = Join-Path $root 'desktop'
+        $desktopExecutable = Join-Path $desktopDirectory 'node_modules\electron\dist\electron.exe'
+        if (-not $Browser -and -not (Test-Path -LiteralPath $desktopExecutable)) {
+            throw "The desktop runtime is missing: $desktopExecutable"
+        }
+        if ($CheckOnly) {
+            Write-Output "STock cloud desktop ready: $url (local service not started)"
+        }
+        elseif ($Browser) { Start-Process $url }
+        else {
+            $env:ELECTRON_RUN_AS_NODE = $null
+            Start-Process -FilePath $desktopExecutable -ArgumentList @("`"$desktopDirectory`"") -WorkingDirectory $root
+        }
+        exit 0
+    }
     if (Test-Path -LiteralPath $moduleRoot) {
         $modules = @((Get-ChildItem -LiteralPath $moduleRoot -File | Where-Object { $_.Extension -in @('.py', '.json') }).Name)
         [Array]::Sort($modules, [StringComparer]::Ordinal)
@@ -123,22 +142,6 @@ try {
         exit 0
     }
 
-    if ($Browser) {
-        Start-Process $url
-    }
-    else {
-        $desktopDirectory = Join-Path $root "desktop"
-        $desktopExecutable = Join-Path $desktopDirectory "node_modules\electron\dist\electron.exe"
-        if (-not (Test-Path -LiteralPath $desktopExecutable)) {
-            throw "The native desktop runtime is missing. Run npm ci in $desktopDirectory, or use -Browser."
-        }
-        # The user requested this visible application; Electron owns its frameless title bar.
-        $env:ELECTRON_RUN_AS_NODE = $null
-        Start-Process -FilePath $desktopExecutable -ArgumentList @("`"$desktopDirectory`"", "--enable-logging") `
-            -WorkingDirectory $root `
-            -RedirectStandardOutput (Join-Path $dataDirectory "desktop-window.log") `
-            -RedirectStandardError (Join-Path $dataDirectory "desktop-window-error.log")
-    }
 }
 catch {
     $message = $_.Exception.Message

@@ -14,6 +14,20 @@ function setup() {
   return {run:code=>vm.runInContext(code,context),context,local,timers};
 }
 
+test('shared details start on portfolio and never read or overwrite the private dashboard cache',async()=>{
+  const {run,context}=setup();
+  context.document.documentElement={dataset:{sharedBook:'default'}};
+  context.setView=name=>{context.opened=name;};
+  run("startupRead=()=>{throw Error('unexpected cached portfolio read')}");
+  run("startupDatabase=()=>{throw Error('unexpected cached portfolio write')}");
+  await run('restoreStartupMemory()');
+  assert.equal(context.opened,'portfolio');
+  run("rememberStartupResponse('/api/dashboard',{portfolio:{name:'共享持仓'}})");
+  assert.equal(run('startupMemory.ready'),true);
+  assert.equal(run('startupMemory.responses.size'),0);
+  await run('flushStartupMemory()');
+});
+
 function diskFixture({compression=true}={}) {
   const harness=setup(); let saved=null, fail=false;
   Object.assign(harness.context,{Blob,Response,Uint8Array,

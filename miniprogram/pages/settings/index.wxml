@@ -1,0 +1,21 @@
+<view class="settings">
+  <view class="heading"><image class="logo" src="/static/logo.png" mode="aspectFit"/><text class="title">STock</text></view>
+  <view class="section"><text class="section-title">连接状态</text><view class="pair"><text>数据连接</text><text>{{direct ? '公开来源直连' : (configured ? '已配置域名' : '尚未配置')}}</text></view><view class="pair"><text>访问方式</text><text>访客浏览 · 无需登录</text></view><view class="pair"><text>本地关注</text><text>{{count}} 个</text></view><view class="pair"><text>版本</text><text>{{version}}</text></view></view>
+  <view class="section"><text class="section-title">公开来源 · 本次运行</text><text class="paragraph">前台中文新闻按分钟检查，来源失败会退避；后台不刷新。连接检查使用公开样本 MSFT 和 000001，不发送个人持仓。样本有效不代表全部证券可用或获实时授权。</text><button class="secondary" bindtap="checkConnection" loading="{{checking}}" disabled="{{checking}}">{{direct ? '检查全部 9 个来源' : '检查数据服务'}}</button><text wx:if="{{summary}}" class="paragraph" role="status">{{summary}}</text><view wx:if="{{error}}" class="notice" role="alert">{{error}}</view>
+    <block wx:if="{{checks.length}}"><view wx:for="{{checks}}" wx:key="host"><view class="pair"><text>{{item.label}}</text><text>{{item.status}}</text></view><text class="paragraph">{{item.host}} · {{item.time}}</text><text wx:if="{{item.detail}}" class="paragraph">{{item.detail}}</text></view></block>
+    <block wx:else><view wx:for="{{sources}}" wx:key="host"><view class="pair"><text>{{item.label}}</text><text>{{item.status}}</text></view><text class="paragraph">{{item.host}} · {{item.time}}</text></view></block>
+  </view>
+  <view class="section"><text class="section-title">本地数据</text>
+    <text class="paragraph">持仓、本金、研究版本、关注与筛选保存在本设备，不与桌面同步。清除公开缓存不删除个人研究；清除小程序全部数据会丢失本地记录。</text>
+    <text class="paragraph">公开新闻与行情保留上次快照，重新打开后再更新；页面始终显示原始数据时间，旧报价不视为实时行情。后台停止刷新。</text>
+    <button class="secondary" bindtap="clear">清除公开缓存与筛选</button>
+    <button class="secondary" bindtap="backup">导出当前组合备份</button>
+    <button class="secondary" bindtap="restore">恢复到当前组合</button>
+    <button class="danger" disabled="{{!count}}" bindtap="clearFavorites">清空我的关注</button>
+  </view>
+  <view class="section"><text class="section-title">数据处理说明</text>
+    <text class="paragraph">不读取昵称、头像、手机号或位置。公共来源会收到网络 IP；主动检索行情/基金时会发送代码或关键词，不发送仓位数量、本金或研究正文。复制来源时写入剪贴板，导出备份时生成本地文件。</text>
+    <text class="paragraph">你的桌面资产、私人研究和采集密钥不属于公开内容。当前说明是技术边界，正式发布前仍须填写运营者、联系方式、保存期限及平台隐私指引。</text>
+  </view>
+  <view class="section"><text class="section-title">研究边界</text><text class="paragraph">新闻判断使用本设备规则，按标的拆分标题和公开摘录，保留否定、历史与条件排除记录。新闻情绪不是社交热度，也不是校准上涨概率。WTI 为 CL 参考序列，未确认具体合约；美债为 DGS5 日频收益率。财报日期和年报保留快照日期，不自动变成最新公告。</text><text class="paragraph">当前选择仅公开来源直连，未开通云托管或付费服务。社交网络自动采集、后台推送、云端模型与电脑私有数据库同步不在此版本的已启用能力内。不提供下单；公开发布和真机联网验收仍未完成。</text><button class="secondary" bindtap="capabilities">社交与 Trump 数据状态</button></view>
+</view>

@@ -110,9 +110,26 @@ function renderDataDiagnostics(runtime) {
 }
 
 function overviewPortfolioBooks(data) {
-  if (Array.isArray(data.portfolios) && data.portfolios.length) return data.portfolios;
   const book = data.portfolio;
-  return book ? [{...book, id:book.id || "default", name:book.name || "默认组合", updated_at:book.runtime?.updated_at}] : [];
+  const local = Array.isArray(data.portfolios) && data.portfolios.length ? data.portfolios
+    : book ? [{...book, id:book.id || "default", name:book.name || "默认组合", updated_at:book.runtime?.updated_at}] : [];
+  return [...(data.shared_portfolios || []), ...local].filter(overviewPortfolioVisible);
+}
+
+function portfolioBookKey(book) {
+  return book.role ? 'shared-' + (book.owner_workspace ? book.owner_workspace + '-' : '') + book.id : book.id;
+}
+
+function sharedPortfolioLink(book, className) {
+  const link = el('a', className);
+  link.href = '/account/shared?book=' + encodeURIComponent(book.id);
+  if (book.owner_workspace) link.href += '&workspace=' + encodeURIComponent(book.owner_workspace);
+  return link;
+}
+
+function sharedRoleLabel(book) {
+  if (book.owner_workspace) return book.owner_name + ' · 管理员可编辑';
+  return book.role === 'edit' ? '共享 · 可编辑' : '共享 · 只读';
 }
 
 function overviewPortfolioMetrics(book, cached = false) {
@@ -146,18 +163,10 @@ function overviewPortfolioMetrics(book, cached = false) {
 
 function renderPortfolioOverview(data) {
   const cell = el("div", "freshness-cell freshness-portfolios"), books = overviewPortfolioBooks(data);
-  const heading = el("div", "overview-summary-heading");
-  heading.append(el("span", "freshness-title", "持仓组合"));
-  const errors=data.portfolio?.runtime?.errors || [];
-  if (errors.length) {
-    const notice = diagnosticNotice("portfolio", errors), button = notice.children[0];
-    button.className = "icon-button overview-diagnostic";
-    button.replaceChildren(uiIcon("activity"));
-    heading.append(notice);
-  }
-  cell.append(heading);
+  cell.setAttribute("role", "region"); cell.setAttribute("aria-label", "持仓组合概况");
   if (!books.length) {
-    cell.append(el("strong", "", "正在读取组合"), el("small", "", "尚未取得组合数据"));
+    const loaded = data.portfolio || data.portfolios?.length || data.shared_portfolios?.length;
+    cell.append(el("small", "quiet-note", loaded ? "暂无在总览展示的组合" : "正在读取组合"));
     return cell;
   }
   const list = el("div", "overview-portfolios");
@@ -168,15 +177,17 @@ function renderPortfolioOverview(data) {
     const money = value => formatPortfolioMoney(value, currency, true);
     const signedMoney = value => value == null ? "--" : `${value > 0 ? "+" : ""}${money(value)}`;
     const section = el("article", "overview-portfolio"), header = el("div", "overview-portfolio-header");
-    const button = el("button", "text-button", book.name || "未命名组合"); button.type="button";
+    const button = book.role ? sharedPortfolioLink(book, "text-button") : el("button", "text-button");
+    button.textContent = book.name || "未命名组合";
     const valuationNote = `${metrics.status}${book.updated_at ? ` · ${formatDate(book.updated_at,true)}` : " · 尚无行情快照"}`;
     button.title = valuationNote; button.setAttribute("aria-description", valuationNote);
-    button.dataset.overviewPortfolio=book.id; button.append(uiIcon("arrow-right"));
-    button.addEventListener("click", () => {
+    button.dataset.overviewPortfolio=portfolioBookKey(book); button.append(uiIcon("arrow-right"));
+    if (!book.role) button.addEventListener("click", () => {
       if (window.PortfolioBooks) { setView("portfolio", {refresh:false}); window.PortfolioBooks.open(book.id); }
       else setView("portfolio");
     });
-    header.append(button, el("span", "", metrics.count == null ? "持仓待确认" : `${metrics.count} 项`));
+    const count = metrics.count == null ? "持仓待确认" : `${metrics.count} 项`;
+    header.append(button, el("span", "", book.role ? count + ' · ' + sharedRoleLabel(book) : count));
     const values = el("dl", "overview-portfolio-metrics");
     const add = (key, label, text, value, note) => {
       const row=el("div"), dd=el("dd",tone(value),text); row.dataset.metric=key;
@@ -184,17 +195,17 @@ function renderPortfolioOverview(data) {
       row.append(el("dt","",label),dd); values.append(row);
     };
     const costReturn = metrics.costReturn ?? metrics.referenceReturn, pnl = metrics.pnl ?? metrics.referencePnl;
-    add("cost-return", metrics.reference ? "持仓·参考" : "持仓涨跌", costReturn == null ? "--" : `${signedMoney(pnl)} ${signedPercent(costReturn)}`, costReturn, `持仓涨跌相对成本。参考值采用已有报价及汇率。${valuationNote}`);
+    add("cost-return", metrics.reference ? "持仓·参考" : "持仓涨跌", costReturn == null ? "--" : `${signedMoney(pnl)} ${pnlPercent(costReturn)}`, costReturn, `持仓涨跌相对成本。参考值采用已有报价及汇率。${valuationNote}`);
     const dailyNotes = portfolioDailyQuoteNotes(book.summary || {});
     const dailyLabel = book.summary?.daily_pnl_delayed_count ? '前收·延迟' : '较前收参考';
     const partial = metrics.partialDaily != null;
-    add("daily-return", partial ? `前收${metrics.dailyCount}/${metrics.count}` : dailyLabel, partial ? signedMoney(metrics.partialDaily) : metrics.dailyReturn == null ? "--" : `${signedMoney(metrics.dailyPnl)} ${signedPercent(metrics.dailyReturn)}`, partial ? metrics.partialDaily : metrics.dailyReturn, `按当前仓位估算较前收的价格变化。${partial ? '仅汇总有有效前收数据的持仓，覆盖不足，整体涨跌幅待补齐。' : ''}${dailyNotes.join(' · ') || valuationNote}`);
+    add("daily-return", partial ? `前收${metrics.dailyCount}/${metrics.count}` : dailyLabel, partial ? signedMoney(metrics.partialDaily) : metrics.dailyReturn == null ? "--" : `${signedMoney(metrics.dailyPnl)} ${pnlPercent(metrics.dailyReturn)}`, partial ? metrics.partialDaily : metrics.dailyReturn, `按当前仓位估算较前收的价格变化。${partial ? '仅汇总有有效前收数据的持仓，覆盖不足，整体涨跌幅待补齐。' : ''}${dailyNotes.join(' · ') || valuationNote}`);
     add("principal", "登记本金", metrics.principal == null || metrics.principal === 0 ? "未设置" : money(metrics.principal), null, "手动登记的组合本金");
     add("net-assets", metrics.reference ? "参考净资产" : "净资产", money(metrics.netAssets), null, `净资产含现金。${valuationNote}`);
     const capitalChange = metrics.capitalChange ?? metrics.referenceCapital;
     const capitalReturn = capitalChange == null ? null : capitalChange / metrics.principal * 100;
-    add("capital-change", metrics.reference ? "本金·参考" : "较本金增减", capitalChange == null ? (metrics.principal > 0 ? "待估值确认" : "本金未设置") : `${signedMoney(capitalChange)} ${signedPercent(capitalReturn)}`, capitalChange, `净资产较本金的增减，未分离出入金，不等于投资收益。${valuationNote}`);
-    if (!(metrics.principal > 0) && window.PortfolioBooks) {
+    add("capital-change", metrics.reference ? "本金·参考" : "较本金增减", capitalChange == null ? (metrics.principal > 0 ? "待估值确认" : "本金未设置") : `${signedMoney(capitalChange)} ${pnlPercent(capitalReturn)}`, capitalChange, `净资产较本金的增减，未分离出入金，不等于投资收益。${valuationNote}`);
+    if (!(metrics.principal > 0) && !book.role && window.PortfolioBooks) {
       const action = el('button', 'text-button', '设置本金'); action.type = 'button';
       action.addEventListener('click', async () => {
         setView('portfolio', {refresh:false});
@@ -230,19 +241,26 @@ function renderFreshnessStatus() {
   news.append(el("small", "", `采集 ${formatDate(latest("discovered_at", fresh.news_collected_at), true)} · 分析 ${formatDate(latest("analyzed_at", fresh.news_analyzed_at), true)}`));
   if (newsErrors.length) news.append(diagnosticNotice("news", newsErrors));
   const quotes = el("div", "freshness-cell freshness-assets");
-  quotes.append(el("span", "freshness-title", "资产报价"));
+  quotes.setAttribute("role", "region"); quotes.setAttribute("aria-label", "资产报价");
   const quoteRows = el("div", "freshness-quotes");
   for (const [key, name] of Object.entries(ASSET_NAMES)) {
-    const asset = state.assets?.assets?.find(row => row.key === key);
-    const status = !asset ? "待获取" : ({live:"来源有效报价",delayed:"延迟",closed:"休市末价",stale:"上次报价"}[asset.quote_status] || "待确认");
-    const rawChange = key === "US5Y" ? asset?.change_bps : asset?.change_24h;
+    const direct = recentAssetQuote(state.assets?.current_quotes?.[key]);
+    const reference = !direct && key === "OIL" ? recentAssetQuote(state.assets?.oil_reference) : null;
+    const asset = direct || reference;
+    const status = asset ? "实时" : "实时源缺失";
+    const rawChange = key === "US5Y" ? asset?.change_bps : asset?.change_pct ?? asset?.change_24h;
     const change = (typeof rawChange === "number" || typeof rawChange === "string" && rawChange.trim() !== "") && Number.isFinite(Number(rawChange)) ? Number(rawChange) : null;
     const changeText = change == null ? "--" : key === "US5Y" ? `${change >= 0 ? "+" : ""}${change.toFixed(2)} bp` : signedPercent(change);
-    const row = el("div", "freshness-quote"), label = el("button", "text-button", name);
+    const row = el("div", "freshness-quote"), label = el("button", "text-button", key === "OIL" ? reference ? `WTI · ${reference.symbol}` : "WTI 近月期货" : name);
+    if (key === "OIL") label.title = reference ? `${reference.name} · ${reference.unit} · ${reference.source}` : "NYMEX WTI 近月期货 · USD/桶";
     row.dataset.asset=key; label.type="button"; label.addEventListener("click",()=>setView("assets"));
     const changeNode = el("strong", `freshness-change ${change == null || change === 0 ? "neutral" : change > 0 ? "positive" : "negative"}`, changeText);
-    changeNode.title=key === "US5Y" ? "较前收的收益率变化；1 bp = 0.01 个百分点，不是债券价格涨跌幅" : "近24小时报价涨跌幅";
-    changeNode.setAttribute("aria-label", `${name}${key === "US5Y" ? "收益率变化" : "近24小时涨跌幅"} ${changeText}`);
+    changeNode.title=key === "US5Y" ? "较前收的收益率变化；1 bp = 0.01 个百分点" : asset?.change_pct != null ? "较前收涨跌幅" : "近24小时报价涨跌幅";
+    if (reference && change == null) {
+      changeNode.textContent = `${formatAssetPrice(reference)} ${reference.unit}`;
+      changeNode.title = `${reference.name} 最近成交价`;
+    }
+    changeNode.setAttribute("aria-label", `${label.textContent} ${changeNode.title} ${changeNode.textContent}`);
     row.append(label, changeNode, el("span", `freshness-quote-status${asset?.quote_status === "stale" || !asset ? " status-warning" : ""}`, status), el("time", "", asset?.price_time ? formatDate(asset.price_time, true) : "--"));
     quoteRows.append(row);
   }
@@ -461,6 +479,11 @@ function renderHoldingFocus(events) {
   const activeEvent = document.activeElement?.closest?.("[data-holding-event]")?.dataset.holdingEvent;
   const data = state.dashboard || {}, positions = data.portfolio?.positions || [];
   const focus = el("div");
+  if (!overviewPortfolioVisible(data.portfolio)) {
+    focus.append(el("p", "quiet-note", "当前组合未在总览展示"));
+    container.replaceChildren(focus);
+    return;
+  }
   if (events.length) focus.append(el("p","holding-focus-scope",`${data.portfolio?.name || "当前组合"} · 当前新闻窗口 ${events.length} 条关联记录${events.length>3 ? " · 展示重点 3 条" : ""}${state.liveNews?._startup_cache || !state.liveNews && data._startup_cache ? " · 上次缓存，待更新" : ""}`));
   if (!events.length) focus.append(el("p", "quiet-note", positions.length ? "当前窗口暂无匹配事件" : "尚未录入持仓"));
   events.slice(0,3).forEach(item => {

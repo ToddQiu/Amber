@@ -11,7 +11,7 @@
   let refreshTimer = null;
   const analysisPath = '/api/portfolio/instrument-analysis';
   const portfolioExportLabel = '导出全组合 AI 分析';
-  const analysisStatus = {waiting:'等待分析', stale:'Skill 已更新，等待重新分析', pending:'正在生成分析', ready:'OpenAI 分析', insufficient:'公开资料不足', error:'分析暂未完成'};
+  const analysisStatus = {waiting:'等待分析', stale:'Skill 已更新，等待重新分析', pending:'正在生成分析', ready:'模型分析', insufficient:'公开资料不足', error:'分析暂未完成'};
   const ratingTones = new Map([['买入','positive'], ['观察','neutral'], ['卖出','negative']]);
   let analysisRows = {}, analysisKey = '', analysisError = '', analysisTimer = null, analysisVersion = 0;
   const exporting = new Set();
@@ -33,11 +33,12 @@
     const note = document.getElementById('pw-ai-config');
     if (!note) return;
     const enabled = canGenerateAnalysis();
-    note.hidden = enabled || !analysisActive(portfolioContext.id);
+    const denied = Object.values(analysisRows).find(row => row.credential_error || row.error?.includes('权限验证失败'));
+    note.hidden = (enabled && !denied) || !analysisActive(portfolioContext.id);
     document.getElementById('pw-ai-config-status').textContent = enabled
-      ? 'API Key 已读取 · 新分析使用 DSA 方法'
-      : '请在「设置 → API Key」填写你自己的 OpenAI Key';
-    document.getElementById('pw-ai-config-settings').hidden = enabled;
+      ? (denied ? (denied.credential_error ? denied.error : '请在设置中测试当前账号的模型连接。') : '新分析使用 DSA 方法')
+      : '当前显示规则初判；请在设置中填写所选服务商的 API Key 以生成模型分析。';
+    document.getElementById('pw-ai-config-settings').hidden = enabled && !denied;
   }
 
   function ratingBadge(rating) {
@@ -45,10 +46,34 @@
     return tone ? el('span', `pw-rating ${tone}`, rating) : null;
   }
 
+  function initialReading(item) {
+    const fund = item.market === 'FUND';
+    const current = ['live','closed','break'].includes(item.quote_status);
+    const stamp = fund ? date(item.nav_date) : item.quote_time && formatDate(item.quote_time,true);
+    const change = current && finite(item.change_pct) && stamp ? item.change_pct : null;
+    const basis = fund ? '单位净值' : item.quote_status === 'closed' ? '最近收盘' : '报价';
+    const summary = change != null ? `${stamp} ${basis}较${fund ? '上期净值' : '前收'}${change > 0 ? '走高' : change < 0 ? '走低' : '持平'}（${signedPercent(change)}）。` :
+      current && finite(item.price) && stamp ? `${stamp} ${basis}为 ${price(item.price,item)}，尚缺可比涨跌幅。` :
+      '暂列观察，等待有时点的可比报价。';
+    const focus = item.signal_available && item.news_count > 0 && finite(item.news_score)
+      ? `${item.news_count} 条关联消息，新闻分数 ${item.news_score.toFixed(2)}；核对最新披露能否解释价格变化。`
+      : fund || ['etf','fund'].includes(String(item.asset_type).toLowerCase()) ? '对照同期跟踪指数与最新披露的重仓股表现。'
+      : '对照同行同期表现，再核对公司最新业绩或指引。';
+    return {summary, focus};
+  }
+
   function fillAnalysisSummary(node) {
     const result = analysisRows[node.dataset.analysisTarget] || {}, analysis = result.analysis;
+    if (!analysis?.summary && !result.rating && node.positionItem) {
+      const reading = initialReading(node.positionItem);
+      const stateNote = result.status === 'pending' ? '模型生成中' : analysisError || '';
+      node.replaceChildren(fact('规则初判', reading.summary, stateNote), fact('观察重点', reading.focus));
+      if (result.error && !result.credential_error && !result.error.includes('权限验证失败') && canGenerateAnalysis())
+        node.append(el('small','pw-source',result.error));
+      return;
+    }
     const status = analysisError ? '分析读取失败' : analysisStatus[result.status] || '等待自动分析';
-    const updated = analysis?.generated_at ? `${analysis.workflow ? 'DSA 适配' : 'OpenAI'} · ${formatDate(analysis.generated_at, true)}` : '';
+    const updated = analysis?.generated_at ? `${analysis.workflow ? 'DSA 适配' : '模型分析'} · ${formatDate(analysis.generated_at, true)}` : '';
     const issue = result.error || analysisError;
     const summary = result.status === 'insufficient' ? issue || status : analysis?.summary || issue || status;
     const rating = ratingBadge(result.rating);
@@ -338,6 +363,7 @@
     const research = panel('research'), cards = item.workspace?.cards || [], card = cards[0];
     const summary = el('div', 'pw-research-summary pw-auto-summary');
     summary.dataset.analysisTarget = target(item);
+    summary.positionItem = item;
     fillAnalysisSummary(summary);
     research.append(summary);
     if (card) {
@@ -412,6 +438,10 @@
     heading.append(el('h2', '', `${instrumentName(item)} · 完整资料`), button('关闭', () => detailsDialog.close()));
     body.append(heading);
     const auto = analysisRows[target(item)], result = auto?.analysis;
+    if (!result?.summary) {
+      const reading = initialReading(item);
+      body.append(fact('规则初判',reading.summary), fact('观察重点',reading.focus));
+    }
     if (auto) {
       const section = el('section', 'pw-research');
       section.append(el('h3', '', '标的自动分析'));
@@ -432,7 +462,7 @@
         if (result.drivers) content.append(fact('驱动因素', result.drivers));
         if (result.watch) content.append(fact('观察重点', result.watch));
         content.append(el('p', 'pw-source', [auto.status !== 'ready' ? '上次分析' : '', result.workflow,
-          result.model || 'OpenAI', formatDate(result.generated_at, true)].filter(Boolean).join(' · ')));
+          result.model || '模型分析', formatDate(result.generated_at, true)].filter(Boolean).join(' · ')));
         for (const evidence of result.evidence || []) {
           const stamp = evidence.as_of?.length === 10 ? evidence.as_of : evidence.as_of ? formatDate(evidence.as_of, true) : '';
           const line = el('p', 'pw-evidence', [`[${evidence.id}] ${evidence.label}`, evidence.source, stamp].filter(Boolean).join(' · '));

@@ -43,6 +43,7 @@ def _font_paths():
     # the application package. TTFont embeds only the glyphs used by this PDF.
     windows = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
     return [windows / name for name in ("simkai.ttf", "msyh.ttc", "simhei.ttf", "malgun.ttf")] + [
+        Path("/usr/share/fonts/truetype/arphic/ukai.ttc"),
         Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
         Path("/usr/share/fonts/truetype/arphic/uming.ttc"),
     ]
@@ -565,7 +566,8 @@ def _write(record, destination):
                 checkpoints.append([f"{title}\n{row.get('session_date') or ''}", reading, judgement])
             story.append(table(["验证阶段 / 交易日", "相对冻结基准涨跌", "判断与来源"], checkpoints, [.22, .22, .56], compact=True))
             for row in item.get("followup") or []:
-                meta = " · ".join(filter(None, (row.get("source"), source_stamp(row.get("as_of")))))
+                when = moment(row["as_of"]) if row.get("phase") else source_stamp(row.get("as_of"))
+                meta = " · ".join(filter(None, (row.get("source"), when)))
                 story.append(annotated(f"后续披露与报道 · {row.get('title') or '公开资料'}", url=row.get("url"),
                                        details=(meta,), style="small"))
             pricing = item.get("pricing") or {}
@@ -616,6 +618,8 @@ def _write(record, destination):
                 story.extend([para({"CN": "A股", "US": "美股", "HK": "港股", "KR": "韩股"}.get(row.get("market"), row.get("market")), "item"),
                               para(row.get("summary")), para(f"原因推演：{row.get('drivers', '')}"),
                               para(f"验证：{row.get('watch', '')}")])
+                if row.get("update"):
+                    story.append(para(f"较上期：{row['update']}"))
                 add_refs(story, row.get("refs"))
         if narrative.get("portfolio"):
             story.append(para("对持仓与白名单的影响", "heading"))
@@ -707,21 +711,35 @@ def _write(record, destination):
         para(f"报告编号：{record.get('id', '暂无')}。本 PDF 导出已存档内容，不重新采集或回填行情。", "small"),
     ]
     if report.get("late"):
-        metadata.append(para("本份为实际生成时点的更新记录，不回填为盘前已知信息。" if report.get("market") == "GLOBAL" else "盘前时段已过：本份为补看记录，不计入盘前观点验证。", "small"))
+        metadata.append(para("按本期数据窗口截稿，验证从发布后开始。" if report.get("market") == "GLOBAL" else "盘前时段已过：本份为补看记录，不计入盘前观点验证。", "small"))
     if report.get("markets"):
         metadata.append(table(["市场", "生成时所处时段", "所引收盘交易日"],
                               [[r["name"], r["phase"], r.get("quote_session_date") or "未确认"] for r in report["markets"]], [.2, .35, .45], compact=True))
     front_page = report.get("front_page")
     if front_page:
         story.append(para(f"{identity}   |   生成 {moment(report.get('generated_at'), compact=True)}", "small"))
+        if report.get("sentiment_snapshot"):
+            add_sections(story, [report["sentiment_snapshot"]])
+        if current := report.get("cutoff_quotes"):
+            story.append(para(current["title"], "frontHeading"))
+            story.append(para(current["summary"], "source"))
+            if current["rows"]:
+                story.append(table(["标的","截稿报价","报价时间（北京）","来源"],
+                    [[row["title"], row["detail"], datetime.fromisoformat(row["as_of"]).astimezone(ZoneInfo("Asia/Shanghai")).strftime("%m-%d %H:%M:%S") if row.get("as_of") else "—",
+                      row.get("source") or "—"] for row in current["rows"]], [.29,.29,.18,.24], compact=True))
         add_front_page(story, front_page)
         story.append(PageBreak())
     else:
         story.append(para(identity))
         story.extend(metadata)
+        if report.get("sentiment_snapshot"):
+            add_sections(story, [report["sentiment_snapshot"]])
     market_detail = report.get("market_detail")
     narrative_review = report.get("narrative_review")
     sections = report.get("sections") or []
+    if not front_page and report.get("cutoff_quotes"):
+        add_sections(story, [report["cutoff_quotes"]])
+    add_sections(story, report.get("us_update") or [])
     if market_detail:
         add_market_detail(story, market_detail)
     if narrative_review:

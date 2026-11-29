@@ -60,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
             config.analysis.model,
             watchlist=config.watchlist,
             api_key=getattr(config.analysis, "api_key", None),
+            provider=getattr(config.analysis, "provider", "openai"),
+            base_url=getattr(config.analysis, "base_url", ""),
         )
         store = NewsStore(config.storage.database)
     except (OSError, ValueError, RuntimeError) as exc:

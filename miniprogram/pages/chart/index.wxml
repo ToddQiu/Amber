@@ -1,0 +1,20 @@
+<view class="surface">
+  <text class="page-title">{{name || target}}</text>
+  <view class="controls chart-modes">
+    <button wx:for="{{modes}}" wx:key="key" class="{{mode===item.key?'primary':'secondary'}}" data-key="{{item.key}}" bindtap="modeChange" disabled="{{item.disabled}}">{{item.label}}</button>
+    <button class="icon" bindtap="load" loading="{{loading}}" disabled="{{loading}}" aria-label="刷新图表"><image wx:if="{{!loading}}" src="/static/refresh-selected.png"/></button>
+  </view>
+  <view wx:if="{{error}}" class="notice" role="alert">{{error}}</view>
+  <text wx:if="{{loading}}" class="meta loading-status">正在取得行情…</text>
+  <text wx:if="{{cached}}" class="meta cache-status">保留上次图表 · 数据时间见下方，不是最新报价</text>
+  <text class="body chart-value" selectable="true">{{latest}}</text>
+  <view class="chart-stage">
+    <canvas hidden="{{!hasChart}}" id="prices" canvas-id="prices" class="chart" bindtap="inspect"/>
+    <view wx:if="{{!hasChart}}" class="chart-empty"><text>{{loading?'正在加载 K 线':'暂未取得该周期行情'}}</text><button wx:if="{{!loading}}" class="secondary" bindtap="load">重试</button></view>
+  </view>
+  <view wx:if="{{windowMax>0}}" class="controls chart-navigator"><slider min="0" max="{{windowMax}}" step="1" value="{{windowStart}}" bindchanging="windowChange" bindchange="windowChange" aria-label="历史窗口"/><button class="secondary" bindtap="latestWindow">最新</button></view>
+  <text class="meta">{{source}}</text><text class="meta">{{note}}</text>
+  <text wx:if="{{hasChart}}" class="section-title block">技术观察</text>
+  <view wx:for="{{indicators}}" wx:key="label" class="list-item"><text>{{item.label}} · {{item.value}}</text><text class="meta">{{item.note}}</text></view>
+  <text class="meta notice-copy">均线只描述已发生的价格，不是买卖指令或上涨概率。</text>
+</view>

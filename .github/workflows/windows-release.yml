@@ -1,5 +1,4 @@
-name: Windows installer release
-# Initialize native calendar libraries before starting concurrent monitor threads.
+name: Windows cloud installer release
 on:
   push:
     branches: [main]
@@ -31,17 +30,13 @@ jobs:
           node-version: '22'
       - name: Install build dependencies
         run: |
-          python -m pip install '.[translation]' pyinstaller pytest pytest-subtests pypdf
+          python -m pip install '.[hosted]' pytest pytest-subtests pypdf
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm --prefix desktop ci
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm --prefix translation_runtime ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm install --prefix .qa-runtime --no-save playwright
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           choco install nsis -y --no-progress
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/prepare_hosted_translation.py --root .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Regression checks
         run: |
@@ -57,15 +52,15 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/test_portfolio_auto_analysis.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Build empty-profile application
+      - name: Build cloud desktop application
         run: |
-          python scripts/build_desktop_package.py --node (Get-Command node).Source
+          python scripts/build_desktop_package.py --cloud
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify application before compression
         run: |
           $env:NODE_PATH = "$PWD/.qa-runtime/node_modules"
           $payload = Get-ChildItem dist -Directory | Select-Object -First 1
-          node tests/check_portable_package.cjs $payload.FullName
+          node tests/check_cloud_package.cjs $payload.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build installer
         run: |
@@ -96,12 +91,12 @@ jobs:
           ## 下载与安装
           Windows 10/11 64 位用户请下载 **$name**，双击安装。无需另外安装 Python 或 Node.js。
 
-          - 默认持仓、账户余额与监测列表为空，不包含个人数据库、密钥或研究记录。
-          - 内置英译中模型；行情和新闻需要联网，AI 分析需自行配置 API 凭据。
+          - 使用网站账号登录，网页与桌面共用持仓、研究记录及账号权限。
+          - 网站和云端数据库为主源；安装包不包含个人数据库、密钥或研究记录，不启动本地服务。
           - 本版本未作商业代码签名，Windows 可能显示未知发布者。
-          - 组合分析自动采集公开历史行情并按本地公式计算，不消耗 AI API 额度；支持导出持仓组合分析 PDF。
-          - 提交到 main 后自动构建；本次源码：$env:GITHUB_SHA。覆盖安装保留本机账户数据。
-          - 安装、首次启动、离线翻译、数据保留及卸载检查均由 Windows 构建任务验证。
+          - 保留完整工作台和文件导出；业务功能由同一云端服务提供。
+          - 提交到 main 后自动构建；本次源码：$env:GITHUB_SHA。覆盖安装保留登录配置和云端数据。
+          - 安装、隐藏沙箱启动、数据保留及卸载检查均由 Windows 构建任务验证。
           - Source code (zip/tar.gz) 为源码，普通用户请选择上面的 exe 文件。
 
           SHA-256: $hash

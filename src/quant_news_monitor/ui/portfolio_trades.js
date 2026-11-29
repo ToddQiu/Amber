@@ -5,6 +5,7 @@
   const money = (value, currency, signed = false) => !finite(value) ? '--' : (signed && value > 0 ? '+' : '') + formatPortfolioMoney(value, currency);
   const requestId = () => window.crypto?.randomUUID?.() || `trade-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   let portfolio = {}, selected = '', busy = false, editing = null, operation = '', detailRequest = 0;
+  let inline = null, inlineRequest = 0;
   const dialog = el('dialog', 'modal portfolio-trades-dialog'); dialog.id = 'portfolio-trades-dialog';
   dialog.setAttribute('aria-label', '成交账本与已实现净盈亏'); document.body.append(dialog);
   const manual = el('dialog', 'modal portfolio-trade-manual-dialog'); manual.id = 'portfolio-trade-manual-dialog';
@@ -12,7 +13,7 @@
 
   function update(value) {
     const changed = selected && selected !== (value?.id || portfolioContext.id);
-    if (changed) { dialog.close(); manual.close(); editing = null; }
+    if (changed) { unmount(); dialog.close(); manual.close(); editing = null; }
     portfolio = value || {}; selected = portfolio.id || portfolioContext.id;
     const summary = portfolio.trades?.summary;
     const amount = summary?.realized_net_base;
@@ -22,7 +23,7 @@
     valueNode.textContent = money(amount, portfolio.base_currency || 'CNY', true);
     valueNode.className = finite(amount) && amount > 0 ? 'positive' : finite(amount) && amount < 0 ? 'negative' : '';
     const pctNode = document.getElementById('portfolio-realized-pct'), pct = summary?.realized_return_pct;
-    pctNode.textContent = finite(pct) ? `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%` : '--';
+    pctNode.textContent = finite(pct) ? `（${pct > 0 ? '+' : ''}${pct.toFixed(2)}%）` : '--';
     pctNode.className = finite(pct) && pct > 0 ? 'positive' : finite(pct) && pct < 0 ? 'negative' : '';
     pctNode.title = '累计已实现净盈亏 ÷ 已卖出部分对应成本（含未计入均价的买入费用）；仅统计已记录卖出，费用或汇率缺失、尚无卖出成本时不计算。';
     tile.classList.toggle('positive', finite(amount) && amount > 0); tile.classList.toggle('negative', finite(amount) && amount < 0);
@@ -33,6 +34,18 @@
     valueNode.title = status.title = `${valueNode.textContent}；${status.textContent}。累计仅包含已记录成交，不自动推测旧交易。`;
     document.getElementById('portfolio-realized-open').setAttribute('aria-label', `累计已实现净盈亏 ${valueNode.textContent}，${status.textContent}`);
     if (dialog.open) open();
+    if (inline) loadInline();
+  }
+
+  function initialRow(row) {
+    const sourceCost = finite(row.original_cost) && row.cost_currency;
+    const cost = sourceCost ? row.original_cost : row.average_cost;
+    const currency = sourceCost ? row.cost_currency : row.currency;
+    return `<tr class="trade-initial-row"><td>${esc(formatDate(row.recorded_at, true))}<small>登记时间 · 期初持仓导入</small></td>
+      <td>${esc(row.name)}<small>${esc(row.market)} · ${esc(row.symbol || '代码待补')}</small><small>${esc(row.source)}</small>
+      <details class="trade-rationale"><summary>导入说明</summary><p>存量资料快照，实际成交日期和费用待补，不计入成交金额及已实现盈亏。</p><p>${esc(row.entry_analysis || '')}</p><p>${esc(row.buy_reason || '')}</p></details></td>
+      <td>${esc(row.quantity)}<small>导入数量</small></td><td>${money(cost * row.quantity, currency)}<small>单位成本 ${money(cost, currency)}</small></td>
+      <td>未提供</td><td>不计已实现</td></tr>`;
   }
 
   function recordRow(row) {
@@ -58,16 +71,47 @@
       ${sell && !row.fee_complete ? `<button type="button" class="text-button" data-complete-fees="${esc(row.id)}">补全费用</button>` : ''}</td></tr>`;
   }
 
-  function render() {
+  function render(target = dialog) {
     const summary = portfolio.trades?.summary || {}, records = portfolio.trades?.records || [], base = portfolio.base_currency || 'CNY';
+    const initial = portfolio.trades?.initial_positions || [];
+    const rows = [...records, ...initial].sort((a,b) => String(b.trade_date || b.recorded_at).localeCompare(String(a.trade_date || a.recorded_at)) || String(b.recorded_at).localeCompare(String(a.recorded_at)));
+    const embedded = target !== dialog;
     const incomplete = Number(summary.incomplete_count || 0);
     const coverage = incomplete ? `${incomplete}笔成本或费用未核对，完整累计暂不计算。` : summary.fx_complete === false ? '换汇数据不全，完整折合累计暂不计算。' : '已扣除已记录且未计入成本的相关买卖费用。';
-    dialog.innerHTML = `<article><header class="trade-heading"><h2>成交账本 · 已实现净盈亏</h2><button type="button" class="secondary-button" data-trades-close>关闭</button></header>
+    target.innerHTML = `<article><header class="trade-heading"><h2>${embedded ? '持仓成交流水' : '成交账本 · 已实现净盈亏'}</h2>${embedded ? '<button type="button" class="secondary-button" data-ledger-refresh>刷新流水</button>' : '<button type="button" class="secondary-button" data-trades-close>关闭</button>'}</header>
+      ${embedded ? '<p class="form-note">本组合的建仓、加仓、减仓与清仓自动记录于此；期初持仓导入单独标明。</p>' : ''}
       <div class="trade-summary"><span>累计已实现净盈亏<strong>${money(summary.realized_net_base,base,true)}</strong></span><span>已登记买卖费用<strong>${money(summary.fees_base,base)}</strong></span><span>已记录卖出<strong>${Number(summary.sell_count || 0)}笔</strong></span></div>
       <p class="form-note">${esc(coverage)} ${finite(summary.known_realized_net_base) && !finite(summary.realized_net_base) ? `已知部分 ${money(summary.known_realized_net_base,base,true)}，不是完整累计。` : ''}</p>
-      <div class="trade-table-scroll"><table><thead><tr><th>成交日期</th><th>标的</th><th>数量 / 成交价</th><th>对应成本</th><th>费用</th><th>已实现净盈亏</th></tr></thead><tbody>${records.length ? records.slice().sort((a,b) => String(b.trade_date).localeCompare(String(a.trade_date)) || String(b.recorded_at).localeCompare(String(a.recorded_at))).map(recordRow).join('') : '<tr><td colspan="6">尚无成交记录；过去已清仓但未保存的交易可手工补录。</td></tr>'}</tbody></table></div>
+      <div class="trade-table-scroll"><table><thead><tr><th>日期 / 类型</th><th>标的</th><th>数量 / 成交价</th><th>对应成本</th><th>费用</th><th>已实现净盈亏</th></tr></thead><tbody>${rows.length ? rows.map(row => row.action === 'initial' ? initialRow(row) : recordRow(row)).join('') : '<tr><td colspan="6">尚无持仓流水。建仓、加仓、减仓和清仓后会自动显示；旧成交可按账单补录。</td></tr>'}</tbody></table></div>
       <p class="form-note">清仓后总收益率按整轮原币扣费净盈亏除以买入总成本计算。到账股息沿用股息记录，单列展示。资金变动为账本现金流，现金余额以账户设置为准。</p>
       <footer class="trade-footer"><button type="button" class="primary-button" data-manual-trade>补录历史成交</button><button type="button" class="secondary-button" data-trade-dividends>股息管理</button><span class="quiet-note">补录仅保存到账本。</span></footer></article>`;
+  }
+
+  function unmount() {
+    inlineRequest++;
+    if (inline) inline.replaceChildren();
+    inline = null;
+  }
+
+  function mount(node) {
+    unmount(); inline = node;
+    node.addEventListener('click', handleClick);
+    return loadInline();
+  }
+
+  async function loadInline() {
+    if (!inline) return;
+    const target = inline, book = portfolioContext.id, request = ++inlineRequest;
+    if (!target.childElementCount) target.innerHTML = '<p role="status">正在读取持仓流水…</p>';
+    try {
+      const data = await api('/api/portfolio/details');
+      if (request !== inlineRequest || inline !== target || book !== portfolioContext.id || data.portfolio_id !== book) return;
+      portfolio = {...portfolio, trades:data.trades};
+      render(target);
+    } catch (error) {
+      if (request !== inlineRequest || inline !== target || book !== portfolioContext.id) return;
+      target.innerHTML = `<p role="alert">${esc(error.message)}</p><button type="button" class="secondary-button" data-ledger-refresh>重新读取流水</button>`;
+    }
   }
 
   async function open() {
@@ -184,7 +228,8 @@
     finally { busy = false; buttons.forEach(node => { node.disabled = false; }); }
   }
 
-  dialog.addEventListener('click', event => {
+  function handleClick(event) {
+    if (event.target.closest('[data-ledger-refresh]')) loadInline();
     if (event.target.closest('[data-trades-retry]')) open();
     if (event.target.closest('[data-trades-close]')) dialog.close();
     if (event.target.closest('[data-trade-dividends]')) { dialog.close(); window.Investment?.selectSection('dividends'); }
@@ -193,11 +238,12 @@
     if (complete) openManual((portfolio.trades?.records || []).find(row => row.id === complete.dataset.completeFees));
     const template = event.target.closest('[data-trade-template]');
     if (template) openTemplate((portfolio.trades?.records || []).find(row => row.id === template.dataset.tradeTemplate));
-  });
+  }
+  dialog.addEventListener('click', handleClick);
   manual.addEventListener('click', event => { if (!busy && event.target.closest('[data-manual-close]')) manual.close(); });
   manual.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   document.getElementById('portfolio-realized-open').addEventListener('click', open);
-  window.addEventListener('portfolio-change', () => { detailRequest++; dialog.close(); manual.close(); portfolio = {}; selected = portfolioContext.id; editing = null; update(portfolio); });
-  window.PortfolioTrades = {update, open, openManual};
+  window.addEventListener('portfolio-change', () => { detailRequest++; unmount(); dialog.close(); manual.close(); portfolio = {}; selected = portfolioContext.id; editing = null; update(portfolio); });
+  window.PortfolioTrades = {update, open, openManual, mount, unmount};
   update(state.dashboard?.portfolio);
 })();

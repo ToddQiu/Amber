@@ -382,7 +382,7 @@ class NewsStore:
             return int(connection.execute("SELECT COUNT(*) FROM news_items").fetchone()[0])
 
     def recent_news(self, limit: int = 100, *, language: str = "all", market: str | None = None,
-                    symbol: str | None = None) -> list[dict[str, object]]:
+                    symbol: str | None = None, published_since: str = "") -> list[dict[str, object]]:
         with self._session() as connection:
             rows = connection.execute(
                 """
@@ -394,6 +394,7 @@ class NewsStore:
                 FROM current_news_items AS n
                 LEFT JOIN alerts AS a ON a.fingerprint = n.fingerprint
                 WHERE n.analyzed_at IS NOT NULL
+                  AND n.published_at >= ?
                   AND n.source != 'demo' AND n.title NOT LIKE '[演示数据]%'
                   AND (? != 'zh' OR n.title GLOB '*[一-龥]*')
                   AND (? IS NULL OR n.market = ?)
@@ -401,11 +402,11 @@ class NewsStore:
                 ORDER BY n.published_at DESC, n.fingerprint ASC
                 LIMIT ?
                 """,
-                (language, market, market, symbol, symbol, max(1, min(limit, 10000))),
+                (published_since, language, market, market, symbol, symbol, max(1, min(limit, 10000))),
             ).fetchall()
         return [_serialize_news_row(row) for row in rows]
 
-    def recent_alerts(self, limit: int = 50) -> list[dict[str, object]]:
+    def recent_alerts(self, limit: int = 50, *, published_since: str = "") -> list[dict[str, object]]:
         with self._session() as connection:
             rows = connection.execute(
                 """
@@ -417,6 +418,7 @@ class NewsStore:
                 FROM alerts AS a
                 JOIN current_news_items AS n ON n.fingerprint = a.fingerprint
                 WHERE n.analyzed_at IS NOT NULL AND n.source != 'demo' AND n.title NOT LIKE '[演示数据]%'
+                  AND n.published_at >= ?
                   AND CASE WHEN json_valid(n.analysis_metadata) THEN
                       json_extract(n.analysis_metadata, '$.judgment_version') = 'evidence-v1'
                       AND json_extract(n.analysis_metadata, '$.evidence_status') = 'supported'
@@ -424,7 +426,7 @@ class NewsStore:
                 ORDER BY a.created_at DESC, a.fingerprint ASC
                 LIMIT ?
                 """,
-                (max(1, min(limit, 10000)),),
+                (published_since, max(1, min(limit, 10000))),
             ).fetchall()
         return [_serialize_news_row(row) for row in rows]
 

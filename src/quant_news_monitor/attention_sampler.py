@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from .research_ledger import canonical, timestamp
 
-NAMES = {"xiaohongshu": "小红书", "douyin": "抖音", "x": "X", "threads": "Threads"}
+NAMES = {"xiaohongshu": "小红书", "douyin": "抖音", "x": "X", "threads": "Threads", "reddit": "Reddit", "instagram": "Instagram"}
 VERSION = "receipt-day-v2"
 
 

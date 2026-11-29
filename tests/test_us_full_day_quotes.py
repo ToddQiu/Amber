@@ -30,7 +30,7 @@ def chart():
 
 def snapshot(stamp='2026-11-15T21:59:30-05:00', price=115.5):
     return {'symbol': 'TEST', 'currency': 'USD', 'quoteType': 'ETF',
-            'exchangeTimezoneName': 'America/New_York', 'marketState': 'OVERNIGHT',
+            'exchangeTimezoneName': 'America/New_York', 'marketState': 'OVERNIGHT', 'quoteSourceName':'BOATS Real Time Price',
             'regularMarketPrice': 110, 'regularMarketTime': at('2026-11-13T16:00:00-05:00').timestamp(),
             'regularMarketPreviousClose': 100, 'overnightMarketPrice': price,
             'overnightMarketTime': at(stamp).timestamp(), 'exchangeDataDelayedBy': 15}
@@ -73,7 +73,7 @@ def test_weekends_holidays_and_premarket_are_not_overnight(now):
     {'overnightMarketTime': at('2026-11-13T19:58:00-05:00').timestamp()},
     {'overnightMarketTime': at('2026-11-16T22:00:00-05:00').timestamp()},
     {'overnightMarketPrice': float('nan')}, {'overnightMarketPrice': True},
-    {'currency': 'HKD'}, {'symbol': 'OTHER'},
+    {'currency': 'HKD'}, {'symbol': 'OTHER'}, {'quoteSourceName': 'Delayed Quote'},
 ])
 def test_missing_stale_future_and_unmatched_quotes_never_become_live_overnight(change):
     quote = us_quote_fields(chart(), now=at('2026-11-15T22:00:00-05:00'), latest={**snapshot(), **change})

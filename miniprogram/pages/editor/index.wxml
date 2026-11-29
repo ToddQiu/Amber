@@ -1,0 +1,22 @@
+<view class="surface editor-surface">
+  <text class="page-title">{{title}}</text><view wx:if="{{error}}" class="notice" role="alert">{{error}}</view>
+  <picker wx:if="{{groups.length>1}}" class="group-picker" range="{{groups}}" range-key="label" value="{{groupIndex}}" bindchange="changeGroup" aria-label="选择编辑分组"><view class="picker section-picker"><text>{{groups[groupIndex].label}}</text><text class="meta">{{groupIndex+1}} / {{groups.length}}</text><image src="/static/arrow-right-selected.png"/></view></picker>
+  <view class="field" wx:for="{{fields}}" wx:key="key" hidden="{{item.group!==activeGroup}}"><text class="field-label">{{item.label}}</text>
+    <picker wx:if="{{item.type==='select'}}" range="{{item.options}}" range-key="label" value="{{item.index}}" data-index="{{index}}" bindchange="select"><view class="picker">{{item.options[item.index].label}}</view></picker>
+    <picker wx:elif="{{item.type==='date'}}" mode="date" value="{{item.value}}" data-key="{{item.key}}" bindchange="input"><view class="picker">{{item.value||'选择日期'}}</view></picker>
+    <textarea wx:elif="{{item.type==='textarea'}}" class="input" value="{{item.value}}" maxlength="10000" cursor-spacing="96" show-confirm-bar="true" data-key="{{item.key}}" bindinput="input" aria-label="{{item.label}}"/>
+    <text wx:elif="{{item.type==='readonly'}}" class="input">{{item.value||'输入市场与代码后自动核验'}}</text>
+    <input wx:else class="input" type="{{item.type==='number'?'digit':'text'}}" value="{{item.value}}" maxlength="{{item.key==='url'?2048:120}}" cursor-spacing="96" confirm-type="done" data-key="{{item.key}}" bindinput="input" aria-label="{{item.label}}"/>
+  </view>
+  <view wx:if="{{identityStatus}}" class="meta" role="status">{{identityStatus}}</view>
+  <block wx:if="{{activeGroup==='evidence'}}"><text class="section-title block">证据与反证</text>
+    <view class="evidence" wx:for="{{evidence}}" wx:key="index"><picker range="{{roles}}" value="{{item.roleIndex}}" data-index="{{index}}" data-key="role" bindchange="evidenceInput"><view class="picker">{{roles[item.roleIndex]}}</view></picker>
+      <input class="input" value="{{item.url}}" maxlength="2048" placeholder="原文链接" data-index="{{index}}" data-key="url" bindinput="evidenceInput" aria-label="证据原文链接"/>
+      <picker mode="date" value="{{item.as_of}}" data-index="{{index}}" data-key="as_of" bindchange="evidenceInput"><view class="picker">{{item.as_of||'原文日期（可留空）'}}</view></picker>
+      <textarea class="input" value="{{item.excerpt}}" maxlength="4000" placeholder="事实摘录" data-index="{{index}}" data-key="excerpt" bindinput="evidenceInput" aria-label="事实摘录"/>
+      <button class="icon" data-index="{{index}}" bindtap="removeEvidence" aria-label="移除这条证据"><image src="/static/trash-selected.png"/></button>
+    </view><button class="secondary" bindtap="addEvidence">添加证据 / 反证</button>
+  </block>
+  <button wx:if="{{groups.length>1&&groupIndex<groups.length-1}}" class="secondary next-group" bindtap="nextGroup">下一项：{{groups[groupIndex+1].label}}</button>
+  <view wx:if="{{!keyboardHeight}}" class="editor-actions"><text wx:if="{{error}}" class="save-error" role="alert">{{error}}</text><view class="action-buttons"><button class="secondary" disabled="{{saving}}" bindtap="cancel">取消</button><button class="primary" loading="{{saving}}" disabled="{{saving||!fields.length}}" bindtap="save">{{saving?'保存中':'保存'}}</button></view></view>
+</view>

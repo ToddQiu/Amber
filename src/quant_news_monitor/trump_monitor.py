@@ -224,8 +224,16 @@ class XApiError(RuntimeError):
 
 
 class XCredentialStore:
-    def __init__(self, path: str | Path):
-        self.path = Path(path).resolve()
+    def __init__(self, path: str | Path, config_path=None):
+        self._path = Path(path).resolve()
+        self.config_path = config_path
+
+    @property
+    def path(self):
+        from .config import credential_config_path
+        if self.config_path is not None:
+            return credential_config_path(self.config_path).parent / "data" / self._path.name
+        return self._path
 
     def source(self) -> str:
         if os.environ.get("X_BEARER_TOKEN", "").strip():
@@ -280,7 +288,7 @@ class TrumpMonitor:
         self.poll_interval_seconds = max(15, poll_interval_seconds)
         self.timeout_seconds = timeout_seconds
         self.credentials = credential_store or XCredentialStore(
-            root / "data" / "x_api_token.bin"
+            root / "data" / "x_api_token.bin", Path(config_path).resolve()
         )
         self._lock = threading.RLock()
         self._stop_event = threading.Event()

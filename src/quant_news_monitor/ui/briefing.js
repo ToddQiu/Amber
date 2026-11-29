@@ -18,9 +18,9 @@ window.Briefings = (() => {
   const number = value => typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('zh-CN', {maximumFractionDigits:4}) : '—';
   const pct = value => typeof value === 'number' && Number.isFinite(value) ? `${value > 0 ? '+' : ''}${value.toFixed(2)}%` : '—';
   const direction = value => typeof value === 'number' && Number.isFinite(value) ? value > 0 ? 'positive' : value < 0 ? 'negative' : '' : '';
-  const stamp = (value, zone = 'Asia/Shanghai') => {
+  const stamp = (value, zone = 'Asia/Shanghai', seconds = false) => {
     if (!value || !Number.isFinite(Date.parse(value))) return '待确认';
-    return new Intl.DateTimeFormat('zh-CN', {timeZone:zone,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value));
+    return new Intl.DateTimeFormat('zh-CN', {timeZone:zone,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:seconds?'2-digit':undefined,hour12:false}).format(new Date(value));
   };
   function link(label, href) {
     let url; try { url = new URL(href); } catch { return node('span','',text(label)); }
@@ -195,18 +195,20 @@ window.Briefings = (() => {
       body.append(article);
     }
   }
-  function renderSections(body, sections, refs, zone) {
+  function renderSections(body, sections, refs, zone, compact = false) {
     for (const section of sections) {
       body.append(node('h3','',section.title));
       if (section.summary) body.append(cited('p','',section.summary,refs));
-      for (const row of section.rows || []) {
+      const rows = section.rows || [];
+      for (const row of compact ? rows.slice(0, 2) : rows) {
         const item = node('article','briefing-news');
         item.append(annotated('h4',row.title,refs,row.refs,row.url));
         if (row.detail) item.append(cited('p','',row.detail,refs));
-        const meta = [row.source,sourceStamp(row.as_of,zone)].filter(Boolean).join(' · ');
+        const meta = [row.source,row.phase ? stamp(row.as_of,zone,true) : sourceStamp(row.as_of,zone)].filter(Boolean).join(' · ');
         if (meta) item.append(node('p','briefing-report-source',meta));
         body.append(item);
       }
+      if (compact && rows.length > 2) body.append(node('small','briefing-report-source',`共 ${rows.length} 条，可在全文查看。`));
     }
   }
   const narrativeMode = value => value.mode === 'evidence_rules' ? '有限证据归纳' : value.status === 'limited' ? '叙事研判 · 证据有限' : '叙事研判';
@@ -252,6 +254,7 @@ window.Briefings = (() => {
       for(const row of value.market_views){
         const item=node('article','briefing-narrative-chain');
         item.append(node('h4','',names[row.market] || row.market),cited('p','',row.summary,refs),cited('p','',`原因推演：${row.drivers}`,refs),cited('p','',`验证：${row.watch}`,refs));
+        if(row.update)item.append(cited('p','',`较上期：${row.update}`,refs));
         item.append(narrativeRefs(value,row.refs,zone));body.append(item);
       }
     }
@@ -287,7 +290,10 @@ window.Briefings = (() => {
     if(!report){body.append(node('p','quiet-note',loading?'正在读取所选报告…':record?.error || (record?statuses[record.status] || '报告尚未生成':'选择早报或晚报，生成后在这里阅读四地市场重点。')));evidence.append(node('p','quiet-note','本期分析与来源尚未生成。'));if(pdfError)evidence.append(node('p','briefing-error',`PDF导出：${pdfError}`));return;}
     const zone=report.window?.timezone || 'Asia/Shanghai';
     const narrative=report.narrative, refs=evidenceById(narrative);
+    if(report.sentiment_snapshot)renderSections(body,[report.sentiment_snapshot],refs,zone,true);
+    if(report.cutoff_quotes)renderSections(body,[report.cutoff_quotes],refs,zone,true);
     renderFrontPage(body,report.front_page,zone,refs,{compact:true});
+    if (report.us_update) renderSections(body,report.us_update,refs,zone,true);
     body.append(node('p','briefing-preview-meta',`${report.session_date} · ${zone} · 数据窗口 ${stamp(report.window?.start,zone)} — ${stamp(report.window?.end,zone)}`));
     if(report.late)body.append(node('p','briefing-quality briefing-preview-meta',report.editorial_version===2?'更新版 · 从实际发布时间开始跟踪':'补生成：不计入盘前观点验证。'));
     if(narrative){
@@ -344,7 +350,7 @@ window.Briefings = (() => {
     const button=q('briefing-pdf-export'),view=q('briefing-pdf-view'),download=q('briefing-pdf-download');
     q('briefing-pdf-status').textContent=record?pdfStatuses[status] || 'PDF状态待确认':'PDF随报告生成';
     q('briefing-pdf-status').title=ready?[pdf.filename,pdf.exported_at?`导出于 ${stamp(pdf.exported_at)}`:''].filter(Boolean).join(' · '):'';
-    if(status==='failed'){const why=node('button','text-button','PDF失败 · 查看原因');why.type='button';why.addEventListener('click',()=>{q('briefing-evidence').open=true;});q('briefing-pdf-status').replaceChildren(why);}
+    if(status==='failed'){const why=node('button','text-button','PDF失败 · 查看原因');why.type='button';why.addEventListener('click',()=>{q('briefing-evidence').hidden=false;q('briefing-evidence').open=true;});q('briefing-pdf-status').replaceChildren(why);}
     button.disabled=!record||!completed||busy;button.hidden=ready;button.textContent=busy?'导出中…':status==='failed'?'重试PDF':'生成PDF';
     view.hidden=download.hidden=!ready;
     if(ready){const url='/api/briefings/pdf?'+new URLSearchParams({id:record.id});view.href=url;view.target='_blank';view.rel='noopener noreferrer';download.href=url+'&download=1';download.download=pdf.filename || 'STock-report.pdf';}
@@ -384,9 +390,12 @@ window.Briefings = (() => {
     if (!report) { body.append(node('p',record?.status === 'failed' ? 'briefing-error' : 'quiet-note', record?.error || statuses[record?.status] || '报告尚未生成')); return; }
     const zone = report.window?.timezone || 'Asia/Shanghai';
     body.append(node('p','briefing-report-meta', `${report.session_date} · ${zone} · 窗口 ${stamp(report.window?.start,zone)} — ${stamp(report.window?.end,zone)} · 生成 ${stamp(report.generated_at,zone)}`));
-    if (report.late) body.append(node('p','briefing-quality',report.editorial_version===2?'更新版按实际发布时间冻结判断，并从之后的交易时段开始验证。':'补生成记录：未在原定时段发布；盘后补写的早报不计入预测验证。'));
+    if (report.late) body.append(node('p','briefing-quality',report.editorial_version===2?'本期按数据窗口截稿，验证从报告发布后开始。':'补生成记录：未在原定时段发布；盘后补写的早报不计入预测验证。'));
     const refs = evidenceById(report.narrative);
+    if(report.sentiment_snapshot)renderSections(body,[report.sentiment_snapshot],refs,zone);
+    if(report.cutoff_quotes)renderSections(body,[report.cutoff_quotes],refs,zone);
     renderFrontPage(body,report.front_page,zone,refs);
+    if (report.us_update) renderSections(body,report.us_update,refs,zone);
     if (report.market_detail) renderMarketDetail(body,report.market_detail,zone,refs);
     if (report.narrative_review) renderNarrativeReview(body,report.narrative_review,zone);
     if (report.narrative) renderNarrative(body,report.narrative,zone,report.kind);
@@ -403,11 +412,19 @@ window.Briefings = (() => {
         return [`${row.name || row.symbol} · ${row.symbol}${row.role==='overseas'?' · 外盘参考':''}`,text(row.session_date),`${number(row.close)}${row.role==='index'?' 点':row.currency ? ` ${row.currency}` : ''}`,node('span',direction(row.change_pct),pct(row.change_pct)),source];
       })));
     });
-    section(body,'窗口内新闻与公告',report.news,rows => rows.forEach(row => {
+    const archive = report.kind === 'morning' && report.market === 'GLOBAL' && report.news?.length ? node('details') : body;
+    const renderNews = rows => rows.forEach(row => {
       const item = node('article','briefing-news');
       item.append(link(row.title,row.url),node('p','briefing-report-source',`${row.source || '来源待确认'} · ${stamp(row.published_at,zone)}${row.market ? ` · ${names[row.market] || row.market}` : ''}${row.background ? ' · 外盘背景' : ''}${row.related ? ' · 持仓 / 白名单相关' : ''}`));
-      item.append(node('p', row.signal === 'bullish' ? 'positive' : row.signal === 'bearish' ? 'negative' : '', `${signals[row.signal] || '证据不足'} · ${row.analysis || row.analysis_summary || '暂无有依据的方向分析'}`)); body.append(item);
-    }));
+      const label = row.signal === 'unknown' ? '初步研判' : signals[row.signal] || '观察';
+      item.append(node('p', row.signal === 'bullish' ? 'positive' : row.signal === 'bearish' ? 'negative' : '', `${label} · ${row.analysis || row.analysis_summary || '等待披露'}`)); archive.append(item);
+    });
+    if (archive === body) section(body,'窗口内新闻与公告',report.news,renderNews);
+    else {
+      archive.append(node('summary','',`查看本期全部新闻与公告（${report.news.length} 条）`));
+      archive.addEventListener('toggle', () => { if (archive.open && archive.childElementCount === 1) renderNews(report.news); });
+      body.append(archive);
+    }
     section(body,'关注标的与依据',report.focus,rows => {
       body.append(table(['标的','消息方向','依据'], rows.map(row => [`${row.name || row.symbol} · ${row.symbol}`,node('span',row.signal === 'bullish' ? 'positive' : row.signal === 'bearish' ? 'negative' : '',signals[row.signal] || '证据不足'),row.reason])));
     });

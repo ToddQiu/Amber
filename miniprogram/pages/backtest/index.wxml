@@ -1,0 +1,52 @@
+<view class="surface bt">
+  <text class="page-title">回测系统</text>
+  <view class="controls"><button class="secondary" data-tab="forecasts" bindtap="validation">前向记录</button><button class="secondary" data-tab="inputs" bindtap="validation">来源与验证</button></view>
+  <text class="meta block">所属组合：{{bookName}} · 私有研究快照</text>
+  <text class="meta block">单标的日线、只做多、无杠杆；不修改实际持仓。</text>
+  <view class="fields">
+    <label>研究标的<input value="{{options.target}}" data-key="target" bindinput="input" maxlength="32" /></label>
+    <label>比较基准<input value="{{options.benchmark}}" data-key="benchmark" bindinput="input" maxlength="32" /></label>
+    <label>策略<picker range="{{strategies}}" value="{{strategyIndex}}" data-key="strategy" bindchange="change"><view class="choice">{{strategies[strategyIndex]}}</view></picker></label>
+    <label>价格口径<picker range="{{prices}}" value="{{priceIndex}}" data-key="price_mode" bindchange="change"><view class="choice">{{prices[priceIndex]}}</view></picker></label>
+    <label>开始日期<picker mode="date" value="{{options.start}}" data-key="start" bindchange="input"><view class="choice">{{options.start || '全部可用日线'}}</view></picker><button size="mini" data-key="start" bindtap="clearDate">清除</button></label>
+    <label>结束日期<picker mode="date" value="{{options.end}}" data-key="end" bindchange="input"><view class="choice">{{options.end || '最新完整日线'}}</view></picker><button size="mini" data-key="end" bindtap="clearDate">清除</button></label>
+    <label wx:for="{{fields}}" wx:key="key">{{item.label}}<input type="digit" value="{{item.value}}" data-key="{{item.key}}" bindinput="input" /></label>
+  </view>
+  <label class="switch">期末结算持仓<switch checked="{{options.liquidate}}" data-key="liquidate" bindchange="change" /></label>
+  <view class="controls"><button bindtap="run" disabled="{{loading}}">运行回测</button><button class="secondary" bindtap="refresh" loading="{{loading}}" disabled="{{loading}}">更新日线</button><button class="secondary" bindtap="importData" disabled="{{loading}}">导入快照</button></view>
+  <text class="meta block">{{dataStatus}}</text><text class="meta block" role="status">{{status}}</text>
+  <view wx:if="{{error}}" class="notice" role="alert">{{error}}</view>
+  <block wx:if="{{hasResult}}">
+    <text class="section-title">{{resultTitle}}</text>
+    <view class="summary"><view wx:for="{{summary}}" wx:key="label"><text class="meta block">{{item.label}}</text><text class="value">{{item.value}}</text></view></view>
+    <view class="legend"><text>策略净值</text><text>基准买入持有</text></view>
+    <canvas id="bt-chart" canvas-id="bt-chart" class="chart" bindtouchstart="touch" />
+    <text class="meta block">{{inspect}}</text><text class="meta block">{{costs}}</text>
+    <button class="secondary" data-key="showAudit" bindtap="toggle">数据口径与限制 {{showAudit?'收起':'展开'}}</button>
+    <view wx:if="{{showAudit}}"><text class="meta block">{{audit}}</text><text wx:for="{{warnings}}" wx:key="*this" class="paragraph">{{item}}</text></view>
+    <text class="section-title">风险与收益质量</text>
+    <view class="summary"><view wx:for="{{risk}}" wx:key="label"><text class="meta block">{{item.label}}</text><text class="value">{{item.value}}</text></view></view>
+    <text class="paragraph">{{riskDetail}}</text>
+    <text wx:for="{{reportNotes}}" wx:key="*this" class="paragraph meta">{{item}}</text>
+    <text class="section-title">前后区间对照</text>
+    <text class="paragraph meta">按观测交易日分前70% / 后30%，固定当前参数、各自从模拟本金重启；前段行情仅用于指标预热，不承接仓位。不是独立样本外验证，不自动寻优。</text>
+    <view wx:for="{{periods}}" wx:key="label" class="trade"><text>{{item.label}} · {{item.samples}} 条日线</text><text class="meta block">{{item.from}} 至 {{item.to}}</text><text class="paragraph">净收益 {{item.net_return}}% · 回撤 {{item.max_drawdown}}%</text><text class="meta block">基准 {{item.benchmark_return}}% · 已平仓 {{item.closed_trades}} 笔</text></view>
+    <text wx:if="{{!periods.length}}" class="meta block">不足90条完整日线，暂无区间对照。</text>
+    <text class="section-title">交易成本压力测试</text>
+    <text class="paragraph meta">每档同时增加单边手续费和滑点，卖出税率不变，重跑完整策略。滑点可能改变停损触发。</text>
+    <view wx:for="{{stress}}" wx:key="extra_bps" class="trade"><text>{{item.label}}</text><text class="meta block">手续费 {{item.fee_bps}} / 滑点 {{item.slippage_bps}} bps</text><text wx:if="{{item.error}}" class="meta block">{{item.error}}</text><text wx:else class="paragraph">净收益 {{item.net_return}}% · 回撤 {{item.max_drawdown}}%</text></view>
+    <button class="secondary" data-key="showMonths" bindtap="toggle">月度表现 {{showMonths?'收起':'展开'}}</button>
+    <view wx:if="{{showMonths}}"><text class="meta block">仅含所选区间内实际样本。</text><view wx:for="{{months}}" wx:key="month" class="trade"><text>{{item.month}} · {{item.samples}} 条日线</text><text class="meta block">策略 {{item.net_return}}% · 基准 {{item.benchmark_return}}%</text></view></view>
+    <label>记录名称<input value="{{name}}" maxlength="80" bindinput="name" /></label>
+    <view class="controls"><button class="secondary" bindtap="save">保存快照</button><button class="secondary" bindtap="exportData">导出快照</button><button class="secondary" bindtap="csv">逐笔 CSV</button></view>
+    <text class="section-title">逐笔模拟成交</text>
+    <view wx:for="{{trades}}" wx:key="index" class="trade"><text>{{item.date}} · {{item.sideLabel}} · {{item.price}}</text><text class="meta block">信号 {{item.signal_date || '预设期末'}} · {{item.reason}}</text><text class="meta block">单位 {{item.units}} · 费用与税 {{item.fee}} · 已实现盈亏 {{item.pnl}}</text></view>
+    <text wx:if="{{!trades.length}}" class="meta">没有成交</text>
+    <view class="controls"><button class="secondary" data-step="-1" bindtap="paginate" disabled="{{page===0}}">上一页</button><text>{{page+1}} / {{pages}}</text><button class="secondary" data-step="1" bindtap="paginate" disabled="{{page+1>=pages}}">下一页</button></view>
+    <button class="secondary" data-key="showDays" bindtap="toggle">最近40条每日记账 {{showDays?'收起':'展开'}}</button>
+    <view wx:if="{{showDays}}"><text wx:for="{{days}}" wx:key="date" class="paragraph">{{item.date}} · 净值 {{item.equity}} · 回撤 {{item.drawdown}}%</text></view>
+  </block>
+  <text class="section-title">已保存回测</text>
+  <picker wx:if="{{archives.length}}" range="{{archiveNames}}" value="{{archiveIndex}}" bindchange="selectArchive"><view class="choice">{{archiveNames[archiveIndex]}}</view></picker>
+  <button class="secondary" bindtap="open" disabled="{{!archives.length || loading}}">重现记录</button>
+</view>

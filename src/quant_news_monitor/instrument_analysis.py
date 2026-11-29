@@ -281,8 +281,8 @@ def _data_inputs(evidence):
 
 
 def _model_analysis(config, public, evidence, *, detailed=False, skill=''):
-    from openai import OpenAI
-    client = OpenAI(api_key=config.api_key, timeout=120 if detailed or skill else 55, max_retries=0)
+    from .model_providers import model_client
+    client = model_client(config, 120 if detailed or skill else 55)
     options = {'reasoning': {'effort': 'low'}} if config.model.startswith('gpt-5') else {}
     # URLs are for local traceability. The model only needs the attributable facts.
     facts = [{k: v for k, v in row.items() if k != 'url'} for row in evidence]
@@ -364,17 +364,23 @@ def _model_analysis(config, public, evidence, *, detailed=False, skill=''):
                          for row in evidence if row['id'] in used]}
 
 
+class _ModelAccessDenied(Exception):
+    pass
+
+
 def _error_message(exc):
     status = getattr(exc, 'status_code', None)
-    if status in (401, 403):
-        return 'OpenAI 权限验证失败，请检查本机密钥及模型权限。'
+    if status == 401:
+        return '服务商未接受当前账号的 API Key（401），请到设置中测试连接。'
+    if status == 403:
+        return '服务商拒绝访问（403），请核对当前账号所选模型的权限及服务地区。'
     if status == 429:
-        return 'OpenAI 额度或频率受限，请检查计费状态或稍后再试。'
+        return '模型服务额度或频率受限，请检查计费状态或稍后再试。'
     if isinstance(exc, (TypeError, ValueError)):
         return '分析资料或模型输出未通过校验，请稍后重试。'
     if isinstance(exc, ImportError):
         return '当前程序缺少 OpenAI 客户端依赖。'
-    return '暂未取得 OpenAI 分析，请检查网络或稍后再试。'
+    return '暂未取得 模型分析，请检查网络或稍后再试。'
 
 
 class InstrumentAnalysis:
@@ -386,6 +392,7 @@ class InstrumentAnalysis:
         self.pending = set()
         self.exports = set()
         self.closing = False
+        self.auth_failure = None
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='instrument-analysis')
 
     def _targets(self, portfolio_id):
@@ -521,7 +528,7 @@ class InstrumentAnalysis:
             skill = read_skills(self.app.config_store)['instrument']
         config = load_config(self.app.config_path)
         if not config.analysis.api_key:
-            raise ValueError('请在「设置 → API Key」填写你的 OpenAI Key')
+            raise ValueError('请在「设置 → API Key」填写所选服务商的 API Key')
         jobs = {}
         for target, position in positions.items():
             with self.slots:
@@ -569,6 +576,8 @@ class InstrumentAnalysis:
             raise ValueError('标的分析操作无效')
         config = load_config(self.app.config_path)
         with self.lock:
+            if action == 'refresh':
+                self.auth_failure = None
             now = utc_now()
             for target, identity in targets.items():
                 previous = self._saved(target)
@@ -581,7 +590,7 @@ class InstrumentAnalysis:
                 if action == 'ensure' and not needs_rating and attempted and now - attempted < window:
                     continue
                 if not config.analysis.api_key:
-                    self.cache[target] = {**previous, 'status': 'error', 'error': '请在「设置 → API Key」填写你的 OpenAI Key。'}
+                    self.cache[target] = {**previous, 'status': 'error', 'error': '请在「设置 → API Key」填写所选服务商的 API Key。'}
                     continue
                 self._submit(target, identity, config, skill=skill)
         return self.snapshot(portfolio_id)
@@ -589,7 +598,13 @@ class InstrumentAnalysis:
     def _run(self, target, identity, config, *, fresh=False, skill=''):
         from .analysis_skills import skill_hash
         public, export_data = None, None
+        model = config.analysis
+        scope = (model.provider, model.base_url, model.model, hash(model.api_key))
         try:
+            with self.lock:
+                denied = self.auth_failure
+            if denied and denied[0] == scope and utc_now() < denied[1]:
+                raise _ModelAccessDenied(denied[2])
             public, evidence = _public_evidence(self.app, config, *identity, utc_now(), fresh=fresh)
             if not any(row['kind'] != 'profile' for row in evidence):
                 result = {'status': 'insufficient', 'error': '暂无可用报价、公开报道或财报，待资料更新后可重新分析。',
@@ -600,15 +615,24 @@ class InstrumentAnalysis:
                 result = {'status': 'ready', 'analysis': analysis, 'error': None,
                           **{key: analysis[key] for key in RATING_FIELDS}}
         except Exception as exc:
-            result = {'status': 'error', 'error': _error_message(exc)}
+            status_code = getattr(exc, 'status_code', None)
+            auth_error = status_code in (401, 403) or isinstance(exc, _ModelAccessDenied)
+            message = str(exc) if isinstance(exc, _ModelAccessDenied) else _error_message(exc)
+            result = {'status': 'error', 'error': message}
+            if auth_error:
+                result['credential_error'] = True
+                if status_code:
+                    with self.lock:
+                        self.auth_failure = (scope, utc_now() + RETRY_AFTER, message)
             if fresh and public and (inputs := _data_inputs(evidence)):
                 export_data = {'asset_type': public.get('asset_type', ''), 'data_inputs': inputs,
                                'generated_at': iso_utc(utc_now())}
         try:
             with self.lock:
-                result = {**self._saved(target), **result, 'attempted_at': iso_utc(utc_now()), 'skill_hash': skill_hash(skill)}
+                result = {**self._saved(target), 'credential_error': False, **result, 'attempted_at': iso_utc(utc_now()), 'skill_hash': skill_hash(skill)}
                 self.cache[target] = result
-            self.app.research_ledger.observe(f'instrument_analysis:{target}', target, result)
+            if not result['credential_error']:
+                self.app.research_ledger.observe(f'instrument_analysis:{target}', target, result)
         finally:
             with self.slots:
                 self.pending.discard(target)

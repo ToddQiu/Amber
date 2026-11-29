@@ -17,7 +17,7 @@ const startupPaths = new Set(["/api/dashboard", "/api/assets", "/api/news", "/ap
 
 function startupJson(value) {
   return JSON.stringify(value, (key, item) =>
-    /^(?:password|token|api_key|secret|authorization|feed_url)$|_(?:token|password|secret|api_key)$/i.test(key) ? undefined : item);
+    /^(?:password|token|api_key|secret|authorization|feed_url|shared_portfolios)$|_(?:token|password|secret|api_key)$/i.test(key) ? undefined : item);
 }
 
 function startupSafePayload(value) {
@@ -47,7 +47,8 @@ function startupDatabase() {
   startupMemory.database = new Promise(resolve => {
     if (!window.indexedDB) return resolve(null);
     let request;
-    try { request = window.indexedDB.open("quantify-display-memory", 1); } catch { return resolve(null); }
+    const member = document.documentElement?.dataset?.hostedUser;
+    try { request = window.indexedDB.open(member ? "stock-display-" + member : "quantify-display-memory", 1); } catch { return resolve(null); }
     request.onupgradeneeded = () => request.result.createObjectStore("snapshots");
     request.onsuccess = () => {
       request.result.onversionchange = () => request.result.close();
@@ -71,6 +72,7 @@ async function startupRead() {
 }
 
 async function flushStartupMemory() {
+  if (document.documentElement?.dataset?.sharedBook) return;
   window.clearTimeout(startupMemory.timer);
   startupMemory.timer = null;
   const revision = ++startupMemory.writeRevision;
@@ -117,6 +119,7 @@ function rememberStartupResponse(path, payload) {
     startupMemory.ready = true;
     startupMemory.previewAt = null;
   }
+  if (document.documentElement?.dataset?.sharedBook) return;
   if (!startupPaths.has(path.split("?")[0])) return;
   const firstRead = !startupMemory.responses.has(path);
   startupMemory.responses.delete(path);
@@ -227,6 +230,8 @@ function startupPreview(path, record) {
   }
   if (data.runtime) Object.assign(data.runtime, {refresh_in_progress:false, scan_in_progress:false, movement_scan_in_progress:false, restored_from_cache:true});
   if (path === "/api/assets") {
+    data.current_quotes={};
+    data.oil_reference=null;
     (data.assets || []).forEach(asset => {asset.quote_status="stale";asset.quote_note="上次快照，等待新报价确认";asset.anomaly={triggered:false};});
     (data.probabilities || []).forEach(row => Object.assign(row, {available:false, up_probability:null, down_probability:null, confidence:null, probability_change:null, signal:"待确认", drivers:["上次快照，等待新报价确认"]}));
     (data.outlooks || []).forEach(item => {item.forecast={available:false, tone:"待确认", text:"上次快照，等待新报价确认"};});
@@ -327,6 +332,10 @@ async function restoreStartupMemory() {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(STARTUP_PREFS_KEY)); } catch {}
   applyStartupPreferences(saved);
+  if (document.documentElement?.dataset?.sharedBook) {
+    setView("portfolio", {refresh:false});
+    return;
+  }
   const savedView = saved?.view === "research" && saved.research?.tab === "backtest" ? "backtest" : saved?.view;
   if (saved?.version === 1 && [...document.querySelectorAll(".view")].some(node => node.dataset.view === savedView)) setView(savedView, {refresh:false});
   const generation = typeof apiReadGeneration === "undefined" ? 0 : apiReadGeneration;

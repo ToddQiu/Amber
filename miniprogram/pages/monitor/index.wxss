@@ -1,0 +1,6 @@
+@import "../../surface.wxss";
+.event-tab-scroll { width: 100%; white-space: nowrap; margin: 8px 0 14px; border-bottom: 1px solid #dce2eb; }
+.tabs { display: inline-flex; min-width: 100%; }
+.tab { margin: 0; width: auto; min-height: 44px; background: transparent; color: #616977; border-bottom: 2px solid transparent; border-radius: 0; flex-shrink: 0; padding: 10px 12px; font-size: 14px; }
+.tab.active { color: #285bb1; border-color: #285bb1; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; gap: 12px; }

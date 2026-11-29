@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .models import iso_utc, utc_now
+from .public_quotes import fetch_korean_quote
 from .startup_cache import SnapshotStore
 from .yahoo_session_quotes import YahooSessionQuotes
 
@@ -58,7 +59,7 @@ class HynixAdrMonitor:
         self._snapshot_store = snapshot_store
         saved = snapshot_store.load("adr") if snapshot_store else None
         if saved and saved.get("available") and isinstance(saved.get("premium_pct"), (int, float)):
-            self._snapshot = {**saved, "status": "stale", "restored_from_cache": True, "error": "上次溢价快照，等待新报价确认"}
+            self._snapshot = {**saved, "available": False, "status": "stale", "restored_from_cache": True, "error": "上次溢价快照，等待新报价确认"}
 
     def start(self) -> None:
         with self._lock:
@@ -88,7 +89,7 @@ class HynixAdrMonitor:
         try:
             with ThreadPoolExecutor(max_workers=3) as executor:
                 local_future = executor.submit(
-                    _fetch_yahoo_quote, LOCAL_SYMBOL, self.timeout_seconds
+                    fetch_korean_quote, LOCAL_SYMBOL, self.timeout_seconds
                 )
                 adr_future = executor.submit(
                     _fetch_yahoo_quote, ADR_SYMBOL, self.timeout_seconds
@@ -105,9 +106,12 @@ class HynixAdrMonitor:
             )
             direction = "premium" if premium_pct > 0.05 else "discount" if premium_pct < -0.05 else "flat"
             updated = self.now()
+            current = all(q.get("status") not in {"closed","delayed","stale","error"}
+                          and 0 <= (updated - datetime.fromisoformat(q["quote_time"])).total_seconds() <= 120
+                          for q in (local, adr, fx))
             snapshot = {
-                "available": True,
-                "status": "live",
+                "available": current,
+                "status": "live" if current else "stale",
                 "local_symbol": LOCAL_SYMBOL,
                 "adr_symbol": ADR_SYMBOL,
                 "fx_symbol": FX_SYMBOL,
@@ -122,20 +126,21 @@ class HynixAdrMonitor:
                 "local_quote_time": local["quote_time"],
                 "adr_quote_time": adr["quote_time"],
                 "fx_quote_time": fx["quote_time"],
-                "source": "Yahoo Finance",
+                "source": "Naver Finance / Yahoo Finance",
                 "source_urls": {
-                    "local": "https://finance.yahoo.com/quote/000660.KS/",
+                    "local": "https://m.stock.naver.com/domestic/stock/000660/total",
                     "adr": "https://finance.yahoo.com/quote/SKHY/",
                     "fx": "https://finance.yahoo.com/quote/KRW=X/",
                 },
                 "note": "指示性溢价；韩美市场交易时段不同，不能视为可直接套利价格。",
-                "error": None,
+                "error": None if current else "韩股、美股或汇率缺少同步报价",
             }
         except Exception as exc:
             with self._lock:
                 previous = copy.deepcopy(self._snapshot)
             snapshot = {
                 **previous,
+                "available": False,
                 "status": "stale" if previous.get("available") else "error",
                 "error": f"{type(exc).__name__}: {exc}",
             }
@@ -216,6 +221,8 @@ def _fetch_yahoo_quote(symbol: str, timeout_seconds: int) -> dict[str, Any]:
     return {
         "symbol": symbol,
         "name": meta.get("longName") or meta.get("shortName"),
+        "source": "Yahoo Finance",
+        "source_url": f"https://finance.yahoo.com/quote/{encoded}/",
         "price": price,
         "currency": str(meta.get("currency") or ""),
         "quote_time": quote_time,

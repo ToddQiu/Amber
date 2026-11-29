@@ -275,6 +275,7 @@ class CrossAssetMonitor:
         self._next_news_at = 0.0
         self._next_history_at = 0.0
         self._market_data: dict[str, AssetMarketData] = {}
+        self._current_ticks: dict[str, dict] = {}
         self._news: list[dict[str, Any]] = []
         self._probabilities: list[dict[str, Any]] = []
         self._probability_context: dict[str, Any] = {}
@@ -395,6 +396,11 @@ class CrossAssetMonitor:
                 if asset["key"] in self._restored_keys:
                     asset.update(quote_status="stale", quote_note="上次快照，等待新报价确认", restored_from_cache=True)
                     asset["anomaly"] = {"triggered": False}
+            now = utc_now()
+            current_quotes = {a["key"]: a for a in assets if not a.get("delayed") and a["quote_status"] == "live"
+                              and 0 <= (now - datetime.fromisoformat(a["price_time"])).total_seconds() <= 120}
+            current_quotes.update({k: dict(v) for k,v in self._current_ticks.items()
+                                   if 0 <= (now - datetime.fromisoformat(v["price_time"])).total_seconds() <= 120})
             assets.sort(key=lambda item: list(ASSET_DEFINITIONS).index(item["key"]))
             news_channels = sorted(
                 {
@@ -407,6 +413,9 @@ class CrossAssetMonitor:
             result = {
                 "generated_at": iso_utc(utc_now()),
                 "assets": assets,
+                "oil_reference": current_quotes.pop("oil_reference", None),
+                "current_quotes": {k:{f:v.get(f) for f in ("key","name","price","currency","price_time","change_bps",
+                        "change_24h","change_pct","source","source_url","unit","quote_status")} for k,v in current_quotes.items()},
                 "probabilities": copy.deepcopy(self._probabilities),
                 "news": copy.deepcopy(self._news),
                 "runtime": {
@@ -565,6 +574,8 @@ class CrossAssetMonitor:
                     config.analysis.model,
                     watchlist=config.watchlist,
                     api_key=getattr(config.analysis, "api_key", None),
+                    provider=getattr(config.analysis, "provider", "openai"),
+                    base_url=getattr(config.analysis, "base_url", ""),
                 )
                 news, collected_errors = _collect_and_analyze_news(
                     RecordingAnalyzer(analyzer,self.ledger) if self.ledger else analyzer,
@@ -639,6 +650,27 @@ class CrossAssetMonitor:
     def _refresh_slow_background(self, key: str, fetcher: Any) -> None:
         errors = []
         try:
+            try:
+                tick = _cnbc_live_asset(key, min(self.timeout_seconds, 5))
+            except (OSError, ValueError, TypeError, KeyError, IndexError):
+                tick = None
+            reference = None
+            if key == "OIL" and not tick:
+                try:
+                    reference = _uso_reference(min(self.timeout_seconds, 5))
+                except (OSError, ValueError, TypeError, KeyError, IndexError):
+                    pass
+                if not reference:
+                    try:
+                        reference = _oil_perpetual_reference(min(self.timeout_seconds, 5))
+                    except (OSError, ValueError, TypeError, KeyError, IndexError):
+                        pass
+            with self._lock:
+                if reference:
+                    self._current_ticks["oil_reference"] = reference
+                if tick:
+                    self._current_ticks[key] = tick
+                # snapshot() expires quotes by exchange time, including after a failed poll.
             market = fetcher(self.timeout_seconds)
             with self._lock:
                 if self._stop_event.is_set():
@@ -712,6 +744,8 @@ class CrossAssetMonitor:
                 config.analysis.model,
                 watchlist=config.watchlist,
                 api_key=getattr(config.analysis, "api_key", None),
+                provider=getattr(config.analysis, "provider", "openai"),
+                base_url=getattr(config.analysis, "base_url", ""),
             )
             news, collected_errors = _collect_and_analyze_news(
                 RecordingAnalyzer(analyzer,self.ledger) if self.ledger else analyzer,
@@ -836,11 +870,14 @@ def _fetch_gold_market_data(
         "Cache-Control": "no-cache",
         "Accept": "application/json",
     }
-    live_quote = _read_json(
-        "https://api.gold-api.com/price/XAU",
-        headers,
-        timeout_seconds,
-    )
+    try:
+        live_quote = _read_json("https://api.gold-api.com/price/XAU", headers, min(timeout_seconds, 5))
+    except OSError:
+        tick = _cnbc_live_asset("GOLD", min(timeout_seconds, 5))
+        if tick is None:
+            raise
+        live_quote = {"price":tick["price"], "updatedAt":tick["price_time"], "currency":"USD",
+                      "source":tick["source"], "source_url":tick["source_url"]}
     if not isinstance(live_quote, dict):
         raise ValueError("黄金即时现货返回格式异常")
     try:
@@ -851,6 +888,8 @@ def _fetch_gold_market_data(
     quote_age = (utc_now() - price_time).total_seconds()
     if not math.isfinite(price) or price <= 0 or quote_age < -60 or quote_age > MAX_LIVE_GOLD_AGE_SECONDS:
         raise ValueError("黄金即时现货报价已过期")
+    source = live_quote.get("source") or "Gold API 即时现货"
+    source_url = live_quote.get("source_url") or "https://gold-api.com/"
 
     if previous is not None and not refresh_history:
         bars = _merge_live_price(previous.bars, price, price_time)
@@ -863,15 +902,26 @@ def _fetch_gold_market_data(
             currency=str(live_quote.get("currency") or "USD"),
             price_time=price_time,
             bars=bars,
-            source="Gold API 即时现货",
-            source_url="https://gold-api.com/",
+            source=source,
+            source_url=source_url,
             delayed=False,
         )
 
     # Gold API 提供即时现货，COMEX 分钟线只用于补足技术走势的历史形状。
     symbol = urllib.parse.quote("GC=F", safe="")
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=5m&range=5d"
-    parsed = _read_json(url, {"User-Agent": "Mozilla/5.0"}, timeout_seconds)
+    try:
+        parsed = _read_json(url, {"User-Agent": "Mozilla/5.0"}, timeout_seconds)
+    except OSError:
+        if previous is None:
+            raise
+        # A chart refresh failure must not discard a valid spot quote.
+        return _market_data_from_bars(
+            key="GOLD", symbol="XAU-USD", name="黄金", subtitle="XAU / USD 现货",
+            price=price, currency=str(live_quote.get("currency") or "USD"), price_time=price_time,
+            bars=_merge_live_price(previous.bars, price, price_time),
+            source=source, source_url=source_url, delayed=False,
+        )
     try:
         result = parsed["chart"]["result"][0]
         meta = result["meta"]
@@ -925,10 +975,67 @@ def _fetch_gold_market_data(
         currency=str(live_quote.get("currency") or "USD"),
         price_time=price_time,
         bars=bars,
-        source="Gold API 即时现货",
-        source_url="https://gold-api.com/",
+        source=source,
+        source_url=source_url,
         delayed=False,
     )
+
+
+def _cnbc_live_asset(key, timeout):
+    symbol, venue, kind = {"US5Y": ("US5Y", "Tradeweb", "BOND"),
+                          "GOLD": ("XAU=", "Exchange", "INDEX"),
+                          "OIL": ("@CL.1", "New York Mercantile Exchange", "DERIVATIVE")}[key]
+    from .public_quotes import cnbc_quote
+    row = cnbc_quote(symbol, timeout)
+    if (row.get("symbol") != symbol or row.get("exchange") != venue or row.get("type") != kind
+            or str(row.get("realTime")).lower() != "true" or row.get("curmktstatus") != "REG_MKT"):
+        return None
+    if key == "GOLD" and row.get("currencyCode") != "USD":
+        return None
+    stamp = _parse_iso_datetime(row["last_time"], strict=True)
+    if not 0 <= (utc_now() - stamp).total_seconds() <= 120:
+        return None
+    if key == "US5Y" and (not row["last"].endswith("%") or not row["previous_day_closing"].endswith("%")):
+        return None
+    price, base = (float(row[k].rstrip("%").replace(",", "")) for k in ("last", "previous_day_closing"))
+    if not all(math.isfinite(v) and v > 0 for v in (price, base)):
+        return None
+    return {"key": key, "name": ASSET_DEFINITIONS[key]["name"], "price": price, "price_time": iso_utc(stamp),
+            "currency": "%" if key == "US5Y" else "USD", "unit": "年化收益率 %" if key == "US5Y" else "USD/盎司" if key == "GOLD" else "USD / 桶",
+            "change_bps": (price-base)*100 if key == "US5Y" else None, "change_pct": (price/base-1)*100 if key != "US5Y" else None,
+            "quote_status": "live", "source": f"CNBC / {venue}", "source_url": "https://www.cnbc.com/quotes/" + symbol}
+
+
+def _uso_reference(timeout):
+    from .portfolio_monitor import _fetch_position_quote
+    row = _fetch_position_quote("USO", timeout)
+    if (row.get("symbol") != "USO" or row.get("currency") != "USD" or row.get("status") != "live"
+            or row.get("price_kind") != "market_quote" or not row.get("quote_time")):
+        return None
+    if not 0 <= (utc_now() - datetime.fromisoformat(row["quote_time"])).total_seconds() <= 120:
+        return None
+    return {"symbol":"USO", "name":"USO 原油基金", "price":row["price"], "unit":"USD/份",
+            "quote_status":"live", "price_time":row["quote_time"], "change_pct":row.get("change_pct"),
+            "source":row["source"], "source_url":row.get("source_url") or "https://finance.yahoo.com/quote/USO/"}
+
+
+def _oil_perpetual_reference(timeout):
+    symbol = "xyz:CL"
+    request = urllib.request.Request("https://api.hyperliquid.xyz/info",
+        data=json.dumps({"type":"recentTrades", "coin":symbol}).encode(),
+        headers={"Content-Type":"application/json"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        trades = json.load(response)
+    trade = max((t for t in trades if t.get("coin") == symbol), key=lambda t: t["time"], default=None)
+    if not trade:
+        return None
+    stamp = datetime.fromtimestamp(trade["time"] / 1000, timezone.utc)
+    price = float(trade["px"])
+    if not math.isfinite(price) or price <= 0 or not 0 <= (utc_now() - stamp).total_seconds() <= 120:
+        return None
+    return {"symbol":symbol, "name":"xyz:CL 原油永续", "price":price, "unit":"USD/桶",
+            "quote_status":"live", "price_time":iso_utc(stamp), "source":"trade.xyz / Hyperliquid",
+            "source_url":"https://app.hyperliquid.xyz/trade/xyz:CL"}
 
 
 def _fetch_oil_market_data(timeout_seconds: int) -> AssetMarketData:
@@ -2138,6 +2245,9 @@ def _asset_alert_candidate(
 
 
 def _read_json(url: str, headers: dict[str, str], timeout_seconds: int) -> Any:
+    if url == "https://api.gold-api.com/price/XAU":
+        # This public feed updates every 30s; all accounts share one request.
+        return json.loads(news_http.fetch(url, timeout=timeout_seconds, ttl=30, headers=headers))
     request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
         raw = response.read(4_000_001)

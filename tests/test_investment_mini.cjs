@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict');
+const {fixture,loadPage}=require('./mini_harness.cjs');
+fixture();const store=require('../miniprogram/services/investment'),C=store.core;
+const p=C.emptyPlan();p.budget=1000;p.targets=[{key:'CN:600000',market:'CN',symbol:'600000',name:'合成测试标的',currency:'CNY',category:'test',amount:1000,is_etf:false,reference_price:12,reference_date:'2026-10-14',shock_pct:null}];store.save(p,0);
+const page=loadPage('investment',{tab:'plan'});page.onShow();assert.equal(page.data.error,'');assert.equal(page.data.p.targets.length,1);
+for(const name of Object.keys(page.data))assert.notEqual(typeof page[name],'function','native Page data/method collision: '+name);
+page.trade({detail:{value:{account:'A',fee:'0',quantity:'',price:'',amount:'1000',note:''}}});assert.equal(page.data.error,'');assert.equal(page.data.accounts[0].cashText,'1000.00');
+page.choose({currentTarget:{dataset:{key:'kindIndex'}},detail:{value:'3'}});page.trade({detail:{value:{account:'A',fee:'0',quantity:'10',price:'10',amount:'',note:''}}});assert.equal(page.data.error,'');assert.equal(page.data.accounts[0].cashText,'900.00');
+page.choose({currentTarget:{dataset:{key:'kindIndex'}},detail:{value:'4'}});page.trade({detail:{value:{account:'B',fee:'0',quantity:'1',price:'10',amount:'',note:''}}});assert.match(page.data.error,/超过持仓/);
+page.setData({modeIndex:1,tab:'exposure'});page.render();assert.equal(page.data.exposures[0].totalText,'1000.00');
+page.valuation({detail:{value:{eps:'1',growth:'0',pe:'12',discount:'0',dividends:'0',years:'4',conditions:'测试成立条件',invalidation:'测试失效条件',source_url:'',as_of:''}}});assert.equal(page.data.error,'');assert.equal(page.data.valuationRows[0].valueText,'12.00');assert.equal(page.data.valuationRows[0].upsideText,'0.00');
+page.review({detail:{value:{title:'合成复盘',body:'测试',source_url:''}}});assert.equal(page.data.error,'');assert.equal(page.data.reviews.length,1);
+const reopened=loadPage('investment',{tab:'trades'});reopened.onShow();assert.equal(reopened.data.error,'');assert.equal(reopened.data.trades.length,2);assert.equal(reopened.data.accounts[0].cashText,'900.00');
+assert.deepEqual(reopened.onShareAppMessage(),{title:'STock · 市场研究',path:'/pages/overview/index'});
+console.log('PASS: mobile plan/trades/account-isolation/exposure/valuation/review/persistence and private sharing boundary.');

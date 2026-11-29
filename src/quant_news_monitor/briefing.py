@@ -8,10 +8,12 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 import sqlite3
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
+from contextvars import copy_context
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -83,7 +85,33 @@ def relevant_targets(raw):
     return list(result.values())
 
 
-def select_news(rows, market, start, cutoff, targets, *, include_overseas=False):
+def _preliminary_news(row):
+    from .briefing_narrative import _TRANSMISSION
+    title, symbol = row.get("title") or "", row.get("symbol") or ""
+    excerpt = " ".join(str(row.get("excerpt") or "").split())
+    event = row.get("event_type")
+    if event == "earnings":
+        measure = next((part for part in re.split(r"(?<=[。；;])|(?<=\.)\s+(?=[A-Z])", excerpt)
+                        if len(part) <= 220 and re.search(r"\d", part) and re.search(
+                            r"\b(?:net (?:income|loss)|revenue|earnings per share|diluted EPS)\b|营业收入|净利润",
+                            part, re.I)), "")
+        fact = f"公告摘要提到“{measure.strip()}”。" if measure else ""
+        return f"{symbol or '公司'}披露业绩。{fact}先比较本期盈利与此前指引，再看下一交易时段是否重新定价。"
+    if event in _TRANSMISSION and event != "other":
+        _, mechanism, check = _TRANSMISSION[event]
+        return f"{mechanism}观察{check}。"
+    if not symbol:
+        if re.search(r"Federal Reserve|央行|美联储|美聯儲", title, re.I):
+            return "先按货币政策背景观察。后续核对央行原文，以及消息发布后的利率变化，再判断估值影响。"
+        if re.search(r"人才培养|培养模式|培养.{0,12}人才|校企合作", title):
+            return "初步影响在中长期人才供给。只有出现具体企业、项目投入或订单，才有依据上调相关公司的盈利预期。"
+        if excerpt and excerpt.casefold() not in title.casefold() and title.casefold() not in excerpt.casefold():
+            return f"市场背景，尚未明确受影响的标的。来源摘要：{excerpt[:180]}"
+        return "市场背景报道。尚未识别直接受影响的上市公司，暂不计入标的方向评分。"
+    return f"暂列为 {symbol} 的跟踪线索。核对原文所涉业务和影响规模，再与披露后的价格表现对照。"
+
+
+def select_news(rows, market, start, cutoff, targets, *, include_overseas=False, limit=MAX_NEWS):
     """Only inputs known by cutoff may influence a frozen briefing."""
     keys = {(row["market"], row["symbol"]) for row in targets}
     selected, seen = [], set()
@@ -92,7 +120,7 @@ def select_news(rows, market, start, cutoff, targets, *, include_overseas=False)
         row_market = row.get("market")
         if row_market not in MARKETS or (row_market != market and not include_overseas) or published is None or discovered is None:
             continue
-        if not start < published <= cutoff or discovered > cutoff:
+        if not start < published <= cutoff or (discovered > cutoff and not row.get("public_at_source")):
             continue
         identity = str(row.get("event_key") or row.get("fingerprint") or row.get("url") or "")
         # The same event can legitimately belong to several tracked companies.
@@ -111,14 +139,18 @@ def select_news(rows, market, start, cutoff, targets, *, include_overseas=False)
             "excerpt": str(row.get("news_summary") or "")[:4000],
             "source": str(row.get("source") or "未标明来源"), "url": _link(row.get("url")),
             "published_at": _iso(published), "discovered_at": _iso(discovered),
+            "public_at_source": bool(row.get("public_at_source")),
             "analyzed_at": _iso(analyzed) if analyzed and analyzed <= cutoff else None,
             "signal": signal, "score": score if supported else None,
-            "analysis": str(row.get("analysis_summary") or "")[:1600] if supported else "证据或分析时点不足，方向待核实",
-            "event_type": str(row.get("event_type") or "other"),
+            "importance": _number(row.get("importance")) if supported else None,
+            "analysis": str(row.get("analysis_summary") or "")[:1600] if supported else "",
+            "event_type": str(row.get("event_type") or "other") if not analyzed or analyzed <= cutoff else "other",
             "related": (row_market, row.get("symbol")) in keys, "background": row_market != market,
         })
+        if not supported:
+            selected[-1]["analysis"] = _preliminary_news(selected[-1])
     selected.sort(key=lambda row: (row["related"], row["published_at"]), reverse=True)
-    return selected[:MAX_NEWS], len(selected)
+    return selected[:limit], len(selected)
 
 
 def closing_quote(target, session, previous, chart):
@@ -201,9 +233,14 @@ def review_morning(morning, quotes, session_date):
 
 
 class BriefingMonitor:
-    def __init__(self, config_path, context_provider, *, chart_fetcher=None, calendar=None, now=None, pdf_writer=None, narrative_builder=None, market_news_fetcher=None, week_calendar_fetcher=None):
+    def __init__(self, config_path, context_provider, *, chart_fetcher=None, calendar=None, now=None, pdf_writer=None, narrative_builder=None, market_news_fetcher=None, week_calendar_fetcher=None, release_fetcher=None, session_quote_fetcher=None, quote_snapshot_provider=None, report_config=None, sentiment_snapshot_provider=None):
+        from .briefing_us import fetch_releases
+        from .yahoo_session_quotes import YahooSessionQuotes
         self.config_store = ConfigStore(config_path)
+        self.report_config = report_config or self.config_store.read
         self.context_provider = context_provider
+        self.quote_snapshot_provider = quote_snapshot_provider
+        self.sentiment_snapshot_provider = sentiment_snapshot_provider
         self.chart_fetcher = chart_fetcher or fetch_portfolio_chart
         self.calendar = calendar or SessionCalendar()
         self.now = now or (lambda: datetime.now(timezone.utc))
@@ -211,6 +248,8 @@ class BriefingMonitor:
         self.narrative_builder = narrative_builder
         self.market_news_fetcher = market_news_fetcher
         self.week_calendar_fetcher = week_calendar_fetcher
+        self.release_fetcher = release_fetcher or fetch_releases
+        self.session_quote_fetcher = session_quote_fetcher or YahooSessionQuotes().fetch
         raw = self.config_store.read()
         database = Path(raw.get("storage", {}).get("database") or "data/monitor.db")
         if not database.is_absolute():
@@ -328,7 +367,7 @@ class BriefingMonitor:
     def snapshot(self, limit=30):
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("报告数量须为1至100")
-        targets = relevant_targets(self.config_store.read())
+        targets = relevant_targets(self.report_config())
         markets = []
         for market, info in MARKETS.items():
             count = sum(row["market"] == market for row in targets)
@@ -353,7 +392,11 @@ class BriefingMonitor:
             pdf = db.execute("SELECT * FROM briefing_pdf_exports WHERE report_id=?", (str(report_id),)).fetchone()
         if row is None:
             raise ValueError("报告不存在")
-        return {**self._summary(row, pdf), "report": json.loads(row["payload"]) if row["payload"] else None}
+        report = json.loads(row["payload"]) if row["payload"] else None
+        for item in (report or {}).get("news", []):
+            if item.get("signal") == "unknown" and item.get("analysis") == "证据或分析时点不足，方向待核实":
+                item["analysis"] = _preliminary_news(item)
+        return {**self._summary(row, pdf), "report": report}
 
     def export_pdf(self, report_id):
         report_id = str(report_id)
@@ -431,7 +474,13 @@ class BriefingMonitor:
                 else:
                     db.execute("INSERT INTO briefing_reports (id,market,kind,session_date,status,created_at,revision) VALUES (?,?,?,?,'queued',?,?)", (report_id, market, kind, day, _iso(now), revision))
             self._active.add(report_id)
-            self._executor.submit(self._run, report_id, market, kind, day)
+            try:
+                snapshot = self.quote_snapshot_provider(now) if self.quote_snapshot_provider else None
+            except Exception:
+                snapshot = {"title":"截稿时行情", "summary":"截稿时未能读取实时源。", "rows":[]}
+            from .briefing_sentiment import capture
+            sentiment = capture(self.sentiment_snapshot_provider, now)
+            self._executor.submit(copy_context().run, self._run, report_id, market, kind, day, now, snapshot, sentiment)
         return {"accepted": True, "report_id": report_id, "status": "queued"}
 
     def _exists(self, market, kind, day, *, scheduled_at=None):
@@ -463,10 +512,10 @@ class BriefingMonitor:
             self._wake.wait(30)
             self._wake.clear()
 
-    def _run(self, report_id, market, kind, day):
+    def _run(self, report_id, market, kind, day, requested_at, snapshot=None, sentiment=None):
         if market == "GLOBAL":
             from .briefing_global import run_global
-            return run_global(self, report_id, kind, day)
+            return run_global(self, report_id, kind, day, requested_at, snapshot, sentiment)
         try:
             with self._db() as db:
                 db.execute("UPDATE briefing_reports SET status='running' WHERE id=?", (report_id,))
@@ -475,7 +524,7 @@ class BriefingMonitor:
                 raise ValueError("该市场今日休市，不生成交易日早晚报")
             if kind == "close" and self.now() < session.close:
                 raise ValueError("该市场尚未收盘，不能把盘中数据作为收盘晚报")
-            raw = self.config_store.read()
+            raw = self.report_config()
             targets = [row for row in relevant_targets(raw) if row["market"] == market]
             try:
                 context = self.context_provider()
@@ -483,13 +532,11 @@ class BriefingMonitor:
                     raise ValueError("数据上下文格式无效")
             except Exception as error:
                 context = {"errors": [f"新闻与事件读取失败：{error}"]}
-            cutoff = self.now()
+            cutoff = requested_at
             previous = self.calendar.previous(market, session.date)
             # The close review also needs overnight catalysts. Publication times
             # remain separate from the closing prices they may help explain.
             start = previous.close
-            if kind == "morning":
-                cutoff = min(cutoff, session.open)
             news, total_news = select_news(context.get("news") or [], market, start, cutoff, targets, include_overseas=True)
             quote_session = previous if kind == "morning" else session
             quote_previous = self.calendar.previous(market, quote_session.date)
@@ -564,6 +611,10 @@ class BriefingMonitor:
                       "sources": sources, "limitations": limitations,
                       "coverage": {"target_total": len(targets), "quote_total": quote_total, "quote_available": available, "news_total": total_news}}
             from .briefing_narrative import build_narrative
+            if snapshot:
+                report["cutoff_quotes"] = snapshot
+            if sentiment:
+                report["sentiment_snapshot"] = sentiment
             from .briefing_skills import DEFAULTS
             report['analysis_skill'] = raw.get('briefing_skills', {}).get(kind) or DEFAULTS[kind]
             analysis_config = analysis_config_from_raw(raw, self.config_store.path)

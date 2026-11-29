@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
 from copy import deepcopy
 from datetime import datetime
@@ -83,7 +82,7 @@ def _evidence(report):
     for row in report.get("news") or []:
         stamp = _time(row.get("published_at"))
         discovered = _time(row.get("discovered_at"))
-        if stamp is None or discovered is None or cutoff and (stamp > cutoff or discovered > cutoff):
+        if stamp is None or discovered is None or cutoff and (stamp > cutoff or discovered > cutoff and not row.get("public_at_source")):
             continue
         title = _text(row.get("title"), 400)
         if not title:
@@ -100,6 +99,22 @@ def _evidence(report):
         if len(news) >= (32 if report.get("market") == "GLOBAL" else MAX_NEWS):
             break
     count = 0
+    for row in (report.get("cutoff_quotes") or {}).get("rows", []):
+        when = _time(row.get("as_of"))
+        if row.get("status") != "实时" or not when or not cutoff or not 0 <= (cutoff-when).total_seconds() <= 120:
+            continue
+        count += 1
+        facts.append({"id":f"E{count}", "kind":"session_quote", "label":_text(f"{row['title']} · {row['detail']}", 300),
+                      "market":row.get("market"), "symbol":row["symbol"], "as_of":row["as_of"], "url":_url(row.get("url"))})
+    for section in report.get("us_update") or []:
+        for row in section["rows"]:
+            stamp = _time(row.get("as_of"))
+            if not row.get("phase") or not stamp or not cutoff or stamp > cutoff:
+                continue
+            count += 1
+            facts.append({"id": f"E{count}", "kind": "session_quote",
+                          "label": _text(f"{row['title']} · {row['detail']}", 750), "market": "US",
+                          "symbol": row["symbol"], "as_of": row["as_of"], "url": _url(row["url"])})
     # A monitor detection time is not the exchange quote time. Global reports
     # retain the event log in their appendix, but cannot use it as live pricing.
     for row in ([] if report.get("market") == "GLOBAL" else report.get("events") or [])[:12]:
@@ -127,6 +142,165 @@ def _timing(news, quote):
 
 def _phenomenon(ids, by_id):
     return "；".join(f"{by_id[key]['label'][:160]} [{key}]" for key in ids[:3])
+
+
+def _market_initial_view(market, quotes, news, facts):
+    benchmarks = {"CN": "上证指数", "US": "标普500", "HK": "恒生指数", "KR": "韩国综合指数"}
+    benchmark = benchmarks[market]
+    local = [q for q in quotes if q.get("market") == market]
+    day = max((q.get("session_date") or "" for q in local), default="")
+    current = [q for q in local if q.get("session_date") == day and (q.get("requested_session_date") or day) == day]
+    moves = [q for q in current if _number(q.get("change_pct")) is not None]
+    anchor = next((q for q in moves if q.get("role") == "index"), next(iter(moves), None))
+    refs = []
+    summary = "暂取中性观察，本期没有可核对的本地行情或报道。"
+    drivers = "上涨和下跌两种情景均保留，方向判断置信度低。"
+    watch = f"取得{benchmark}的收盘价和前收后，先判断方向，再与其他指数或持仓对照。"
+    if anchor:
+        name = anchor.get("name") or anchor["symbol"]
+        change = anchor["change_pct"]
+        direction = "收涨" if change > 0 else "收跌" if change < 0 else "收平"
+        summary = f"{day}，{name}{direction}（{change:+.2f}%）。"
+        refs.append(anchor["ref"])
+        peers = [q for q in moves if q["symbol"] != anchor["symbol"]]
+        peer = max(peers, key=lambda q: (change * q["change_pct"] < 0, q.get("role") == "index",
+                                         abs(q["change_pct"] - change)), default=None)
+        if peer:
+            other = peer.get("name") or peer["symbol"]
+            summary += f"{other}（{peer['change_pct']:+.2f}%）" + (
+                f"{'强于' if peer['change_pct'] > change else '弱于'}{name}。" if peer["change_pct"] != change else f"与{name}涨跌相同。")
+            refs.append(peer["ref"])
+            if change * peer["change_pct"] < 0:
+                drivers = "两者方向相反，当前样本更支持局部分化。行业或公司层面的因素值得优先核查，具体催化仍待披露验证。"
+                if anchor.get("role") == peer.get("role") == "index":
+                    drivers = f"{name}与{other}方向相反，先按指数分化理解。这可能反映成分股或行业权重的差异，具体驱动仍需用成分股表现检验。"
+                watch = f"下个交易时段比较{other}与{name}的涨跌差；若差距收窄或反转，削弱分化判断。"
+            elif change * peer["change_pct"] > 0:
+                drivers = "两个样本同向，先检验是否有共同的市场因素，再用行业表现区分各自的驱动。"
+                watch = f"下个交易时段若更多行业与{name}同向，共同因素的解释增强；若仅个别标的延续，应缩小判断范围。"
+            else:
+                drivers = "样本尚未形成一致方向，优先观察相对强弱能否延续。"
+                watch = f"比较{name}与{other}下个交易时段的涨跌幅，检验是否出现持续分化。"
+        else:
+            drivers = f"先以{name}这一次收盘表现作为方向线索。只有一个可比样本，对驱动因素的判断置信度低。"
+            watch = f"下个交易时段复核{name}是否延续，并查看其他行业是否跟随；若走势反转，修订方向判断。"
+        if anchor.get("role") != "index":
+            summary += "本期指数涨跌缺少有效对照，判断仅限所列标的。"
+        indices = [q for q in moves if q.get("role") == "index"][:4]
+        if len(indices) > 2 and change:
+            matching = sum(q["change_pct"] * change > 0 for q in indices)
+            drivers = f"所列{len(indices)}个指数中，{matching}个{direction}。{drivers}"
+            refs.extend(q["ref"] for q in indices if q["ref"] not in refs)
+    elif local:
+        quote = next(iter(current), max(local, key=lambda q: q.get("session_date") or ""))
+        refs.append(quote["ref"])
+        if current:
+            summary = f"{quote['label']}。先以该价为观察基准，补齐前收后再判断涨跌。"
+            watch = f"补齐{quote.get('name') or quote['symbol']}的前收，再与同期其他指数或持仓的涨跌方向对照。"
+        else:
+            summary = f"最近可核对的是历史收盘：{quote['label']}。本期方向暂列观察。"
+
+    compared = {q["symbol"] for q in local if q["ref"] in refs}
+    stories = [n for n in news if n.get("market") == market]
+    story = max(stories, key=lambda n: (n.get("symbol") in compared, not n.get("symbol"),
+                                         bool(n["excerpt"]), _time(n["published_at"])), default=None)
+    if story:
+        title = _text(story["title"], 95)
+        refs.append(story["ref"])
+        theme, mechanism, check = _TRANSMISSION.get(story.get("event_type"), _TRANSMISSION["other"])
+        scope = story.get("symbol") or "本市场"
+        price = next((q for q in current if q["symbol"] == story.get("symbol")), None) or anchor or next(iter(current), None)
+        timing = _timing(story, price)
+        if timing == "after":
+            drivers += f"《{title}》晚于所列收盘，单列为下一时段的观察线索。"
+        elif not story.get("symbol") or scope in compared:
+            drivers += f"《{title}》提供了{scope}的待核对线索。"
+        else:
+            drivers += f"另有《{title}》，可单独跟踪其涉及的标的。"
+        if not anchor:
+            if local:
+                summary += f"候选线索来自《{title}》。"
+            else:
+                summary = f"先跟踪《{title}》的后续披露，市场价格反应待观察。"
+            if theme != _TRANSMISSION["other"][0]:
+                drivers = f"对{scope}的初步假设是{theme}。{mechanism}"
+                watch = f"核对{check}，并与消息公布后首个可比时段的表现对照。"
+            else:
+                drivers = "目前只有报道提供新线索，初步按报道所述影响范围观察，方向置信度低。"
+                watch = f"先取得与报道同一时段的{benchmark}报价；若相关标的走势与报道不符，就下调这条线索的权重。"
+        if anchor and scope in compared and theme != _TRANSMISSION["other"][0]:
+            watch += f"同时核对{check}。"
+
+    last_close = max((_time(q["as_of"]) for q in local), default=None)
+    extended = max((f for f in facts if f["market"] == market and f["kind"] == "session_quote"
+                    and (last_close is None or _time(f["as_of"]) > last_close)),
+                   key=lambda f: _time(f["as_of"]), default=None)
+    if extended:
+        refs.append(extended["id"])
+        if not local and not story:
+            summary = f"{extended['label']}。暂按这一标的的分时表现观察。"
+            drivers = "单一分时报价的代表性有限，能否扩展到整个市场取决于常规时段的参与范围。"
+            watch = f"核对{extended['symbol']}下一次常规收盘与同期基准，判断分时表现是否延续。"
+        else:
+            drivers += f"收盘与分时应分开看，最近分时样本为{extended['label']}。"
+    return {"market": market, "summary": "初判：" + summary, "drivers": drivers, "watch": watch, "refs": refs}
+
+
+def market_revision_notes(report, previous):
+    """Compare published facts by instrument and observation, never by edition-local reference ID."""
+    before = previous.get("narrative", {}).get("evidence", [])
+    facts = _evidence(report)[0]
+    notes = {}
+    def identity(f):
+        return (f["kind"], f.get("symbol"), f.get("as_of"), f.get("label"))
+
+    for market in ("CN", "US", "HK", "KR"):
+        old = [f for f in before if f.get("market") == market]
+        current = [f for f in facts if f.get("market") == market]
+        known = {identity(f) for f in old}
+        new = [f for f in current if identity(f) not in known]
+        changes = []
+        previous_quotes = {f.get("symbol"): f for f in old if f["kind"] == "quote"}
+        for quote in new:
+            if quote["kind"] != "quote" or quote.get("role") != "index":
+                continue
+            prior = previous_quotes.get(quote["symbol"])
+            if not prior or not prior.get("session_date") or (quote.get("session_date") or "") < prior["session_date"]:
+                continue
+            was, now = prior.get("change_pct"), quote.get("change_pct")
+            if was is None or now is None:
+                continue
+            name = quote["label"].split("：", 1)[0]
+            change = "，方向反转" if was * now < 0 else ""
+            changes.append(f"{name}上期记录为{prior['session_date']} {was:+.2f}%，本期为{quote['session_date']} {now:+.2f}%{change}。")
+            break
+        old_view = next((v for v in previous["narrative"].get("market_views", []) if v["market"] == market), {})
+        cited = {f["id"]: f for f in old if f["kind"] == "quote" and f.get("change_pct") is not None}
+        pair = [cited[ref] for ref in old_view.get("refs", []) if ref in cited][:2]
+        by_symbol = {f["symbol"]: f for f in current if f["kind"] == "quote" and f.get("change_pct") is not None}
+        if len(pair) == 2 and all(f["symbol"] in by_symbol for f in pair):
+            a, b = pair
+            x, y = (by_symbol[f["symbol"]] for f in pair)
+            if (a.get("session_date") == b.get("session_date") and x.get("session_date") == y.get("session_date")
+                    and (x.get("session_date") or "") > (a.get("session_date") or "")):
+                was, now = a["change_pct"] * b["change_pct"], x["change_pct"] * y["change_pct"]
+                if was and now:
+                    names = "与".join(f["label"].split("：", 1)[0] for f in (x, y))
+                    old_pattern, pattern = ("同向" if sign > 0 else "背离" for sign in (was, now))
+                    changes.append(f"{names}延续上期的{pattern}走势。" if was * now > 0 else f"{names}由{old_pattern}转为{pattern}，上期解释需重新检验。")
+        fresh = next((f for f in sorted(new, key=lambda f: _time(f["as_of"]), reverse=True)
+                      if f["kind"] in {"news", "session_quote"}), None)
+        if fresh:
+            changes.append(f"本期新增{fresh['label'][:105]} [{fresh['id']}]。")
+        if changes:
+            notes[market] = "".join(changes)
+        elif new:
+            notes[market] = f"本期新纳入{new[0]['label'][:105]} [{new[0]['id']}]。"
+        elif known == {identity(f) for f in current}:
+            notes[market] = "可核对的资料与上期相同，尚无新增验证。" if current else "连续两期缺少本地证据，维持低置信度观察。"
+        else:
+            notes[market] = "本期可核对的资料少于上期，原判断仍待新证据验证。"
+    return notes
 
 
 def _rules(report, facts, quotes, news, targets, reason):
@@ -225,9 +399,7 @@ def _rules(report, facts, quotes, news, targets, reason):
     if report.get("market") == "GLOBAL":
         if report.get("editorial_version") == 2:
             result["hypotheses"] = hypotheses
-        result["market_views"] = [{"market": market, "summary": "本市场原因推演尚未完成，现有价格和报道可在证据中核对。",
-                                   "drivers": "缺少完整模型推演，暂不能识别主导因素。", "watch": "核对新增公告与下一交易时段的相对表现。",
-                                   "refs": [row["id"] for row in facts if row.get("market") == market][:4]}
+        result["market_views"] = [_market_initial_view(market, quotes, news, facts)
                                   for market in ("CN", "US", "HK", "KR")]
     return result
 
@@ -255,7 +427,7 @@ _HYPOTHESIS = _object_schema({**{key: {"type": "string", "minLength": 1, "maxLen
     "refs": {**_REFS, "minItems": 1}})
 _EDITORIAL_SYSTEM = """另生成 hypotheses 表，最多3条，每行只讨论一件具体事件并给出板块、方向和传导说明。refs 至少列一条支持本事件的报道[N]。signal 的 bullish、bearish、neutral 表示事件对该板块或验证标的的预期影响；信息不足写 neutral 并说明缺口。target 仅可选与这条事件确有业务或板块联系且有[Q]报价的市场:代码，并在 refs 列该[Q]；没有则留空。validation 同时给出下一交易时段可核对的方向、后续可能强化或推翻推断的实际数据。用已有证据说明预期影响，不把走势一致写成因果已确认，也不在缺少事前预期和估值数据时判断充分定价。"""
 GLOBAL_SYSTEM = """本期是一份A股、美股、港股、韩股的综合报告，不能围绕A股写其余市场的陪衬。先用overview解释共同叙事与分歧，再用3条reasoning解释主要因果链（例如盈利预期/利率与估值/政策与风险偏好），必须由本期证据选择主线，不能套用例子。
-market_views必须包含CN、US、HK、KR各一项，每项summary先概括本市场在交易什么，drivers解释由哪些现象反推哪些驱动及竞争解释，watch给确认/否定条件，refs关联本市场证据。缺数据时明确缺口，不借另一市场行情冒充。
+market_views必须包含CN、US、HK、KR各一项。用本市场可核对的最强线索先给初判，单一指数或单条报道也要说明暂时倾向及适用范围。区分已观察到的方向与低置信度的原因假说；完全缺少本地证据时暂取中性观察，写出什么证据会改变判断。drivers给出候选解释，watch给可证实或削弱它的条件，refs关联本期本地证据。若提供market_updates，结合其中的新证据检验上期方向，报道时间晚于收盘时仅用于后续判断。
 综合主文约1400至2200中文字，读者能快速理解为什么涨跌、跨市场如何传导、与持仓有什么关系。时间以各市场phase、quote_session_date及新闻发布时间为准，已收盘与尚未开盘不得混称今日收盘。
 不要仅用“需观察/缺少数据”填充正文：在证据允许的范围给出明确的首选解释和次选解释，并说明哪一条未来信息会推翻判断；不确定的因果使用推断措辞。"""
 GLOBAL_SYSTEM += """
@@ -266,7 +438,7 @@ GLOBAL_SYSTEM += """
 4. 港股通流入港股是南向；北向流入A股，不能混用。未提供具体流量时只提出验证条件，不声称资金已经流入。
 5. refs、正文引用都只用提供的ID，正文逐个写[Q1]、[N2]，不写Q6–Q9范围。正文不出现data_limits、Reasoning等字段名。尽量简洁：overview约180字，每条reasoning约200字，四地各约150字，持仓每项约100字，避免重复同一层解释。
 6. lead_event_refs是本期首页快讯线索，有重要传导渠道时在正文解释。董事会调查、监管问询和媒体指控只按来源已披露进展叙述，不能写成被调查事项已证实。
-7. 输出前核对每个时间和因果：所有Q都是is_live=false的已完成日线，只能写明确session_date，不用“昨天/周末收盘”简称，更不能称今日盘中ETF表现。今日表现只可引用今日新闻，并标明“据某报道”；没有今日ETF行情时说未知。若本日新闻报道科技走强、上个交易日科技ETF下跌，明确这是两个日期，不能拼成“今日科技下跌”。晚于收盘的N只列为后续催化，不能写成此前回撤的原因。
+7. Q是常规收盘。写美股最新表现时优先使用截稿前有时间戳的分时行情E，注明盘前、盘中、盘后或夜盘和实际报价时点。ETF只代表对应样本。对照业绩披露N的发布时间，公告之后的报价才可用于讨论可能的反应。若没有对应时段的报价，说明缺口。
 8. 标题缺少完整语境（例如调查对象、政策适用范围、资金统计口径）时，明确哪一部分未核实，不能凭标题补齐人物行为或监管定性。优先用明确的经营与价格证据建立主线，不能把语义未核实的标题作为核心因果。
 """
 
@@ -423,15 +595,15 @@ def build_narrative(report, analysis_config=None, *, client=None):
         return _rules(report, facts, quotes, news, targets, "本期使用有限证据归纳，按事件传导与消息时序提出假说；未调用报告级模型。")
     if not facts:
         return _rules(report, facts, quotes, news, targets, "缺少有效冻结证据，本期未调用模型补写原因。")
-    api_key = _setting(config, "api_key") or os.environ.get("OPENAI_API_KEY")
+    from .model_providers import configured_key, model_client
+    api_key = configured_key(config)
     if client is None and not api_key:
         return _rules(report, facts, quotes, news, targets, "尚未配置报告级模型服务，本期采用有限证据归纳。")
     try:
         global_report = report.get("market") == "GLOBAL"
         structured = global_report and report.get("editorial_version") == 2
         if client is None:
-            from openai import OpenAI
-            client = OpenAI(api_key=api_key, timeout=120 if global_report else 45, max_retries=0)
+            client = model_client(config, 120 if global_report else 45)
         prompt = {"market": report.get("market"), "kind": report.get("kind"), "session_date": report.get("session_date"),
                   "window": report.get("window"), "targets": targets, "evidence": facts,
                   "reported_news": [{"ref": row["ref"], "market": row.get("market"), "published_at": row.get("published_at"),
@@ -441,6 +613,8 @@ def build_narrative(report, analysis_config=None, *, client=None):
         if global_report:
             # Send only news references. Account balances and position sizes stay local.
             prompt["lead_event_refs"] = [row["ref"] for row in (report.get("front_page") or {}).get("events", []) if row.get("ref")]
+            if report.get("market_updates"):
+                prompt["market_updates"] = report["market_updates"]
         model = _setting(config, "model", "")
         options = {"reasoning": {"effort": "medium"}} if global_report and str(model).startswith("gpt-5") else {}
         messages = [{"role": "system", "content": SYSTEM + (GLOBAL_SYSTEM if global_report else "") + (_EDITORIAL_SYSTEM if structured else "")}]
@@ -455,6 +629,11 @@ def build_narrative(report, analysis_config=None, *, client=None):
         if getattr(response, "status", "completed") != "completed":
             raise ValueError("Incomplete narrative")
         value = _validate(json.loads(response.output_text), facts, targets, global_report=global_report, structured=structured)
+        if global_report:
+            covered = {f["market"] for f in facts}
+            for i, row in enumerate(value["market_views"]):
+                if row["market"] not in covered or "推演尚未完成" in row["summary"] or "缺少完整模型推演" in row["drivers"]:
+                    value["market_views"][i] = _market_initial_view(row["market"], quotes, news, facts)
         return {**value, "version": VERSION, "mode": "model", "status": "ready" if quotes and any(row["excerpt"] for row in news) else "limited", "evidence": facts}
     except Exception as error:
         return _rules(report, facts, quotes, news, targets, _failure_reason(error))

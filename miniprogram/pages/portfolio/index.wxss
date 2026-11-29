@@ -1,0 +1,11 @@
+@import "../../surface.wxss";
+.totals { padding: 24px 0 18px; border-bottom: 1px solid #dce1e8; display: grid; grid-template-columns: 1fr 1fr; gap: 18px 12px; }
+.totals > view:first-child { grid-column: 1 / -1; }
+.amount { display: block; font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.amount.small { font-size: 20px; }
+.position { border-bottom: 1px solid #dce1e8; padding-bottom: 6px; }
+.book-card { margin-top: 16px; padding: 12px; border: 1px solid #dce1e8; border-radius: 6px; }
+.book-open { display: block; width: 100%; padding: 4px; text-align: left; background: transparent; }
+.book-open::after { border: 0; }
+.book-open text { display: block; white-space: normal; overflow-wrap: anywhere; }
+.book-editor { padding: 12px 0; border-bottom: 1px solid #dce1e8; }

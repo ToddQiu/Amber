@@ -16,7 +16,7 @@ services:
     volumes:
       - workspace:/var/lib/stock
     secrets:
-      - access_key
+      - admin_key
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     pids_limit: 512
@@ -47,8 +47,8 @@ services:
     logging:
       options: {max-size: 10m, max-file: "3"}
 secrets:
-  access_key:
-    file: ${STOCK_KEY_FILE:-./secrets/access-key.txt}
+  admin_key:
+    file: ${STOCK_ADMIN_KEY_FILE:-./secrets/admin-key.txt}
 volumes:
   workspace:
     name: ${STOCK_WORKSPACE_VOLUME:-stock_workspace}

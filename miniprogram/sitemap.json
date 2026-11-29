@@ -1,0 +1,1 @@
+{"desc":"私人研究页面不加入搜索索引", "rules":[{"action":"disallow", "page":"*"}]}

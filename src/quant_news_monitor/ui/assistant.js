@@ -4,15 +4,15 @@
   const launcher = document.createElement('button');
   launcher.id = 'assistant-launch'; launcher.type = 'button'; launcher.className = 'assistant-launch';
   launcher.setAttribute('aria-controls', 'stock-assistant'); launcher.setAttribute('aria-expanded', 'false');
-  launcher.innerHTML = icon('message-circle') + '<span>STock Ai</span>';
+  launcher.innerHTML = icon('message-circle') + '<span>STock AI</span>';
   const drawer = document.createElement('aside');
   drawer.id = 'stock-assistant'; drawer.hidden = true; drawer.setAttribute('aria-labelledby', 'assistant-title');
-  drawer.innerHTML = `<header class="assistant-header"><div><h2 id="assistant-title">STock Ai</h2><p id="assistant-model-status" role="status"></p></div><button type="button" id="assistant-close" class="icon-button" title="关闭助手" aria-label="关闭助手">${icon('x')}</button></header>
+  drawer.innerHTML = `<header class="assistant-header"><div><h2 id="assistant-title">STock AI</h2><p id="assistant-model-status" role="status"></p></div><button type="button" id="assistant-close" class="icon-button" title="关闭助手" aria-label="关闭助手">${icon('x')}</button></header>
     <div class="assistant-tools"><button type="button" id="assistant-explain" class="text-button">解释当前回测</button><button type="button" id="assistant-clear" class="text-button">清空对话</button></div>
     <div id="assistant-thread" aria-label="本页问答记录"><section class="assistant-welcome"><h3>先把规则弄明白</h3><p>金融基础、软件用法与回测解释。只读，不下单；不查询实时价格。</p><div class="assistant-suggestions"><button type="button" data-assistant-question="回测系统是什么？">回测是什么？</button><button type="button" data-assistant-question="最大回撤和收益率有什么区别？">回撤与收益</button><button type="button" data-assistant-question="股息率和派息率有什么区别？">股息与派息</button><button type="button" data-assistant-question="为什么持仓相关性需要历史数据？">持仓相关性</button></div></section></div>
     <p id="assistant-progress" role="status" aria-live="polite"></p><p id="assistant-error" role="alert"></p>
     <form id="assistant-form"><label for="assistant-question">你的问题</label><textarea id="assistant-question" rows="3" maxlength="500" placeholder="例如：为什么有信号却没有成交？" required></textarea><div class="assistant-compose"><span id="assistant-count">0 / 500</span><button type="button" id="assistant-stop" class="text-button" hidden>停止回答</button><button id="assistant-send" type="submit" class="primary-button">${icon('arrow-up')}<span>提问</span></button></div></form>
-    <p class="assistant-privacy">本机离线解释 · 每问独立回答 · 对话不写入磁盘<br>服务内存最多保留10分钟；刷新或切换组合清空页面记录。</p>`;
+    <p class="assistant-privacy">启用账号模型后，问题和匹配的手册原文会发送给你设置的模型服务商。本站保留本次回答最多 10 分钟。</p>`;
   const sidebarFooter = document.querySelector('.sidebar-footer');
   const dock = document.createElement('div'); dock.className = 'assistant-dock';
   sidebarFooter.before(dock); dock.append(launcher); document.body.append(drawer);
@@ -32,8 +32,8 @@
   async function status() {
     try {
       const data = await request('status');
-      q('model-status').textContent = data.installed ? '' : '模型未安装 · 当前仅检索本地手册';
-    } catch (_) { q('model-status').textContent = '本地服务未连接'; }
+      q('model-status').textContent = data.installed ? '使用当前账号的模型' : '手册模式 · 可在设置中配置账号模型';
+    } catch (_) { q('model-status').textContent = '助手服务未连接'; }
   }
   function open(source = launcher) {
     trigger = source; drawer.hidden = false; launcher.setAttribute('aria-expanded', 'true');
@@ -58,7 +58,7 @@
   }
   function answer(data) {
     const section = document.createElement('section'); section.className = 'assistant-answer';
-    section.append(text('h3', data.mode === 'local_model' ? '本地模型整理' : '手册检索'));
+    section.append(text('h3', data.mode === 'account_model' ? '账号模型整理' : '手册检索'));
     section.append(text('p', data.answer, 'assistant-answer-text'));
     if (data.truncated) section.append(text('p', '已达到本次长度上限；请针对其中一点单独提问。', 'assistant-caution'));
     if (data.notice) section.append(text('p', data.notice, 'assistant-caution'));
@@ -85,10 +85,10 @@
     if (busy || !question.trim()) return;
     const token = ++generation, start = Date.now(); setBusy(true); q('error').textContent = '';
     thread.querySelector('.assistant-welcome')?.remove(); thread.append(text('p', question, 'assistant-user'));
-    if (context) thread.append(text('small', `已附加 ${context.target} 的回测摘要，仅在本机使用。`));
+    if (context) thread.append(text('small', `已附加 ${context.target} 的回测摘要，用于解释本次结果。`));
     q('question').value = ''; q('count').textContent = '0 / 500'; scroll();
-    timer = setInterval(() => { q('progress').textContent = `本地模型处理中 · ${Math.round((Date.now() - start) / 1000)}秒 · 可停止`; }, 1000);
-    q('progress').textContent = '正在检索本地手册；首次回答需加载模型';
+    timer = setInterval(() => { q('progress').textContent = `正在整理回答 · ${Math.round((Date.now() - start) / 1000)}秒 · 可停止`; }, 1000);
+    q('progress').textContent = '正在检索 STock 手册';
     let id = null, preview = null;
     try {
       const job = await request('ask', {question, context}); id = job.id;
@@ -107,7 +107,7 @@
       }
     } catch (e) {
       if (id) request('cancel', {id}).catch(() => {});
-      if (token === generation) q('error').textContent = e.name === 'AbortError' ? '本地服务响应超时，请重试。' : e.message;
+      if (token === generation) q('error').textContent = e.name === 'AbortError' ? '助手服务响应超时，请重试。' : e.message;
     } finally {
       if (token === generation) { clearInterval(timer); active = null; setBusy(false); q('progress').textContent = ''; status(); }
     }

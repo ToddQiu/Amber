@@ -509,6 +509,7 @@ function openStrategyEditor(card={}, embedded=null) {
   const cancel=el("button","secondary-button","取消");cancel.type="button";cancel.addEventListener("click",()=>{if(embedded)embedded.close();else{form.hidden=true;researchEl("strategy-new").focus();}});heading.append(cancel);form.append(heading);
   const identity=el("div","strategy-grid");form.append(identity);
   [["公司或标的","name"],["代码 / 公司标识","target"]].forEach(([label,key])=>{strategyField(identity,label,key,card[key],"text").required=true;});
+  if (embedded && document.documentElement?.dataset?.sharedBook) form.elements.target.readOnly = true;
   const brief=instrumentBriefNode(card);identity.append(brief);
   form.elements.target.addEventListener("input",()=>updateInstrumentBrief(brief,{target:form.elements.target.value}));
   strategyField(identity,"研究类型","kind",card.kind || "stock","select",{cvc:"CVC 公司研究",stock:"个人股票研究",asset:"资产专题"});
@@ -535,7 +536,9 @@ async function saveStrategyCard(event) {
   ["name","target","kind","stance","data_as_of","horizon",...Object.keys(strategyFields)].forEach(key=>body[key]=form.elements[key].value);
   Object.keys(strategyStances).forEach(stance=>{body.scenarios[stance]={};["thesis","conditions","invalidation"].forEach(key=>body.scenarios[stance][key]=form.elements[`${stance}_${key}`].value);});
   form.querySelectorAll(".strategy-evidence-row").forEach(row=>{const evidence={};row.querySelectorAll("input,select,textarea").forEach(input=>evidence[input.name]=input.value);body.evidence.push(evidence);});
-  try {const saved=await api("/api/research/cards",{method:"POST",body});
+  const shared = form._portfolioEditor && document.documentElement?.dataset?.sharedBook;
+  const path = shared ? "/api/research/cards?shared_book=" + encodeURIComponent(shared) : "/api/research/cards";
+  try {const saved=await api(path,{method:"POST",body});
     if(form._portfolioEditor){await form._portfolioEditor.saved(saved);return;}
     form.hidden=true;
     if (!body.id) {researchEl("strategy-search").value=body.target;researchEl("strategy-stance").value="all";researchState.cardOffset=0;}

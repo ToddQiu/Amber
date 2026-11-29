@@ -1,0 +1,40 @@
+{
+  "pages": [
+    "pages/overview/index",
+    "pages/portfolio/index",
+    "pages/market/index",
+    "pages/research/index",
+    "pages/settings/index",
+    "pages/detail/index",
+    "pages/editor/index",
+    "pages/chart/index",
+    "pages/monitor/index",
+    "pages/investment/index",
+    "pages/portfolio-research/index",
+    "pages/backtest/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "STock",
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f6f7f9",
+    "backgroundTextStyle": "dark",
+    "enablePullDownRefresh": true
+  },
+  "tabBar": {
+    "color": "#616977",
+    "selectedColor": "#285bb1",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      {"pagePath": "pages/overview/index", "text": "总览", "iconPath":"static/overview-default.png", "selectedIconPath":"static/overview-selected.png"},
+{"pagePath": "pages/portfolio/index", "text": "持仓组合", "iconPath":"static/portfolio-default.png", "selectedIconPath":"static/portfolio-selected.png"},
+      {"pagePath": "pages/market/index", "text": "市场", "iconPath":"static/market-default.png", "selectedIconPath":"static/market-selected.png"},
+      {"pagePath": "pages/research/index", "text": "研究", "iconPath":"static/research-default.png", "selectedIconPath":"static/research-selected.png"},
+      {"pagePath": "pages/settings/index", "text": "设置", "iconPath":"static/settings-default.png", "selectedIconPath":"static/settings-selected.png"}
+    ]
+  },
+  "sitemapLocation": "sitemap.json",
+  "style": "v2",
+  "lazyCodeLoading": "requiredComponents"
+}

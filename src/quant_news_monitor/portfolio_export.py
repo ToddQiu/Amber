@@ -323,6 +323,14 @@ def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, p
         ("已实现净盈亏（计价币）", trades["summary"]["realized_net_base"]),
         ("已实现口径", trades["summary"]["history_note"]), ("分析口径", "买入分析、配置理由及公司研究来自已保存资料。本次导出不重新采集新闻、不生成新的评级或交易建议。")]
     totals += [(f"库存现金原币（{row['currency']}）", row["amount"]) for row in summary.get("cash_details", [])]
+    if summary.get("recorded_valued_count"):
+        totals += [("已纳入组合市值的登记估值（计价币）", summary["recorded_market_value_base"]),
+                   ("其中已计入市值的应收本金（勿重复相加）", summary["receivable_in_market_value_base"]),
+                   ("登记估值日期", "、".join(summary["recorded_valuation_dates"])),
+                   ("净资产口径", "组合市值＋现金＋未计入市值的应收账款－应付账款；登记估值不是实时行情，不计当日盈亏。")]
+        for item in portfolio.get("recorded_assets", []):
+            if item["included_in_market_value"]:
+                totals.append((item["name"] + "登记市值（计价币）", item["market_value_base"]))
     _sheet(workbook, "组合持仓", HOLDING_HEADERS + holding_extra, holding_rows, freeze="F2", table_name="PortfolioHoldings",
         widths={**{i: 16.906 for i in range(1, 24)}, 2: 23.27, 3: 26.18, 4: 19.633, 5: 35.363, **{i: 73.727 for i in range(24, 27)}, 43: 52, 46: 52},
         height=87.5, notes=holding_notes, metadata=common + totals)

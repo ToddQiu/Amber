@@ -1,0 +1,15 @@
+@import "../../surface.wxss";
+.research-band {padding:28rpx 0;border-top:1rpx solid #dce1e8;}
+.research-band .body,.research-band .meta {display:block;margin:10rpx 0;}
+.research-row {padding:20rpx 0;border-bottom:1rpx solid #e1e5eb;}
+.research-stats {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20rpx;}
+.research-stats text {display:block;}
+.research-stats .value {font-size:36rpx;font-weight:600;}
+textarea.input {width:100%;box-sizing:border-box;min-height:160rpx;}
+.research-tabs {display:flex;border-bottom:1rpx solid #dce1e8;margin:20rpx 0;}
+.research-tab {flex:1;min-width:0;padding:18rpx 4rpx;margin:0;background:transparent;font-size:26rpx;color:#566273;border-radius:0;line-height:1.5;border-bottom:4rpx solid transparent;}
+.research-tab::after {border:0;}
+.research-tab.selected {color:#23468d;border-bottom-color:#315eb7;font-weight:600;}
+.cost-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx;}
+.research-row text {overflow-wrap:anywhere;white-space:pre-wrap;}
+.controls picker {flex:1;min-width:0;}

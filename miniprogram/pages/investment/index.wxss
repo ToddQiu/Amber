@@ -1,0 +1,20 @@
+@import "../../surface.wxss";
+.heading {font-size:20px;font-weight:700;display:block;margin:20px 0 12px;}
+.line {padding:14px 0;border-bottom:1px solid #dbe1ea;}
+.line text {display:block;overflow-wrap:anywhere;}
+.form-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.form-grid .wide {grid-column:1/-1;}
+.field {min-width:0;margin:6px 0;}
+.field input,.field textarea {box-sizing:border-box;width:100%;border:1px solid #c5cdd9;border-radius:4px;padding:10px;background:#fff;min-height:44px;font-size:16px;}
+.field textarea {min-height:100px;}
+.field .meta {display:block;margin-bottom:6px;}
+.picker {min-height:44px;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;}
+.controls {flex-wrap:wrap;}
+.source {margin:12px 0;display:block;line-height:1.65;}
+.value {font-size:18px;font-weight:650;margin:5px 0;}
+.tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid #dbe1ea;gap:4px;margin:12px 0;}
+.tabs button {width:100%;margin:0;font-size:14px;min-height:44px;padding:6px 10px;background:transparent;border-radius:0;color:#48556a;}
+.tabs .active {color:#245eb2;border-bottom:2px solid #245eb2;}
+.tabs button::after {border:0;}
+.research-copy {white-space:pre-wrap;line-height:1.7;}
+@media(max-width:350px){.form-grid{grid-template-columns:1fr;}}

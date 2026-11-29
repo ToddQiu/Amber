@@ -1,7 +1,7 @@
 "use strict";
 
 const socialState = { data: null, hours: 24, platform: "all", selected: null, request: 0, pending: false, pendingKey: "", busy: false, sort: "heat", settingsDirty: false, readFailed: false };
-const socialPlatforms = { xiaohongshu: "小红书", douyin: "抖音", x: "X", threads: "Threads", valuepickr: "ValuePickr", tradingqna: "Trading Q&A", hackernews: "Hacker News" };
+const socialPlatforms = { xiaohongshu: "小红书", douyin: "抖音", x: "X", threads: "Threads", reddit: "Reddit", instagram: "Instagram", valuepickr: "ValuePickr", tradingqna: "Trading Q&A", hackernews: "Hacker News" };
 const socialWebState = { busy: false };
 const socialSampleState = {scope:"all", query:"", timer:null};
 const socialKeywordState = {busy:false, drafts:new Map()};
@@ -43,6 +43,8 @@ const socialConnections = {
   douyin: ["等待授权数据源；抖音关键词视频搜索需要平台专项权限。", "https://open.douyin.com/platform/resource/docs/accession-guide/type-and-permission"],
   x: ["官方搜索需要 X Bearer Token 与读取权限。与 Trump 模块共用令牌，平台读取可能计费。", "https://docs.x.com/x-api/posts/search/introduction"],
   threads: ["官方搜索需要 Threads Access Token 和 threads_keyword_search 权限。", "https://developers.facebook.com/docs/threads/keyword-search/"],
+  reddit: ["尚未授权。Reddit 数据访问须获平台批准；可接入获准的数据服务，或导入已有授权的帖子。", "https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy"],
+  instagram: ["尚未授权。官方标签搜索需要专业账号及公共内容访问审核；可连接获准的数据服务，不代表全站搜索。", "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/hashtag-search"],
 };
 
 async function refreshSocial({ silent = false } = {}) {
@@ -423,7 +425,7 @@ function populateSocialConnection() {
   document.getElementById("social-feed-url").value = source?.feed_url || "";
   document.getElementById("social-token").value = "";
   socialState.settingsDirty = false;
-  document.getElementById("social-feed-label").textContent = ["xiaohongshu", "douyin"].includes(key) ? "授权数据源地址（自动采集必需）" : "授权数据源地址（可选）";
+  document.getElementById("social-feed-label").textContent = ["xiaohongshu", "douyin", "reddit", "instagram"].includes(key) ? "授权数据源地址（自动采集必需）" : "授权数据源地址（可选）";
   document.getElementById("social-settings-error").textContent = "";
   renderSocialConnectionStatus();
 }

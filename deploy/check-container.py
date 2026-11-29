@@ -8,8 +8,8 @@ import time
 
 sys.path.insert(0, "/app/deploy")
 from manage import API_PATHS, UI_PATHS
-key = Path("/run/secrets/access_key").read_text().strip()
-auth = "Basic " + base64.b64encode(("stock:" + key).encode()).decode()
+key = Path("/run/secrets/admin_key").read_text().strip()
+auth = "Basic " + base64.b64encode(("admin:" + key).encode()).decode()
 
 
 def request(path, method="GET", data=None, *, authorized=True, origin="https://stock.test"):

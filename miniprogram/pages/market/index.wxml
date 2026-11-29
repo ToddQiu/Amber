@@ -1,0 +1,1 @@
+<workbench view="{{view}}" title="{{title}}" model="{{model}}" loading="{{loading}}" error="{{error}}" connected="{{connected}}" query="{{query}}" stance-index="{{stanceIndex}}" sort-index="{{sortIndex}}" bindrefresh="read" bindfilter="filter" bindexpand="expand" bindfavorite="favorite"/>

@@ -33,6 +33,8 @@ PLATFORMS = {
     "douyin": {"name": "抖音", "domains": ("douyin.com", "iesdouyin.com"), "mode": "feed"},
     "x": {"name": "X", "domains": ("x.com", "twitter.com"), "mode": "api"},
     "threads": {"name": "Threads", "domains": ("threads.net", "threads.com"), "mode": "api"},
+    "reddit": {"name": "Reddit", "domains": ("reddit.com", "redd.it"), "mode": "feed"},
+    "instagram": {"name": "Instagram", "domains": ("instagram.com",), "mode": "feed"},
     **WEB_SOURCES,
 }
 SCHEMA = """
@@ -786,7 +788,7 @@ class SocialSentimentMonitor:
             interval = public_source_interval(key, settings.get("web_interval_seconds", 300)) if key in WEB_SOURCES else settings.get("interval_seconds", 60)
             if status in {"connected", "partial"} and last and (now-strict_time(last)).total_seconds() > max(900, interval*3):
                 status = "stale"
-            waiting_message = "授权数据源地址未配置" if key in {"xiaohongshu", "douyin"} else "平台授权令牌或数据源地址未配置"
+            waiting_message = "授权数据源地址未配置" if definition["mode"] == "feed" else "平台授权令牌或数据源地址未配置"
             if key in WEB_SOURCES:
                 waiting_message = "网页采集未启用"
             allowed = self._allowed_at(key, settings)

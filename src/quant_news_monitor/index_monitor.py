@@ -109,8 +109,22 @@ def _fetch_index_quote(definition: dict, timeout_seconds: int) -> dict:
         previous = row["previous_close"]
         return {**_empty_quote(definition), **{key: row[key] for key in (
             "price", "previous_close", "change_pct", "quote_time", "day_high", "day_low")},
-            "change": row["price"] - previous if previous else None, "provider_currency": "CNY"}
+            "change": row["price"] - previous if previous else None, "provider_currency": "CNY",
+            "delay_seconds": 0 if row.get("status") == "live" else None,
+            "market_status": "OPEN" if row.get("status") == "live" else None}
     encoded = quote(definition["symbol"], safe="")
+    from .public_quotes import cnbc_us_price
+    from .us_sessions import us_scheduled_periods, session_at
+    now = utc_now()
+    periods = us_scheduled_periods(now)
+    if session_at(periods, now.timestamp()) == "regular":
+        try:
+            tick = cnbc_us_price(definition["symbol"], min(timeout_seconds, 5))
+            return {**_empty_quote(definition), **tick, "provider_currency":"USD", "currency":None,
+                    "session_start":periods["regular"]["start"], "session_end":periods["regular"]["end"],
+                    "delay_seconds":0, "delay_status":"reported_realtime"}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     payload = _request_json(
         f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded}?interval=1d&range=1d&includePrePost=false",
         timeout_seconds=timeout_seconds,
@@ -192,7 +206,7 @@ def _session_state(definition: dict, row: dict, now: datetime) -> tuple[str, str
         return "closed", basis
     if definition["market"] == "CN" and clock_time(11, 30) <= clock < clock_time(13):
         return "break", basis
-    if definition["id"] == "kospi" and row.get("market_status") in {"OPEN", "CLOSE"} and row.get("quote_time"):
+    if definition["id"] in {"kospi","star50"} and row.get("market_status") in {"OPEN", "CLOSE"} and row.get("quote_time"):
         if _timestamp(row["quote_time"]).astimezone(local.tzinfo).date() == local.date():
             return ("open" if row["market_status"] == "OPEN" else "closed"), "provider_session"
     try:
@@ -283,7 +297,7 @@ class IndexMonitor:
         now = self.now()
         for definition, row in zip(definitions, result["quotes"]):
             row["session_state"], row["session_basis"] = _session_state(definition, row, now)
-            age = max(0, (now - _timestamp(row["quote_time"])).total_seconds()) if row["quote_time"] else None
+            age = (now - _timestamp(row["quote_time"])).total_seconds() if row["quote_time"] else None
             row["quote_age_seconds"] = age
             row["cached"] = bool(row["restored_from_cache"] or row["error"])
             realtime = row.get("delay_seconds") == 0
@@ -294,7 +308,7 @@ class IndexMonitor:
                 threshold = 1800
             if row["price"] is None:
                 row["status"] = "unavailable" if row["error"] else "waiting"
-            elif row["cached"]:
+            elif row["cached"] or age is not None and age < 0:
                 row["status"] = "stale"
             elif row["session_state"] in {"closed", "break"}:
                 row["status"] = row["session_state"]
@@ -352,7 +366,7 @@ class IndexMonitor:
                                 row = prior
                             else:
                                 raise ValueError("Older source quote rejected; keeping last valid value")
-                        rows[index] = {**row, **_identity(definition), "fetched_at": iso_utc(fetched_at),
+                        rows[index] = {**row, **_identity(definition), "source":row["source"], "source_url":row["source_url"], "fetched_at": iso_utc(fetched_at),
                                        "error": None, "restored_from_cache": False}
                     except Exception as exc:
                         rows[index]["error"] = f"{type(exc).__name__}: {exc}"[:400]
@@ -369,7 +383,7 @@ class IndexMonitor:
                 idle = all(_session_state(d, q, self.now())[0] in {"closed", "break"}
                            for d, q in zip(definitions, rows))
                 reference_symbols = {REFERENCE_SYMBOLS[d["id"]] for d in definitions if d["id"] in REFERENCE_SYMBOLS}
-                idle_interval = 10 if "NQ.CFD" in reference_symbols else 60 if reference_symbols else IDLE_INTERVAL_SECONDS
+                idle_interval = 10 if reference_symbols else IDLE_INTERVAL_SECONDS
                 self._next_refresh_at = time.monotonic() + (max(idle_interval, self.interval_seconds) if idle else self.interval_seconds)
             if self._snapshot_store:
                 self._snapshot_store.save("indices", payload)
@@ -382,7 +396,7 @@ class IndexMonitor:
         symbols = {REFERENCE_SYMBOLS[d["id"]] for d in definitions if d["id"] in REFERENCE_SYMBOLS}
         now = self.now()
         due = [symbol for symbol in symbols if force or symbol not in self._reference_fetched_at
-               or (now - self._reference_fetched_at[symbol]).total_seconds() >= (10 if symbol == "NQ.CFD" else 60)]
+               or (now - self._reference_fetched_at[symbol]).total_seconds() >= self.interval_seconds]
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="index-reference") as executor:
             jobs = {executor.submit(fetch_index_reference, symbol, min(self.timeout_seconds, 6), now): symbol
                     for symbol in due}

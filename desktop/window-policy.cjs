@@ -1,11 +1,17 @@
 "use strict";
 
-const APP_URL = "http://127.0.0.1:8765/";
+const APP_URL = "https://stockfortodd.kdns.fr/";
+const ACCOUNT_PAGES = new Set(['/account', '/account/login', '/account/activate', '/account/logout',
+  '/account/password', '/account/shared', '/account/holdings', '/account/admin',
+  '/account/invite', '/account/revoke', '/account/enable', '/account/grant',
+  '/account/position', '/account/trade', '/account/group/create', '/account/group/remove',
+  '/account/group/member', '/account/group/share', '/account/group/unshare']);
 
 function isAppUrl(value, appUrl = APP_URL) {
   try {
     const url = new URL(value);
-    return url.origin === new URL(appUrl).origin && url.pathname === "/" && !url.username && !url.password;
+    return url.origin === new URL(appUrl).origin && !url.username && !url.password
+      && (url.pathname === '/' || ACCOUNT_PAGES.has(url.pathname));
   } catch { return false; }
 }
 
@@ -27,4 +33,12 @@ function isBriefingPdfUrl(value, appUrl = APP_URL) {
   } catch { return false; }
 }
 
-module.exports = { APP_URL, isAppUrl, isExternalUrl, isBriefingPdfUrl };
+function isDownloadUrl(value, appUrl = APP_URL) {
+  try {
+    const url = new URL(value);
+    return url.origin === new URL(appUrl).origin && !url.username && !url.password
+      && /^\/api\/[a-z/_-]+\/(?:export(?:\.xlsx)?|analysis\.pdf)$/.test(url.pathname);
+  } catch { return false; }
+}
+
+module.exports = { APP_URL, isAppUrl, isExternalUrl, isBriefingPdfUrl, isDownloadUrl };

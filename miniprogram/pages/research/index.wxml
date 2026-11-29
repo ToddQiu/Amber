@@ -1,0 +1,54 @@
+<view class="surface">
+  <view class="toolbar"><text class="page-title">{{title}}</text><button class="icon" bindtap="export" aria-label="导出研究备份"><image src="/static/download-selected.png"/></button><button class="icon" bindtap="refresh" loading="{{loading}}" disabled="{{loading}}" aria-label="刷新公开资料"><image wx:if="{{!loading}}" src="/static/refresh-selected.png"/></button></view>
+  <picker class="section-select" range="{{tabs}}" range-key="label" value="{{tabIndex}}" bindchange="chooseTab" aria-label="切换研究栏目"><view class="picker section-picker"><text>{{tabs[tabIndex].label}}</text><image src="/static/arrow-right-selected.png"/></view></picker>
+  <view class="company-views" wx:if="{{tab==='cards'||tab==='landscape'}}" aria-label="公司与策略视图"><button wx:for="{{companyTabs}}" wx:key="key" class="tab {{tab===item.key?'active':''}}" data-key="{{item.key}}" bindtap="tabChange" aria-label="{{item.label}}{{tab===item.key?'，已选择':''}}">{{item.label}}</button></view>
+  <view wx:if="{{error}}" class="notice" role="alert">{{error}}</view>
+  <button wx:if="{{!inValidation}}" class="secondary" bindtap="portfolioResearch">组合 / 同行 / 事件研究</button>
+  <button class="secondary" bindtap="backtest">{{inValidation?'回测工作台':'回测系统'}}</button>
+  <button wx:if="{{inValidation}}" class="secondary" data-key="cards" bindtap="tabChange">返回研究复盘</button>
+  <view class="company-views" wx:if="{{tab==='inputs'||tab==='stats'}}" aria-label="来源与验证视图"><button class="tab {{tab==='inputs'?'active':''}}" data-key="inputs" bindtap="tabChange">分析与来源</button><button class="tab {{tab==='stats'?'active':''}}" data-key="stats" bindtap="tabChange">验证统计</button></view>
+  <button wx:if="{{tab==='cards'}}" class="secondary" bindtap="investment">配置研究 · 估值与复盘</button>
+  <input class="input search" value="{{query}}" maxlength="100" placeholder="搜索公司、代码或记录" bindinput="queryChange" aria-label="搜索研究资料"/>
+  <view class="controls" wx:if="{{tab==='cards'}}"><picker range="{{stances}}" value="{{stanceIndex}}" data-key="stanceIndex" bindchange="pickerChange"><view class="picker">{{stances[stanceIndex]}}</view></picker><button class="primary" bindtap="newResearch">新建研究</button><button class="secondary" bindtap="importResearch">导入桌面研究</button></view>
+  <view class="controls" wx:if="{{tab==='landscape'}}"><picker range="{{layers}}" value="{{layerIndex}}" data-key="layerIndex" bindchange="pickerChange"><view class="picker">{{layers[layerIndex]}}</view></picker><picker range="{{entities}}" value="{{entityIndex}}" data-key="entityIndex" bindchange="pickerChange"><view class="picker">{{entities[entityIndex]}}</view></picker></view>
+  <view class="controls" wx:if="{{tab==='earnings'}}"><picker range="{{days}}" value="{{daysIndex}}" data-key="daysIndex" bindchange="pickerChange"><view class="picker">{{days[daysIndex]}}</view></picker><picker range="{{scopes}}" value="{{scopeIndex}}" data-key="scopeIndex" bindchange="pickerChange"><view class="picker">{{scopes[scopeIndex]}}</view></picker><picker range="{{sorts}}" value="{{sortIndex}}" data-key="sortIndex" bindchange="pickerChange"><view class="picker">{{sorts[sortIndex]}}</view></picker></view>
+  <text wx:if="{{tab==='earnings'}}" class="meta">{{coverage}} 家公司 · 快照取得 {{referenceTime}}</text>
+  <text class="meta notice-copy">{{notice}}</text>
+  <block wx:if="{{tab==='etf'}}">
+    <view class="field"><text class="meta">比较代码（1 至 6 个）</text><input value="{{etfDraft}}" maxlength="100" placeholder="SOXX, SPY, QQQ" bindinput="etfInput" bindblur="etfApply" bindconfirm="etfApply" confirm-type="done" aria-label="ETF 比较代码" /></view>
+    <text class="meta" role="status">{{etfStatus}}</text>
+    <scroll-view scroll-x="true" class="table-scroll"><view class="comparison"><view class="fund-column" wx:for="{{etfCards}}" wx:key="key"><text class="section-title">{{item.key}}</text><text class="body">{{item.name}}</text><text class="body">{{item.theme}}</text><text class="meta">{{item.weighting}}</text><text class="meta">费率 {{item.feeLabel}} · {{item.feeDate}}</text><text class="meta">持仓 {{item.asOf}}</text><text class="body">{{item.count}} 条项目</text><text class="meta">前十大 {{item.top10}} · 权重合计 {{item.total}}</text><text class="body">{{item.stance}}（非预测）</text><text class="meta">行情样本 {{item.marketAsOf}}</text><text class="body">{{item.analysis}}</text><text class="meta" wx:if="{{item.warning}}">{{item.warning}}</text><text class="body">{{item.focus}}</text></view></view></scroll-view>
+    <text class="section-title block">两两持仓交集</text><view wx:for="{{overlaps}}" wx:key="key" class="metric-row"><text>{{item.name}}</text><text>{{item.count}} 只 · {{item.weight}}</text></view>
+    <picker range="{{overlapTypes}}" value="{{overlapType}}" data-key="overlapType" bindchange="pickerChange"><view class="picker">{{overlapTypes[overlapType]}}</view></picker>
+    <scroll-view scroll-x="true" class="table-scroll"><view class="weight-table"><view class="weight-row"><text>公司 / 代码</text><text wx:for="{{fundSymbols}}" wx:key="*this">{{item}}</text></view><view class="weight-row" wx:for="{{compareRows}}" wx:key="key"><text>{{item.name}}<text class="meta">{{item.symbol}}</text></text><text wx:for="{{item.display}}" wx:for-item="cell" wx:key="symbol">{{cell.weight}}</text></view></view></scroll-view>
+    <text class="meta">交集用可匹配股票的正权重取较小值相加；不含现金、期货和负权重。上表最多 30 行，完整项目见下方。</text>
+    <text class="section-title block">完整持仓</text><view class="controls"><picker range="{{fundSymbols}}" value="{{fundIndex}}" data-key="fundIndex" bindchange="pickerChange"><view class="picker">{{selectedFund}}</view></picker><picker range="{{holdingTypes}}" value="{{holdingType}}" data-key="holdingType" bindchange="pickerChange"><view class="picker">{{holdingTypes[holdingType]}}</view></picker><picker range="{{holdingSorts}}" value="{{holdingSort}}" data-key="holdingSort" bindchange="pickerChange"><view class="picker">{{holdingSorts[holdingSort]}}</view></picker><button class="icon" bindtap="exportHoldings" aria-label="导出完整持仓"><image src="/static/download-selected.png"/></button></view>
+    <text class="meta">持仓 {{selectedAsOf}}</text><text class="body">{{selectedMeta.condition}}</text><text class="meta">失效条件：{{selectedMeta.invalidation}}</text>
+    <view class="controls"><picker mode="date" value="{{importDate}}" bindchange="dateChange"><view class="picker">{{importDate||'文件持仓日期'}}</view></picker><button class="secondary" bindtap="importHoldings">导入 CSV</button><button class="secondary" bindtap="importWorkbook">导入 Excel</button></view>
+  </block>
+  <button wx:if="{{tab==='forecasts'}}" class="primary" bindtap="freeze">冻结前向判断</button>
+  <button wx:if="{{tab==='inputs'||tab==='forecasts'}}" class="secondary" bindtap="importArchive">导入桌面原始 / 前向记录</button>
+  <text wx:if="{{tab==='stats'}}" class="meta">按冻结时的费用 / 滑点版本分组。主观概率未经校准；纸上收益不是账户收益，未计资金费、借券费与税。</text>
+  <view class="{{tab==='earnings'?'earnings-workspace':''}}">
+  <view>
+  <view id="research-results" class="list-heading"><text>{{tab==='earnings'?'公布日程 · ':''}}{{total}} 条</text><text class="meta">{{page+1}} / {{pages}} 页</text></view>
+  <button wx:for="{{rows}}" wx:key="id" class="list-item {{tab==='earnings'&&financialSymbol===item.symbol?'financial-selected':''}}" data-index="{{index}}" bindtap="open"><text class="row-title">{{item.name}}</text><text class="body brief">{{item.brief}}</text><text class="meta">{{item.subtitle}}</text><text wx:if="{{item.earnings}}" class="meta">{{item.earnings}}</text></button>
+  <text wx:if="{{!rows.length}}" class="empty">暂无匹配记录</text>
+  <view class="controls pagination"><button class="icon" disabled="{{page===0}}" data-step="-1" bindtap="paginate" aria-label="上一页"><image src="/static/arrow-left-selected.png"/></button><text class="meta">{{page+1}} / {{pages}}</text><button class="icon" disabled="{{(page+1)*pageSize>=total}}" data-step="1" bindtap="paginate" aria-label="下一页"><image src="/static/arrow-right-selected.png"/></button></view>
+  </view>
+  <view wx:if="{{tab==='earnings'}}" id="financial-detail" class="financial-detail">
+    <text class="section-title">已公布财报</text>
+    <picker range="{{financialNames}}" value="{{financialIndex}}" bindchange="financialChange" disabled="{{!financialNames.length}}" aria-label="选择财报公司"><view class="picker">{{financialNames[financialIndex]||'尚无公司财报'}}</view></picker>
+    <block wx:if="{{financial}}">
+      <text class="row-title">{{financial.name}} · {{financial.symbol}}</text>
+      <text class="meta">公布日程 {{financial.scheduled}}（美东，参考预计日期）</text>
+      <text class="meta">年度报告期 {{financial.asOf}} · 采集 {{financial.collectedAt}}</text>
+      <view wx:for="{{financial.metrics}}" wx:key="label" class="financial-metric"><text class="body">{{item.label}} · {{item.value}}</text><text class="meta">{{item.period}} · {{item.growth}}</text></view>
+      <text wx:if="{{!financial.metrics.length}}" class="meta">财务指标未取得，不填零</text>
+      <text wx:if="{{financial.valuation}}" class="body">{{financial.valuation}}</text>
+      <text class="meta">{{financial.note}}</text>
+      <view class="controls"><button wx:if="{{financial.available}}" class="secondary" bindtap="openFinancial">完整财报与来源</button><button wx:if="{{financial.hasSchedule}}" class="secondary" bindtap="openEarning">预告详情与来源</button></view>
+    </block>
+  </view>
+  </view>
+</view>

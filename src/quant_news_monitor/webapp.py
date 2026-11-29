@@ -25,7 +25,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from .analyzers import select_analyzer
 from .adr_monitor import HynixAdrMonitor
 from .asset_monitor import CrossAssetMonitor, build_asset_outlooks
-from .config import load_config
+from contextvars import copy_context
+from .config import credential_config_path, load_config
 from .config_store import ConfigStore
 from .fund_data import FUND_SOURCE_NAME, search_china_funds
 from .korea_stock_monitor import KoreaStockMonitor
@@ -83,6 +84,7 @@ MOVEMENT_CORE_STOCKS = (
 
 
 class AppState:
+    assistant_enabled = True
     portfolio_desktop_notifications = True
 
     def __init__(
@@ -92,7 +94,7 @@ class AppState:
         start_asset_monitor: bool = True,
     ):
         self.config_path = Path(config_path).resolve()
-        self.assistant = Assistant(self.config_path.parent)
+        self.assistant = Assistant(self.config_path.parent) if self.assistant_enabled else None
         modules = sorted(path for path in Path(__file__).parent.iterdir() if path.suffix in {".py", ".json"})
         manifest = "".join(f"{path.name}:{hashlib.sha256(path.read_bytes()).hexdigest().upper()}\n" for path in modules)
         self.build_id = hashlib.sha256(manifest.encode("utf-8")).hexdigest().upper()
@@ -142,7 +144,10 @@ class AppState:
         self.fundamental_monitor = FundamentalMonitor(self.config_path, self.research_ledger, self.company_landscape["companies"])
         self.earnings_calendar = EarningsCalendar(load_config(self.config_path).storage.database, self.config_store)
         from .briefing_editorial import fetch_week_calendar
-        self.briefing_monitor = BriefingMonitor(self.config_path, self.briefing_context, week_calendar_fetcher=fetch_week_calendar)
+        from .market_mood import MONITOR
+        self.briefing_monitor = BriefingMonitor(self.config_path, self.briefing_context, week_calendar_fetcher=fetch_week_calendar,
+                                               quote_snapshot_provider=self.briefing_quote_snapshot, report_config=self.briefing_config,
+                                               sentiment_snapshot_provider=getattr(self, "public_sentiment_provider", None) or MONITOR.snapshot)
         from .instrument_analysis import InstrumentAnalysis
         self.instrument_analysis = InstrumentAnalysis(self)
         from .movement_investigation import MovementInvestigation
@@ -167,6 +172,18 @@ class AppState:
             self.fundamental_monitor.start()
             self.earnings_calendar.start()
             self.briefing_monitor.start()
+
+    def briefing_config(self):
+        return self.config_store.read()
+
+    def briefing_portfolio_snapshot(self):
+        return self.portfolio_monitor.snapshot()
+
+    def briefing_quote_snapshot(self, cutoff):
+        from .briefing_front import cutoff_quote_section
+        from .portfolio_book import all_positions
+        return cutoff_quote_section(cutoff, self.asset_monitor.snapshot(), self.index_monitor.snapshot(),
+                                    self.briefing_portfolio_snapshot(), all_positions(self.briefing_config()))
 
     def briefing_context(self):
         """Refresh news once, then collect bounded, attributed inputs off the UI thread."""
@@ -199,7 +216,7 @@ class AppState:
                 result["errors"].append("财报日程为上次缓存，日期待核实")
         except Exception as exc:
             result["errors"].append(f"财报日程读取失败：{type(exc).__name__}")
-        result["portfolio_snapshot"] = self.portfolio_monitor.snapshot()
+        result["portfolio_snapshot"] = self.briefing_portfolio_snapshot()
         result["collected_at"] = iso_utc(utc_now())
         return result
 
@@ -211,6 +228,10 @@ class AppState:
                 self._portfolio_researches[portfolio_id] = PortfolioResearch(self, portfolio_id)
             return self._portfolio_researches[portfolio_id]
 
+    @property
+    def portfolio_ledger(self):
+        return self.research_ledger
+
     def refresh_portfolio_analyses(self):
         # Stagger portfolios so automatic startup does not flood the shared public source.
         if any(research.performance_busy for research in list(self._portfolio_researches.values())):
@@ -219,10 +240,12 @@ class AppState:
             if book.get("positions") and self.get_portfolio_research(book["id"]).ensure_analysis():
                 break
 
-    def portfolio_directory(self, raw=None, current=None):
+    def portfolio_directory(self, raw=None, current=None, *, book_ids=None):
         raw = self.config_store.read() if raw is None else raw
         rows, events = [], []
         for book in portfolios(raw):
+            if book_ids is not None and book["id"] not in book_ids:
+                continue
             view = current if current and book["id"] == current["id"] else build_portfolio_analysis(
                 book.get("positions", []), self.portfolio_monitor.snapshot(book["id"]), [], [],
                 principal_cny=book.get("principal_cny"), account=book)
@@ -232,13 +255,16 @@ class AppState:
         return {"portfolios": rows, "portfolio_risk_events": events}
 
     def _news_inputs(self, database):
+        hours = load_config(self.config_path).lookback_hours
         def load():
             store = NewsStore(database)
-            return {"news": store.recent_news(10000), "alerts": store.recent_alerts(10000),
+            cutoff = iso_utc(utc_now() - timedelta(hours=hours))
+            return {"news": store.recent_news(10000, published_since=cutoff), "alerts": store.recent_alerts(10000, published_since=cutoff),
                     "total_news": store.count_news(), "as_of": iso_utc(utc_now())}
         with self._lock:
-            if getattr(self, "_news_read_path", None) != database:
+            if getattr(self, "_news_read_path", None) != database or getattr(self, "_news_read_hours", None) != hours:
                 self._news_read_path = database
+                self._news_read_hours = hours
                 self._news_read_cache = ReadSnapshot(load)
             cache = self._news_read_cache
         return cache.get()
@@ -287,9 +313,9 @@ class AppState:
             with research.lock:
                 peers = copy.deepcopy(research.data.get("peers", []))
         else:
-            saved = self.research_ledger.inputs(kind("portfolio_research"), limit=1)["items"]
+            saved = self.portfolio_ledger.inputs(kind("portfolio_research"), limit=1)["items"]
             peers = saved[0]["payload"].get("peers", []) if saved else []
-        imports = self.research_ledger.inputs(kind("portfolio_research_import"), limit=50)["items"]
+        imports = self.portfolio_ledger.inputs(kind("portfolio_research_import"), limit=50)["items"]
         peers += [row for entry in imports for row in entry["payload"].get("peers", [])]
         whitelist = raw.get("stock_whitelist", [])
         targets = {f"{row['market']}:{row['symbol']}" for row in [*account.get("positions", []), *whitelist]}
@@ -298,6 +324,8 @@ class AppState:
                               captured_at=captured_at, peers=peers, cards=cards)
 
     def _portfolio_view(self, account, portfolio_snapshot, scoped_news, watchlist, *, compact=True):
+        if scoped_news is None:
+            scoped_news, watchlist = self._holding_signals(account)
         portfolio_id = account.get("id", "default")
         portfolio_positions = list(account.get("positions") or [])
         portfolio = build_portfolio_analysis(
@@ -317,7 +345,7 @@ class AppState:
         research = self.get_portfolio_research(portfolio_id)
         with research.lock:
             peers = copy.deepcopy(research.data.get("peers", []))
-        imports = self.research_ledger.inputs(research.kind("portfolio_research_import"), limit=50)["items"]
+        imports = self.portfolio_ledger.inputs(research.kind("portfolio_research_import"), limit=50)["items"]
         peers += [r for entry in imports for r in entry["payload"].get("peers", [])]
         cards = self.research_ledger.position_cards({f"{r['market']}:{r['symbol']}" for r in portfolio["positions"]})
         holding_now = utc_now()
@@ -333,9 +361,7 @@ class AppState:
             portfolio["trades"] = {"summary": portfolio["trades"]["summary"], "records": [], "records_loaded": False}
         return portfolio
 
-    def portfolio_snapshot(self, portfolio_id="default"):
-        raw = self.config_store.read()
-        account = get_portfolio(raw, portfolio_id)
+    def _holding_signals(self, account):
         config = load_config(self.config_path)
         held = {(row['market'], _normalized_stock_symbol(row['symbol'])) for row in account.get('positions', [])}
         watches = {(w.market, _normalized_stock_symbol(w.symbol)): w for w in config.watchlist if (w.market, _normalized_stock_symbol(w.symbol)) in held}
@@ -350,8 +376,12 @@ class AppState:
         posts = self.trump_monitor.snapshot()['posts']
         factors = [{'market':w.market, 'symbol':w.symbol, 'trump_factor':build_trump_factor(posts, market=w.market,
                     symbol=w.symbol, name=w.name, aliases=w.aliases, include_evidence=False)} for w in watches.values()]
-        portfolio = self._portfolio_view(account, self.portfolio_monitor.snapshot(portfolio_id),
-                                         _deduplicate_records(news, limit=10000), factors)
+        return _deduplicate_records(news, limit=10000), factors
+
+    def portfolio_snapshot(self, portfolio_id="default"):
+        raw = self.config_store.read()
+        account = get_portfolio(raw, portfolio_id)
+        portfolio = self._portfolio_view(account, self.portfolio_monitor.snapshot(portfolio_id), None, None)
         return {'portfolio':portfolio, **self.portfolio_directory(raw, portfolio)}
 
     def dashboard(self, portfolio_id="default", *, compact=False) -> dict[str, Any]:
@@ -606,7 +636,7 @@ class AppState:
                 "fundamentals_enabled": bool(raw.get("fundamentals_enabled", False)),
                 "movement_scope": movement_scope["mode"],
                 "api_key_configured": bool(getattr(config.analysis, "api_key", None)),
-                "api_credential": self.analysis_credential_status(),
+                "api_credential": self.analysis_credential_status(raw),
                 "x_api_configured": bool(trump["runtime"]["configured"]),
                 "x_api_credential_source": trump["runtime"]["credential_source"],
                 "auto_monitor_enabled": bool(raw.get("auto_monitor_enabled", False)),
@@ -699,7 +729,8 @@ class AppState:
                 return False
             self.scan_in_progress = True
         thread = threading.Thread(
-            target=self._run_scan,
+            target=copy_context().run,
+            args=(self._run_scan,),
             kwargs={
                 "offline": offline,
                 "follow_with_movement": follow_with_movement,
@@ -716,7 +747,8 @@ class AppState:
                 return False
             self.movement_scan_in_progress = True
         thread = threading.Thread(
-            target=self._run_movement_scan,
+            target=copy_context().run,
+            args=(self._run_movement_scan,),
             name="market-movement-scan",
             daemon=True,
         )
@@ -895,6 +927,10 @@ class AppState:
         return result
 
     def update_settings(self, payload: dict[str, Any]) -> None:
+        personal = credential_config_path(self.config_path)
+        if personal != self.config_path and "analysis_mode" in payload:
+            payload = dict(payload)
+            ConfigStore(personal).update_settings({"analysis_mode": payload.pop("analysis_mode")})
         saved = self.config_store.update_settings(payload)
         self.asset_monitor.set_news_interval(saved.get("asset_news_interval_seconds",15))
         self.translator.set_enabled(bool(saved.get("news_translation_enabled", False)))
@@ -902,6 +938,12 @@ class AppState:
             self.fundamental_monitor.trigger_refresh()
         with self._lock:
             self._next_scan_at = time.monotonic() + 1
+
+    def etf_inputs(self, *, offset=0):
+        result = self.research_ledger.inputs("etf_holdings", offset=offset)
+        for item in result["items"]:
+            item["display"] = self.translator.decorate(item["payload"])
+        return result
 
     def company_research(self) -> dict:
         result = copy.deepcopy(self.company_landscape)
@@ -926,7 +968,7 @@ class AppState:
 
     def feature_status(self) -> dict:
         raw = self.config_store.read()
-        credential = self.analysis_credential_status()
+        credential = self.analysis_credential_status(raw)
         social = self.social_monitor.snapshot()
         translation = self.translator.status()
         trump = self.trump_monitor.snapshot()["runtime"]
@@ -1028,32 +1070,31 @@ class AppState:
             raise ValueError("请输入 X API Bearer Token")
         self.trump_monitor.save_token(token)
 
-    def analysis_credential_status(self):
-        from .ai_credentials import OpenAICredentials
-        return OpenAICredentials(self.config_path).status()
+    def analysis_credential_status(self, raw=None):
+        from .ai_credentials import ModelCredentials
+        from .model_providers import PROVIDERS, model_settings
+        personal = credential_config_path(self.config_path)
+        if raw is None or personal != self.config_path:
+            raw = ConfigStore(personal).read()
+        settings = model_settings(raw.get("analysis") or {})
+        store = ModelCredentials(personal, settings["provider"], settings["base_url"])
+        return {**settings, **store.status(), "providers": {
+            key: {"label": item.label, "model": item.model, "base_url": item.url} for key, item in PROVIDERS.items()}}
 
     def update_analysis_credential(self, payload):
-        from .ai_credentials import OpenAICredentials
-        if not isinstance(payload, dict) or set(payload) not in ({"api_key"}, {"clear"}):
-            raise ValueError("密钥设置字段无效")
-        store = OpenAICredentials(self.config_path)
         try:
-            if "clear" in payload:
-                if payload["clear"] is not True:
-                    raise ValueError("清除密钥须明确确认")
-                store.clear()
-            else:
-                store.save(payload["api_key"])
+            ConfigStore(credential_config_path(self.config_path)).update_model_credentials(payload)
         except (OSError, RuntimeError):
-            raise ValueError("本机密钥无法保存或读取，请在当前 Windows 账户重试") from None
-        return store.status()
+            raise ValueError("密钥无法保存或读取，请在当前账号重试") from None
+        return self.analysis_credential_status()
 
     def shutdown(self) -> None:
         self._stop_event.set()
         self.instrument_analysis.shutdown()
         self.movement_investigation.shutdown()
         self.briefing_monitor.shutdown()
-        self.assistant.shutdown()
+        if self.assistant is not None:
+            self.assistant.shutdown()
         self.translator.shutdown()
         self.forward_monitor.shutdown()
         self.minute_research.shutdown()
@@ -1093,6 +1134,8 @@ class AppState:
                 config.analysis.model,
                 watchlist=config.watchlist,
                 api_key=getattr(config.analysis, "api_key", None),
+                provider=getattr(config.analysis, "provider", "openai"),
+                base_url=getattr(config.analysis, "base_url", ""),
             )
             monitor = NewsMonitor(
                 config,
@@ -1147,6 +1190,8 @@ class AppState:
                 config.analysis.model,
                 watchlist=config.watchlist,
                 api_key=getattr(config.analysis, "api_key", None),
+                provider=getattr(config.analysis, "provider", "openai"),
+                base_url=getattr(config.analysis, "base_url", ""),
             )
             focus_symbols = _movement_focus_symbols(movement_scope)
             summary = MarketMovementScanner(
@@ -1473,6 +1518,16 @@ class DashboardServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], app_state: AppState):
         super().__init__(address, DashboardHandler)
         self.app_state = app_state
+        from .daily_sentiment import DailySentiment
+        self.daily_sentiment = DailySentiment(app_state.config_path.parent / "data" / "daily_sentiment.db",
+                                              enabled=getattr(app_state, "_analysis_auto_enabled", False))
+        from functools import partial
+        from .market_mood import public_snapshot
+        self.sentiment_snapshot = partial(public_snapshot, self.daily_sentiment, app_state.config_path.parent / "data" / "market_mood.db")
+        app_state.briefing_monitor.sentiment_snapshot_provider = self.sentiment_snapshot
+
+    def service_actions(self):
+        self.daily_sentiment.schedule()
 
     def server_bind(self):
         if os.name == "nt":
@@ -1487,6 +1542,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return (type(self.server) is DashboardServer
                 and self.server.server_address[0] in {"127.0.0.1", "::1"}
                 and self.client_address[0] in {"127.0.0.1", "::1"})
+
+    def _account_analysis_allowed(self) -> bool:
+        return self._local_assistant()
 
     def _trusted_request(self) -> bool:
         try:
@@ -1507,6 +1565,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._trusted_request():
             return
         parsed = urlparse(self.path)
+        if parsed.path == "/api/daily-sentiment":
+            self._send_json(self.server.daily_sentiment.snapshot(curves=True))
+            return
+        if parsed.path in {"/api/sentimentrader", "/api/sentimentrader/settings"}:
+            if not self._account_analysis_allowed():
+                self._send_json({"error": "请在本机或登录后的账号中配置数据源"}, status=HTTPStatus.FORBIDDEN)
+                return
+            from .sentimentrader import client
+            try:
+                source = client(self.server.app_state.config_path)
+                self._send_json(source.settings() if parsed.path.endswith('/settings') else source.snapshot())
+            except (OSError, ValueError):
+                self._send_json({"error": "数据账号读取失败，请重新配置"}, status=HTTPStatus.BAD_REQUEST)
+            return
         if parsed.path.startswith("/api/assistant/"):
             if not self._local_assistant():
                 self._send_json({"available": False, "error": "本地助手仅在桌面本机服务启用"}, status=HTTPStatus.FORBIDDEN)
@@ -1529,7 +1601,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
-            rows = investment.plans(self.server.app_state.research_ledger, include_archived=True, portfolio_id=portfolio_id)
+            rows = investment.plans(self.server.app_state.portfolio_ledger, include_archived=True, portfolio_id=portfolio_id)
             if parsed.path.endswith("/export"):
                 identifier = (query.get("id") or [""])[0]
                 row = next((r for r in rows if r["plan"]["id"] == identifier), None)
@@ -1562,6 +1634,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     result = state.research_ledger.cards(search=value("search", ""), stance=value("stance", "all"), offset=int(value("offset", 0)))
                 elif parsed.path == "/api/research/valuations":
                     result = state.research_ledger.valuations(offset=int(value("offset", 0)))
+                elif parsed.path == "/api/research/inputs" and value("kind","all") == "etf_holdings":
+                    result = state.etf_inputs(offset=int(value("offset",0)))
                 elif parsed.path == "/api/research/inputs":
                     result = state.research_ledger.inputs(value("kind","all"),offset=int(value("offset",0)))
                     for item in result["items"]:
@@ -1630,7 +1704,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return
         if parsed.path in {"/api/analysis-skills", "/api/briefing-skills"}:
-            if not self._local_assistant():
+            if not self._account_analysis_allowed():
                 self._send_json({"error": "Skill 仅在本机管理"}, status=HTTPStatus.FORBIDDEN)
             else:
                 from .analysis_skills import read_skills
@@ -1794,6 +1868,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/indices":
             self._send_json(self.server.app_state.index_monitor.snapshot())
             return
+        if parsed.path == "/api/market-mood":
+            result = self.server.sentiment_snapshot()
+            self._send_json(result)
+            return
         if parsed.path == "/api/funds/search":
             query = (parse_qs(parsed.query).get("q") or [""])[0]
             try:
@@ -1890,8 +1968,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         try:
             payload = self._read_json(max_length=1_400_000 if parsed.path in {"/api/research/etf/import", "/api/portfolio/analysis.xlsx", "/api/portfolio/analysis.pdf"} or parsed.path.startswith("/api/investment/") else 550_000 if parsed.path == "/api/portfolio/research" else 64_000)
+            if parsed.path in {"/api/sentimentrader/settings", "/api/sentimentrader/catalog", "/api/sentimentrader/refresh"}:
+                if not self._account_analysis_allowed():
+                    self._send_json({"error": "请在本机或登录后的账号中配置数据源"}, status=HTTPStatus.FORBIDDEN)
+                    return
+                from .sentimentrader import client
+                source = client(self.server.app_state.config_path)
+                if parsed.path.endswith('/settings'):
+                    result = source.update(payload)
+                elif parsed.path.endswith('/catalog'):
+                    result = source.catalog()
+                else:
+                    result = source.snapshot(refresh=True)
+                self._send_json(result)
+                return
             if parsed.path in {"/api/portfolio/instrument-analysis.pdf", "/api/portfolio/instrument-analysis/portfolio.pdf"}:
-                if not self._local_assistant():
+                if not self._account_analysis_allowed():
                     self._send_json({"error": "标的模型分析仅在本机使用"}, status=HTTPStatus.FORBIDDEN)
                     return
                 identifier = payload.get("portfolio_id")
@@ -1980,7 +2072,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(result)
                 return
             if parsed.path in {"/api/investment/preview", "/api/investment/import", "/api/investment/save"}:
-                ledger = self.server.app_state.research_ledger
+                ledger = self.server.app_state.portfolio_ledger
                 if parsed.path.endswith("/preview"):
                     plan, warnings = investment.parse_payload(payload)
                     result = {"plan": plan, "warnings": warnings}
@@ -2078,6 +2170,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/analysis/credential":
                 self._send_json(self.server.app_state.update_analysis_credential(payload))
                 return
+            if parsed.path == "/api/analysis/test":
+                from .config import analysis_config_from_raw
+                from .model_providers import test_connection
+                store = self.server.app_state.config_store
+                configured = analysis_config_from_raw(store.read(), store.path)
+                test_connection(configured, payload)
+                self._send_json({"ok": True})
+                return
             if parsed.path == "/api/auto":
                 self.server.app_state.set_auto(bool(payload.get("enabled", False)))
                 self._send_json({"ok": True})
@@ -2126,7 +2226,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.server.app_state.trigger_portfolio_refresh()
                 return
             if parsed.path in {"/api/analysis-skills", "/api/briefing-skills"}:
-                if not self._local_assistant():
+                if not self._account_analysis_allowed():
                     self._send_json({"error": "Skill 仅在本机管理"}, status=HTTPStatus.FORBIDDEN)
                 else:
                     from .analysis_skills import save_skills
@@ -2140,7 +2240,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(self.server.app_state.config_store.save_pending_position(payload))
                 return
             if parsed.path == "/api/portfolio/instrument-analysis":
-                if not self._local_assistant():
+                if not self._account_analysis_allowed():
                     self._send_json({"error": "标的模型分析仅在本机使用"}, status=HTTPStatus.FORBIDDEN)
                 else:
                     self._send_json(self.server.app_state.instrument_analysis.request(portfolio_id, payload))
@@ -2333,6 +2433,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "/index.html": "index.html",
             "/styles.css": "styles.css",
             "/app.js": "app.js",
+            "/market_mood.js": "market_mood.js",
+            "/sentimentrader.js": "sentimentrader.js",
+            "/sentimentrader.css": "sentimentrader.css",
             "/watchlist.js": "watchlist.js",
             "/chart_tools.js": "chart_tools.js",
             "/chart_tools.css": "chart_tools.css",
@@ -2394,6 +2497,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = UI_DIR / filename
         try:
             payload = path.read_bytes()
+            if filename == "index.html":
+                payload = self._index_html(payload)
         except OSError:
             self.send_error(HTTPStatus.NOT_FOUND.value)
             return
@@ -2409,6 +2514,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         )
         self.end_headers()
         self.wfile.write(payload)
+
+    def _index_html(self, payload):
+        return payload
 
     def log_message(self, format: str, *args: object) -> None:
         return

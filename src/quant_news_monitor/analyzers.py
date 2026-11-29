@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
 from dataclasses import replace
 from typing import Protocol
@@ -564,15 +563,18 @@ def has_substantive_summary(item: NewsItem) -> bool:
 class OpenAIAnalyzer:
     name = "openai"
 
-    def __init__(self, model: str, *, api_key: str | None = None, watchlist: tuple[WatchItem, ...] = ()):
+    def __init__(self, model: str, *, api_key: str | None = None, watchlist: tuple[WatchItem, ...] = (),
+                 provider="openai", base_url=""):
+        from .config import AnalysisConfig
+        from .model_providers import credential_scope, model_client
         try:
-            from openai import OpenAI
+            self.client = model_client(AnalysisConfig("openai", model, api_key, provider, base_url), 45)
         except ImportError as exc:
             raise RuntimeError('未安装 OpenAI SDK，请运行: python -m pip install -e ".[ai]"') from exc
         self.model = model
         self.watchlist = watchlist
-        self.analysis_id = f"openai:{model}:evidence-v1"
-        self.client = OpenAI(api_key=api_key or os.environ.get("OPENAI_API_KEY"), timeout=45, max_retries=0)
+        self.name = provider
+        self.analysis_id = f"{credential_scope(provider, base_url)}:{model}:evidence-v1"
 
     def analyze(self, item: NewsItem) -> Analysis:
         rules = RuleAnalyzer(self.watchlist).analyze(item)
@@ -727,18 +729,25 @@ class OpenAIAnalyzer:
             raise RuntimeError("远程模型调用失败，请检查本机密钥、网络和模型权限") from None
 
 
-def select_analyzer(mode: str, model: str, *, watchlist: tuple[WatchItem, ...] = (), api_key: str | None = None) -> tuple[Analyzer, str]:
-    api_key = os.environ.get("OPENAI_API_KEY") or api_key
+_UNSET_KEY = object()
+
+
+def select_analyzer(mode: str, model: str, *, watchlist: tuple[WatchItem, ...] = (), api_key=_UNSET_KEY,
+                    provider="openai", base_url="") -> tuple[Analyzer, str]:
+    from .model_providers import PROVIDERS, environment_key
     if mode == "rules":
         return RuleAnalyzer(watchlist), "使用本地规则分析"
-    if mode == "openai":
-        if not api_key:
-            raise RuntimeError("尚未配置 OpenAI 密钥，请在设置中的分析与来源添加 API Key")
-        return OpenAIAnalyzer(model, api_key=api_key, watchlist=watchlist), f"使用 OpenAI 模型 {model}"
+    if api_key is _UNSET_KEY:
+        api_key = environment_key(provider)
+    if mode == "openai" and not api_key:
+        raise RuntimeError(f"尚未配置 {PROVIDERS[provider].label} 密钥，请在设置中的分析与来源添加 API Key")
     if api_key:
         try:
-            return OpenAIAnalyzer(model, api_key=api_key, watchlist=watchlist), f"检测到 API Key，使用 OpenAI 模型 {model}"
+            analyzer = OpenAIAnalyzer(model, api_key=api_key, watchlist=watchlist, provider=provider, base_url=base_url)
+            return analyzer, f"使用 {PROVIDERS[provider].label} 模型 {model}"
         except RuntimeError as exc:
+            if mode == "openai":
+                raise
             return RuleAnalyzer(watchlist), f"{exc}；已回退到本地规则"
     return RuleAnalyzer(watchlist), "未配置远程模型密钥，使用本地规则分析"
 

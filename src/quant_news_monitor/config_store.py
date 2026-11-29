@@ -178,6 +178,33 @@ class ConfigStore:
             self.write(data)
             return True
 
+    def update_model_credentials(self, payload):
+        from .ai_credentials import ModelCredentials
+        from .model_providers import model_settings
+        if not isinstance(payload, dict) or not payload or set(payload) - {"provider", "model", "base_url", "api_key", "clear"}:
+            raise ValueError("模型设置字段无效")
+        if "clear" in payload and (payload["clear"] is not True or "api_key" in payload):
+            raise ValueError("清除密钥须明确确认")
+        with self._lock:
+            data = self.read()
+            active = data.setdefault("analysis", {})
+            if "provider" in payload:
+                settings = model_settings({k: payload[k] for k in ("provider", "model", "base_url") if k in payload})
+            else:
+                if set(payload) not in ({"api_key"}, {"clear"}) or active.get("provider", "openai") != "openai":
+                    raise ValueError("请刷新设置并选择服务商")
+                settings = model_settings(active)
+            store = ModelCredentials(self.path, settings["provider"], settings["base_url"])
+            if "clear" in payload:
+                if model_settings(active) != settings:
+                    raise ValueError("请先保存所选服务商，再清除密钥")
+                store.clear()
+            elif "api_key" in payload:
+                store.save(payload["api_key"])
+            if "provider" in payload and model_settings(active) != settings:
+                active.update(settings)
+                self.write(data)
+
     def update_settings(self, values: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             data = self.read()
@@ -354,6 +381,8 @@ class ConfigStore:
                 if source:
                     trade["whitelist_source"] = dict(source)
                 portfolio.setdefault("trades", []).append(trade)
+            else:
+                portfolio.setdefault("position_imports", []).append(portfolio_trades.initial_position_record(position))
             positions.append(position)
             if pending is not None:
                 portfolio["pending_positions"].remove(pending)

@@ -1,0 +1,64 @@
+#st-data-dialog { width: min(850px, calc(100vw - 32px)); border-radius: 20px; font-family: var(--font-ui); }
+#st-data-dialog article { gap: 16px; padding: 24px; }
+#st-data-dialog article > *, .st-credentials > * { min-width: 0; }
+#st-data-dialog p { margin: 0; }
+#st-data-dialog summary { cursor: pointer; font-weight: 600; }
+#st-data-dialog details > :not(summary) { margin-top: 12px; }
+#st-data-dialog .st-note { color: var(--muted); font-size: 12px; line-height: 1.7; }
+.st-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }
+.st-toolbar > p { flex: 1; min-width: 160px; }
+.st-actions { display: flex; gap: 12px; }
+.st-credentials { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#st-data-dialog .st-enable, #st-data-dialog .st-choice { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 400; }
+#st-data-dialog input[type="checkbox"] { width: 17px; min-height: 17px; height: 17px; flex: 0 0 17px; accent-color: var(--info); }
+#st-catalog-list { max-height: 240px; overflow: auto; border-block: 1px solid var(--line); }
+#st-catalog-list .st-choice { padding: 9px 0; overflow-wrap: anywhere; }
+.st-results-scroll { overflow: auto; }
+.st-results-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.st-results-table th { text-align: left; color: var(--muted); font-size: 11px; font-weight: 500; }
+.st-results-table td, .st-results-table th { padding: 10px 8px; border-bottom: 1px solid var(--line); }
+.st-results-table td:first-child, .st-results-table th:first-child { padding-left: 0; }
+.st-results-table .st-number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.st-results-table td:first-child { min-width: 170px; }
+.st-results-table strong { font-weight: 600; }
+.st-history { max-height: 220px; overflow: auto; font-variant-numeric: tabular-nums; font-size: 12px; }
+#st-recommended { display: grid; gap: 6px; padding-left: 20px; color: var(--muted); font-size: 12px; }
+@media (max-width: 560px) {
+  #st-data-dialog article { padding: 16px; }
+  .st-credentials { grid-template-columns: 1fr; }
+}
+[data-view="sentimentrader"] { font-family: var(--font-ui); }
+.st-daily-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
+.st-daily-heading h2 { margin: 0 0 4px; }
+.st-daily-heading .st-actions { align-items: end; flex-wrap: wrap; }
+.st-range-label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.st-range-label select { width: 144px; }
+.st-daily-about { margin-top: 20px; }
+.st-daily-about p { margin: 12px 0; }
+[data-view="sentimentrader"] .st-note { color: var(--muted); font-size: 12px; line-height: 1.7; }
+.st-daily-panel { margin: 20px 0; padding: 20px; background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+.st-daily-panel h3 { margin: 0; font-size: 18px; }
+.st-daily-panel h4 { margin: 20px 0 8px; font-size: 14px; }
+.st-daily-meta { display: flex; justify-content: space-between; gap: 8px 24px; align-items: baseline; flex-wrap: wrap; margin: 8px 0 16px; }
+.st-daily-readings { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 20px 0; }
+.st-daily-readings div { display: grid; gap: 4px; }
+.st-daily-readings dt { color: var(--muted); font-size: 12px; }
+.st-daily-readings dd { margin: 0; font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.st-series-smart { color: var(--info); }
+.st-series-dumb { color: var(--negative); }
+.st-series-cnn { color: var(--ink); }
+.st-daily-chart { width: 100%; height: auto; max-height: 300px; display: block; overflow: visible; }
+.st-daily-chart text { fill: var(--muted); font-family: var(--font-ui); font-size: 12px; }
+.st-daily-chart .st-grid { stroke: var(--line); stroke-width: 1; }
+.st-daily-chart .st-series { fill: none; stroke: currentColor; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.st-daily-chart circle { fill: currentColor; }
+.st-daily-table { margin-top: 16px; }
+.st-daily-table summary, .st-daily-about summary { cursor: pointer; }
+.st-daily-table .st-results-scroll { max-height: 300px; }
+.st-daily-empty { padding: 32px 0; color: var(--muted); }
+@media (max-width: 560px) {
+  .st-daily-panel { padding: 16px; }
+  .st-daily-readings { gap: 16px 24px; }
+  .st-daily-readings dd { font-size: 22px; }
+  .st-daily-chart { min-height: 170px; }
+}

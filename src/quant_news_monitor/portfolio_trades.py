@@ -198,6 +198,19 @@ def _day(value):
         return None
 
 
+def initial_position_record(position, *, recorded_at=None, source="存量持仓登记"):
+    """Freeze an imported balance separately from executions and cash movements."""
+    return {"id": uuid.uuid4().hex, "action": "initial", "trade_type": "期初持仓导入",
+            "recorded_at": recorded_at or datetime.now(timezone.utc).isoformat(),
+            "market": position.get("market", ""), "symbol": position.get("symbol"),
+            "name": position.get("name") or position.get("symbol"),
+            "quantity": position["quantity"], "average_cost": position["average_cost"],
+            "currency": position["currency"], "original_cost": position.get("original_cost"),
+            "cost_currency": position.get("cost_currency"), "source": source,
+            "entry_analysis": (position.get("plan") or {}).get("entry_analysis", ""),
+            "buy_reason": (position.get("plan") or {}).get("buy_reason", "")}
+
+
 def trade_details(row):
     action = row["action"]
     opening = row.get("origin") == "opening" or row.get("opening") is True
@@ -214,7 +227,10 @@ def trade_details(row):
             basis = -cash_change
     opened = _day(row.get("opened_date"))
     when = _day(row.get("trade_date"))
-    return {**row, "trade_type": "建仓" if opening else "清仓" if closed else "买入" if action == "buy" else "卖出",
+    label = "建仓" if opening else "清仓" if closed else (
+        "加仓" if action == "buy" else "减仓") if row.get("origin") == "adjust" else (
+        "买入" if action == "buy" else "卖出")
+    return {**row, "trade_type": label,
             "cash_change": cash_change, "basis_amount": basis,
             "closed_date": when.isoformat() if closed and when else None,
             "holding_days": (when - opened).days if when and opened and when >= opened else None}

@@ -6,7 +6,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Callable
 
-from .adr_monitor import _fetch_yahoo_quote
+from .market_sessions import CalendarUnavailable, SessionCalendar
+from .public_quotes import fetch_korean_quote
 from .models import iso_utc, utc_now
 from .startup_cache import SnapshotStore, restore_quotes
 
@@ -18,19 +19,25 @@ KOREA_STOCKS = (
 REFRESH_INTERVAL_SECONDS = 5
 IDLE_INTERVAL_SECONDS = 60
 KOREA_TIMEZONE = timezone(timedelta(hours=9), name="KST")
-MARKET_OPEN = time(9, 0)
-MARKET_CLOSE = time(15, 30)
+MARKET_OPEN = time(8, 0)
+MARKET_CLOSE = time(20, 0)
+_CALENDAR = SessionCalendar()
 
 
 def is_korea_trading_session(value: datetime) -> bool:
     local = value.astimezone(KOREA_TIMEZONE)
-    return local.weekday() < 5 and MARKET_OPEN <= local.time().replace(tzinfo=None) <= MARKET_CLOSE
+    if not MARKET_OPEN <= local.time().replace(tzinfo=None) < MARKET_CLOSE:
+        return False
+    try:
+        return _CALENDAR.session("KR", local.date()) is not None
+    except CalendarUnavailable:
+        return local.weekday() < 5
 
 
 def _quote_is_fresh(quote: dict, now: datetime) -> bool:
     try:
         timestamp = datetime.fromisoformat(str(quote.get("quote_time") or "").replace("Z", "+00:00"))
-        return timestamp.tzinfo is not None and -60 <= (now-timestamp).total_seconds() <= 120
+        return timestamp.tzinfo is not None and 0 <= (now-timestamp).total_seconds() <= 120
     except (ValueError, TypeError):
         return False
 
@@ -82,7 +89,7 @@ class KoreaStockMonitor:
             snapshot["status"] = "closed"
         elif snapshot["market_open"] and snapshot.get("quotes"):
             for quote in snapshot["quotes"]:
-                if not _quote_is_fresh(quote, now):
+                if quote.get("status") == "live" and not _quote_is_fresh(quote, now):
                     quote["status"] = "stale"
             snapshot["status"] = "live" if all(q["status"] == "live" for q in snapshot["quotes"]) and len(snapshot["quotes"]) == len(KOREA_STOCKS) else "partial"
         return snapshot
@@ -101,7 +108,7 @@ class KoreaStockMonitor:
 
         with ThreadPoolExecutor(max_workers=len(KOREA_STOCKS)) as executor:
             futures = {
-                executor.submit(_fetch_yahoo_quote, symbol, self.timeout_seconds): symbol
+                executor.submit(fetch_korean_quote, symbol, self.timeout_seconds): symbol
                 for symbol, _, _ in KOREA_STOCKS
             }
             for future in as_completed(futures):
@@ -109,15 +116,20 @@ class KoreaStockMonitor:
                 try:
                     quote = future.result()
                     name, english_name = stock_names[symbol]
+                    fresh = _quote_is_fresh(quote, self.now())
+                    if fresh and not quote.get("chart"):
+                        moment = datetime.fromisoformat(quote["quote_time"])
+                        midnight = moment.astimezone(KOREA_TIMEZONE).replace(hour=0, minute=0, second=0, microsecond=0)
+                        stamp = int(moment.timestamp())
+                        points = (previous_quotes.get(symbol) or {}).get("chart") or []
+                        quote["chart"] = [[t, p] for t, p in points if midnight.timestamp() <= t and t//60 < stamp//60] + [[stamp, quote["price"]]]
                     quotes.append(
                         {
                             **quote,
                             "name": name,
                             "english_name": english_name,
-                            "status": "stale" if market_open and not _quote_is_fresh(quote, refreshed_at) else "live",
+                            "status": "stale" if market_open and not fresh and quote.get("status") != "closed" else quote.get("status", "live"),
                             "error": None,
-                            "source": "Yahoo Finance",
-                            "source_url": f"https://finance.yahoo.com/quote/{symbol}/",
                         }
                     )
                 except Exception as exc:
@@ -137,7 +149,7 @@ class KoreaStockMonitor:
             "market_open": market_open,
             "updated_at": iso_utc(refreshed_at),
             "interval_seconds": self.interval_seconds,
-            "source": "Yahoo Finance",
+            "source": "Naver Finance",
             "quotes": quotes,
             "errors": errors,
         }
@@ -148,12 +160,12 @@ class KoreaStockMonitor:
             return copy.deepcopy(snapshot)
 
     def _loop(self) -> None:
-        initial_refresh = True
+        was_open = True
         while not self._stop_event.is_set():
             market_open = is_korea_trading_session(self.now())
-            if initial_refresh or market_open:
+            if was_open or market_open:
                 self.refresh()
-                initial_refresh = False
+            was_open = market_open
             wait_seconds = self.interval_seconds if market_open else IDLE_INTERVAL_SECONDS
             if self._stop_event.wait(wait_seconds):
                 break
@@ -165,7 +177,7 @@ def _empty_snapshot(interval_seconds: int) -> dict[str, Any]:
         "market_open": is_korea_trading_session(utc_now()),
         "updated_at": None,
         "interval_seconds": interval_seconds,
-        "source": "Yahoo Finance",
+        "source": "Naver Finance",
         "quotes": [],
         "errors": [],
     }

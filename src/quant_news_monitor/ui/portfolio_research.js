@@ -239,7 +239,11 @@
     renderOutlook();renderReview();
   }
   document.getElementById('pr-earnings').insertAdjacentHTML('afterend','<section id="pr-consensus" aria-label="自动一致预期与反推"></section>');
-  const valuationKey=()=>`stock.valuation-draft.${portfolioContext.id}.${target}`;
+  const draftBook = () => {
+    const page = document.documentElement?.dataset;
+    return page?.sharedBook ? `${page.hostedUser}.shared.${page.sharedBook}` : portfolioContext.id;
+  };
+  const valuationKey=()=>`stock.valuation-draft.${draftBook()}.${target}`;
   function renderConsensus(outlook){
     const snapshot=data.consensus?.[target],key=portfolioContext.id+'|'+target+'|'+(snapshot?.observed_at||'')+'|'+outlook.currency;
     if(consensusKey!==key){consensusKey=key;consensusPeriod='';consensusConfirmed=false;}
@@ -346,7 +350,7 @@
   document.getElementById('pr-lag').onclick=lag;
   document.getElementById('pr-import').onclick=()=>{const input=document.createElement('input');input.type='file';input.accept='.json';input.onchange=async()=>{try{const file=input.files[0];if(!file)return;if(file.size>500000)throw new Error('资料须小于500KB');const value=C.validateImport(JSON.parse(await file.text()));await api('/api/portfolio/research',{method:'POST',body:{action:'import',data:value}});await load();}catch(e){error(e.message);}};input.click();};
   document.getElementById('pr-template').onclick=()=>{const value={events:[{target:'US:AAPL',title:'请替换为已核对事件',date:'2026-11-01',status:'estimated',source_url:'https://www.apple.com/newsroom/'}],attention:[{target:'US:AAPL',platform:'新闻',date:'2026-10-22',count:1,total:100,source:'填写实际采样来源',coverage:'填写固定采样范围，示例数值须替换',source_url:'https://www.apple.com/newsroom/'}],peers:[]};const blob=new Blob([JSON.stringify(value,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='STock-research-format.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-  const draftKey=()=>`stock.research-draft.${portfolioContext.id}`;
+  const draftKey=()=>`stock.research-draft.${draftBook()}`;
   document.getElementById('pr-freeze').insertAdjacentHTML('afterbegin','<input type="hidden" name="event_key"><input type="hidden" name="event_date"><p id="pr-event-selection" class="pr-muted"></p>');
   research.addEventListener('click',event=>{const button=event.target.closest('[data-event-draft]');if(!button)return;
     try{const form=document.getElementById('pr-freeze');if(draftTarget&&draftTarget!==target&&form.elements.note.value)throw new Error('草稿属于另一标的，请先保存或新建独立判断');

@@ -46,7 +46,7 @@
 .pw-metrics .portfolio-stat strong { font-size: 15px; line-height: 22px; font-weight: 400; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .pw-metrics .portfolio-stat small { margin: 0; font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pw-metrics .portfolio-stat > small:empty { display: none; }
-.pw-inline-result { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.pw-inline-result { display: flex; flex-direction: column; align-items: flex-start; gap: 0; white-space: nowrap; }
 .pw-inline-result > strong, .pw-inline-result > small { flex: 0 0 auto; text-align: left; }
 .pw-metrics .pw-inline-result strong, .pw-metrics .pw-inline-result small { white-space: nowrap; overflow: visible; text-overflow: clip; }
 .pw-metrics .portfolio-stat small.positive { color: var(--positive); }
@@ -68,6 +68,16 @@
 #portfolio-holdings-toolbar .portfolio-sort-control > span { display: none; }
 #portfolio-holdings-toolbar .portfolio-sort-control { padding-left: 6px; }
 #portfolio-holdings-toolbar .portfolio-sort-control select { width: 142px; }
+#portfolio-holdings-toolbar .portfolio-group-control select { width: 108px; }
+.portfolio-classification-heading { display: flex; align-items: baseline; gap: 12px; padding: 10px 16px; background: var(--info-soft); border-bottom: 1px solid var(--line); }
+.portfolio-classification-heading h3 { margin: 0; font-size: 14px; color: var(--info); }
+.portfolio-classification-heading > span { color: var(--muted); font-size: 12px; }
+.portfolio-classification-label { display: block; margin: 2px 0 0; color: var(--muted); font-size: 11px; line-height: 16px; overflow-wrap: anywhere; }
+.portfolio-recorded-note { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.portfolio-metric-band.has-realized > div small.portfolio-recorded-valuation { display: block; color: var(--muted); }
+@media (max-width: 700px) {
+  #portfolio-holdings-toolbar .portfolio-list-tools { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+}
 #portfolio-holdings-toolbar .pw-header-tools { margin-left: auto; flex: 0 1 auto; }
 #portfolio-holdings-toolbar .pw-mode-tabs { height: 36px; }
 #portfolio-holdings-toolbar .pw-mode-tabs button { padding: 0 9px; }

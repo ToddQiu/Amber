@@ -28,19 +28,37 @@ FX_SYMBOLS = {
 
 def _fetch_position_quote(symbol, timeout):
     market = "HK" if symbol.endswith(".HK") else "CN" if symbol.endswith((".SS", ".SZ", ".BJ")) else "KR" if symbol.endswith((".KS", ".KQ")) else "US"
+    from .public_quotes import fetch_korean_quote, cnbc_us_price, fetch_tencent_quote
+    if market == "KR":
+        return fetch_korean_quote(symbol, min(timeout, 5))
     if market in {"CN", "HK"}:
-        from .public_quotes import fetch_tencent_quote
         try:
             return fetch_tencent_quote(market, symbol, min(timeout, 5))
         except (OSError, ValueError):
             pass
     try:
-        return _fetch_yahoo_quote(symbol, min(timeout, 5))
+        quote = _fetch_yahoo_quote(symbol, min(timeout, 5))
+        quote.setdefault("status", "stale")
+        if market == "US" and quote["status"] not in {"closed", "live"} and quote.get("market_session") in {"pre","regular","post"}:
+            try:
+                quote.update(cnbc_us_price(symbol, min(timeout, 5)))
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        return quote
     except (OSError, ValueError):
         if market != "US":
             raise
-        from .public_quotes import fetch_tencent_quote
-        return fetch_tencent_quote(market, symbol, min(timeout, 5))
+        from .us_sessions import overnight_period, us_quote_fields
+        try:
+            if overnight_period(utc_now().timestamp()):
+                from .adr_monitor import _US_SESSION_QUOTES
+                tick = _US_SESSION_QUOTES.fetch(symbol, min(timeout, 5))
+                meta = dict(tick, instrumentType=tick.get("quoteType"), previousClose=tick.get("regularMarketPreviousClose"))
+                return {"symbol": symbol, "currency": tick["currency"], "source": "Yahoo Finance",
+                        **us_quote_fields({"meta": meta}, latest=tick)}
+            return cnbc_us_price(symbol, min(timeout, 5))
+        except (OSError, ValueError, KeyError, TypeError):
+            return fetch_tencent_quote(market, symbol, min(timeout, 5))
 
 
 class PortfolioMonitor:
@@ -100,6 +118,14 @@ class PortfolioMonitor:
     def snapshot(self, portfolio_id: str = "default") -> dict[str, Any]:
         with self._lock:
             result = copy.deepcopy(self._snapshot)
+            for quote in result.get("quotes", []):
+                if quote.get("status") == "live" and not quote.get("nav_date"):
+                    try:
+                        age = (self.now() - datetime.fromisoformat(quote["quote_time"])).total_seconds()
+                    except (KeyError, TypeError, ValueError):
+                        age = float("inf")
+                    if not 0 <= age <= 120:
+                        quote["status"] = "stale"
             result["refresh_in_progress"] = self._refresh_in_progress
             result["risk"] = copy.deepcopy(self._risk if portfolio_id == "default" else self._risk.get("portfolios", {}).get(portfolio_id, {}))
             result["risk"].pop("portfolios", None)
@@ -513,12 +539,20 @@ def build_portfolio_analysis(
                     if all(r["market_value_cny"] is not None for r in rows if r["market"] == market) else None,
                     "weight_pct": value / total_base * 100 if complete and total_base and total_base > 0 else None}
                    for market, value in sorted(market_values.items(), key=lambda entry: entry[1], reverse=True)]
+    for item in result.get("recorded_assets", []):
+        if item["included_in_market_value"]:
+            value = item["market_value_base"]
+            allocations.append({"market": item["name"] + "（登记估值）", "value_base": value,
+                                "value_cny": item["reference_value"],
+                                "weight_pct": value / total_base * 100 if complete and total_base and total_base > 0 else None})
     risk_level = None if not rows or not complete else "高" if (top_weight or 0) >= 50 or any(r["analysis"]["risk_level"] == "高" for r in rows) else "中" if (top_weight or 0) >= 30 else "低"
     summary["top_position_weight_pct"] = top_weight
     result["allocations"] = allocations
     result["analysis"].update(risk_level=risk_level,
         title="暂无持仓，等待录入" if not rows else "估值数据不完整" if not complete else "暂未发现集中度异常" if risk_level == "低" else "组合需要关注" if risk_level == "中" else "组合风险需要复核",
         suggestions=_portfolio_suggestions(rows, allocations, top_weight or 0))
+    if summary.get("recorded_valued_count"):
+        result["analysis"].update(risk_level=None, title="含登记估值，风险待核验")
     return result
 
 

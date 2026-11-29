@@ -1,0 +1,315 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>STock 使用说明 · 0.6.1</title><style>
+  :root{color-scheme:light}*{box-sizing:border-box}body{margin:0;color:#20252d;background:#f3f5f8;font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:15px;line-height:1.8;letter-spacing:0}
+  .layout{display:grid;grid-template-columns:220px minmax(0,920px);gap:40px;max-width:1240px;margin:auto;padding:48px 28px}nav{position:sticky;top:30px;align-self:start;font-size:13px}nav h2{font-size:14px;margin:0 0 16px}nav ol{padding:0;list-style:none}nav li{margin:8px 0}a{color:#245bb1;text-decoration:none}a:hover{text-decoration:underline}
+  article{background:white;padding:40px 48px;min-width:0;border-top:4px solid #245bb1}.cover{border-bottom:1px solid #dce2eb;padding-bottom:28px;margin-bottom:28px}.cover img{width:56px;height:56px}.cover h1{font-size:38px;line-height:1.2;margin:16px 0 12px}.cover p{margin:5px 0;color:#505b6c}.cover .title{font-size:22px;color:#20252d}.cover .status{color:#a13746;font-size:13px}.print-toc{display:none}
+  h2{font-size:23px;line-height:1.4;margin:38px 0 18px;scroll-margin-top:20px}h3{font-size:17px;margin:24px 0 10px}p{margin:12px 0}ol,ul{padding-left:23px}li{padding-left:3px;margin:7px 0}strong{font-weight:700}code{font-family:Consolas,monospace;font-size:.9em;overflow-wrap:anywhere}pre{padding:14px;background:#f3f5f8;white-space:pre-wrap;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;margin:18px 0;font-size:13px;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid #dce2eb;overflow-wrap:anywhere}th{background:#eef2f8;font-weight:600}th:first-child,td:first-child{width:27%}article>p>img{max-width:100%;height:auto;border:1px solid #dce2eb}hr{border:0;border-top:1px solid #dce2eb}footer{color:#627086;font-size:12px;margin-top:32px}
+  @media(max-width:760px){.layout{display:block;padding:16px 10px}nav{position:static;margin-bottom:24px}nav ol{columns:2}article{padding:24px 18px}h2{font-size:21px}table{font-size:12px}th,td{padding:8px 5px}.cover h1{font-size:34px}}
+  @media print{body{background:white;font-size:10.2pt;line-height:1.65}.layout{display:block;padding:0;max-width:none}.layout>nav{display:none}.print-toc{display:block;position:static;font-size:9.2pt;margin-top:10mm}.print-toc ol{columns:2;column-gap:14mm}.print-toc li{break-inside:avoid;margin:5px 0}.print-toc h2{font-size:14pt;break-before:auto;margin:0 0 5mm}article{padding:0;border:0}.cover{padding-top:4mm;padding-bottom:0;border:0;break-after:page}.cover img{width:16mm;height:16mm}.cover h1{font-size:32pt}.cover .title{font-size:20pt}.cover p{font-size:10pt}.cover .status{margin-top:6mm;font-size:9pt}h2{font-size:18pt;break-before:page;margin:0 0 8mm;break-after:avoid}h3{font-size:12pt;break-after:avoid;margin:5mm 0 2mm}p,li{orphans:3;widows:3}li{margin:2mm 0}table{font-size:8.8pt;line-height:1.5;margin:4mm 0;break-inside:avoid}th,td{padding:2.3mm 2mm}thead{display:table-header-group}tr{break-inside:avoid}pre{font-size:8.4pt;break-inside:avoid}article>p>img{max-height:76mm;object-fit:contain}a{color:#245bb1}footer{display:none}}
+  </style></head><body><div class="layout"><nav aria-label="手册目录"><h2>操作目录</h2><ol><li><a href="#chapter-1">01 先读这三点</a></li><li><a href="#chapter-2">02 打开与导航</a></li><li><a href="#chapter-3">03 我的资产：录入、调整和排序</a></li><li><a href="#chapter-4">04 新闻：从事件到原文</a></li><li><a href="#chapter-5">05 研究复盘：保存一份可追溯判断</a></li><li><a href="#chapter-6">06 ETF 对比：IGV、XSW、WCLD、BUG</a></li><li><a href="#chapter-7">07 AI 产业 25、公司财报与财报预告</a></li><li><a href="#chapter-8">08 四资产、韩股与行情图</a></li><li><a href="#chapter-9">09 新闻情绪、社交和提醒</a></li><li><a href="#chapter-10">10 前向记录与验证统计</a></li><li><a href="#chapter-11">11 记忆、备份与刷新</a></li><li><a href="#chapter-12">12 排障与启用范围</a></li></ol></nav><article><header class="cover"><img src="../../src/quant_news_monitor/ui/logo.svg" alt="STock"><h1>STock</h1><p class="title">使用说明</p><p>Windows 桌面版与微信小程序</p><p>0.6.1-direct · 2026-10-11</p><p class="status">项目文档，不表示微信审核通过或正式上线。<br>操作经过分层验收；网络与手机端未验证范围见验证记录。</p><nav class="print-toc"><h2>操作目录</h2><ol><li><a href="#chapter-1">01 先读这三点</a></li><li><a href="#chapter-2">02 打开与导航</a></li><li><a href="#chapter-3">03 我的资产：录入、调整和排序</a></li><li><a href="#chapter-4">04 新闻：从事件到原文</a></li><li><a href="#chapter-5">05 研究复盘：保存一份可追溯判断</a></li><li><a href="#chapter-6">06 ETF 对比：IGV、XSW、WCLD、BUG</a></li><li><a href="#chapter-7">07 AI 产业 25、公司财报与财报预告</a></li><li><a href="#chapter-8">08 四资产、韩股与行情图</a></li><li><a href="#chapter-9">09 新闻情绪、社交和提醒</a></li><li><a href="#chapter-10">10 前向记录与验证统计</a></li><li><a href="#chapter-11">11 记忆、备份与刷新</a></li><li><a href="#chapter-12">12 排障与启用范围</a></li></ol></nav></header><h2 id="chapter-1">01 先读这三点</h2>
+<ol>
+<li><strong>记录和交易不同。</strong> 添加、加仓、减仓、删除都只修改 STock 的记录，不改变券商或支付宝的真实账户。</li>
+<li><strong>两端不自动同步。</strong> 电脑记录保存在本机文件和 SQLite；小程序记录保存在当前微信设备。修改一端不会自动修改另一端。</li>
+<li><strong>“可操作”不等于“有最新数据”。</strong> 原文、行情和财报依赖外部来源；看原始时间、来源状态及缺失提示，不把刷新时间当成数据时间。</li>
+</ol>
+<p>本手册的操作验证使用独立测试库和明确标注的练习数据，没有修改真实持仓。桌面实测、本地小程序逻辑测试、布局检查和手机联网验收分别记录，不能互相替代。具体证据见同目录的 <code>Verification.md</code> 和 <code>qa/</code>。</p>
+<p><strong>当前发布状态：</strong> STock 0.6.1 已上传微信开发版，尚未正式发布。旧预览二维码不保证任何好友可打开。不要按本手册推断已经公开上线。</p>
+<h2 id="chapter-2">02 打开与导航</h2>
+<h3>Windows 桌面版</h3>
+<ol>
+<li>双击桌面的 <strong>STock</strong> 快捷方式。快捷方式指向当前项目的 <code>start_desktop_app.ps1</code>，图标保持原样。</li>
+<li>等待本地服务连接；正常时顶部显示“已连接”。窗口加载的是 <code>http://127.0.0.1:8765/</code>，不是公网服务。</li>
+<li>页面连接异常时点击“重新连接”。首次打开可能需要载入；再次打开会先展示保存的快照，再更新数据。</li>
+</ol>
+<p>本次验证了启动依赖、快捷方式属性和同一前端的本地 HTTP 操作；没有把自动化测试窗口当成已实测的桌面双击弹窗。</p>
+<table>
+<thead>
+<tr>
+<th>主入口</th>
+<th>主要内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>总览</td>
+<td>数据新鲜度、重点事件、持仓相关变化、标的情绪、告警</td>
+</tr>
+<tr>
+<td>我的资产</td>
+<td>持仓、本金、盈亏、排序、行情图、组合研究提示</td>
+</tr>
+<tr>
+<td>市场监测</td>
+<td>展开后进入异动、情绪仪表盘、四资产、三星/海力士、新闻流、告警、股票池</td>
+</tr>
+<tr>
+<td>研究复盘</td>
+<td>公司与策略、ETF 对比、AI 产业 25、财报预告、公司财报、前向记录、原始数据、验证统计</td>
+</tr>
+<tr>
+<td>设置</td>
+<td>本机采集、分析及来源配置；设置不等于已经连接来源</td>
+</tr>
+</tbody></table>
+<h3>微信小程序</h3>
+<p>在微信开发者工具导入项目下的 <code>miniprogram</code>，使用当前 AppID 的开发权限打开或预览。底部五项为“总览、我的资产、市场、研究、设置”。“市场”展示四资产专题，也可进入市场监测二级页。</p>
+<p>小程序只使用公开来源直连，不需要运行自己的服务器；但微信合法域名限制仍适用。已有开发版上传不等于手机联网通过或正式发布。</p>
+<h2 id="chapter-3">03 我的资产：录入、调整和排序</h2>
+<h3>桌面操作</h3>
+<ol>
+<li>进入“我的资产”，点击 <strong>新增持仓</strong>。</li>
+<li>选择市场和币种，填写代码、名称、数量及每股/每份平均成本，点击 <strong>保存持仓</strong>。数量不是持仓金额。</li>
+<li>在“本金（人民币）”填入数值，点击旁边的保存图标。</li>
+<li>持仓行的 <strong>＋ / −</strong> 分别打开加仓和减仓窗口。填写调整数量、成交价格，再确认。加仓重算平均成本，减仓保留剩余仓位成本口径。</li>
+<li>使用“股票 / 基金”、名称/代码搜索、排序下拉框和方向箭头查看明细。排序有市值、今日盈亏、浮动盈亏等选项。</li>
+<li>垃圾桶删除单条记录；<strong>清空持仓</strong>删除全部股票和基金持仓，需确认。取消不改变数据。</li>
+</ol>
+<p><strong>删除范围：</strong> 桌面清空持仓保留本金和研究记录，并先尝试保存持仓备份。备份失败时不删除。备份在 <code>data/backups/portfolio/</code>，不会替你卖出证券。</p>
+<p><strong>已验证的练习：</strong> 新建美股 MU，数量 10、平均成本 100；加仓 10、价格 120 后，数量 20、平均成本 110；减仓 5、价格 130 后，剩余数量 15、平均成本仍为 110。这些只是记账算术示例，不是真实成交或投资建议。</p>
+<h3>小程序操作</h3>
+<ol>
+<li>进入“我的资产” → <strong>添加持仓</strong>，选择市场、币种，填写代码、数量及平均成本；没有可用报价时可填写<strong>手动参考价及日期</strong>。</li>
+<li>点击 <strong>本金 / 现金 / 汇率</strong>，分别填入累计净投入本金、未投资现金和换算率。USD 的输入含义是“1 美元等于多少人民币”，不是美元金额。</li>
+<li>用 <strong>调整仓位</strong>编辑当前数量和平均成本。此处是直接修改记录，<strong>不是桌面版的逐笔加减仓账单</strong>。</li>
+<li>点击持仓行查看详情；垃圾桶删除单条，顶部垃圾桶打开清空确认。</li>
+</ol>
+<p><strong>删除范围：</strong> 小程序“清空手机资产”同时清空持仓、本金、现金和手填汇率，保留个人研究。务必先导出备份。取消确认不改变记录。</p>
+<h3>数字怎样读</h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>口径</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>持仓市值</td>
+<td>数量 × 当前参考价格，跨币种依有效换算率折算</td>
+</tr>
+<tr>
+<td>浮动盈亏</td>
+<td>剩余数量 ×（参考价 − 平均成本）；不是包含卖出、税费和分红的账户账单</td>
+</tr>
+<tr>
+<td>今日盈亏</td>
+<td>有有效同口径昨收/前值时才能估算；缺数据不显示假零</td>
+</tr>
+<tr>
+<td>桌面本金盈亏率</td>
+<td>（持仓市值 − 本金）÷ 本金 × 100%；不含未投资现金，不是账户总回报</td>
+</tr>
+<tr>
+<td>小程序总资产</td>
+<td>持仓折算市值 + 手填人民币现金；缺行情或汇率时显示已知部分，完整值留空</td>
+</tr>
+<tr>
+<td>小程序本金亏损率</td>
+<td>（本金 − 总资产）÷ 本金 × 100%；负数表示盈利，本金未设置或为零时不计算</td>
+</tr>
+</tbody></table>
+<p><strong>可复现的小程序练习：</strong> 录入 MSFT，数量 10、成本 100 USD、手动参考价 90、日期 2026-10-11；本金 10000 CNY、现金 100 CNY、USD 换算率 7。离线、没有其他覆盖报价时，总资产应为 <strong>6400.00 CNY</strong>，本金亏损率 <strong>36.00%</strong>，该持仓浮亏 <strong>100 USD</strong>。手填价不是即时价，也无法据此生成今日盈亏。若已有网络报价覆盖手填价，结果会改变；离线重现可运行验收脚本中的 M01。</p>
+<h2 id="chapter-4">04 新闻：从事件到原文</h2>
+<h3>桌面</h3>
+<p>如果股票还不在选择列表，先进入“市场监测” → <strong>股票池</strong> → <strong>新增股票</strong>，填市场、代码和公司名，点 <strong>加入股票池</strong>。新增持仓也会加入监测池；加入池不保证已经取得外部新闻。</p>
+<ol>
+<li>在“总览”顶部点击 <strong>添加消息</strong>，选择对应股票，填写标题、摘要和原文链接，再点 <strong>保存并分析</strong>。</li>
+<li>进入“市场监测” → <strong>新闻流</strong>，按名称、市场、方向或强度筛选。</li>
+<li>点击新闻行打开详情，看影响对象、综合信号、期限和分析理由。</li>
+<li><strong>查看原文</strong>打开保存的来源链接；<strong>建立研究</strong>将线索带入研究编辑器。核验后再保存为自己的判断。</li>
+</ol>
+<p>没有取得中文译文时可能保留原文；译文状态与原文分别显示。手动添加消息不能替代来源真实发布时间的核验。</p>
+<h3>小程序</h3>
+<ol>
+<li>从“总览”的新闻行，或“市场监测” → <strong>新闻流</strong>打开二级详情。</li>
+<li>点击“按标的归属 · 本地规则”中的公司，查看独立判断及被排除的否定、历史、条件等语句。</li>
+<li><strong>复制原文链接</strong>写入剪贴板。当前不是自动打开文章内嵌网页；需自行在可访问的浏览器核验。</li>
+<li><strong>建立研究</strong>生成个人草稿，新闻带入的证据先标为<strong>待核验线索</strong>，不自动认定为已验证事实。</li>
+<li>“添加新闻原文”保存手工记录，未知发布时间可留空；已填时间应带时区，例如 <code>2026-10-11T09:00:00+08:00</code>。</li>
+</ol>
+<p><strong>判断边界：</strong> 新闻规则基于已取得标题和摘录，而不是自动读完全文；多家公司各判各的方向。否定、转载、缺少预期基准等可能导致“待确认”。没有数字预期基准，不把“超预期”当成成立事实。未知不是零分；分数不是校准上涨概率。</p>
+<h2 id="chapter-5">05 研究复盘：保存一份可追溯判断</h2>
+<p>两端均有八个研究子页；小程序可横向滑动研究标签。</p>
+<ol>
+<li>进入 <strong>研究复盘 / 研究</strong> → <strong>公司与策略</strong> → <strong>新建研究</strong>。</li>
+<li>填写公司或标的、代码/公司标识、研究类型、当前判断、资料截至及研究期限。上市股如 <code>US:MSFT</code>，资产专题如 <code>ASSET:GOLD</code>；不要替私营公司编造股票代码。</li>
+<li><strong>事实</strong>写已经取得的材料；基本面、估值、宏观传导、CVC 协同写推断，注明验证方法。</li>
+<li>分别填写看多、中性、看空的情景、成立条件和失效条件。没有材料可以暂存，但会提示证据不足，不能据此称已经完成研究。</li>
+<li>添加原文链接、日期和摘录，区分证据与反证；小程序还有“待核验线索”。填写“预期基准”时说明来源，不用自己的愿望冒充市场预期。</li>
+<li>桌面点击 <strong>保存研究版本</strong>，小程序点击 <strong>保存</strong>。需要更新时从详情点 <strong>编辑 / 复盘</strong>，写入实际变化、原判断偏差，再保存。</li>
+<li>桌面从 <strong>版本与原始记录</strong>看冻结记录；小程序从 <strong>保存版本</strong>逐个看历史。修改内容产生新版本，旧版不被新结论覆盖。</li>
+<li>用搜索和方向筛选寻找记录。刷新页面不会让旧资料日期变成今天。</li>
+</ol>
+<p>练习可先填“资料待核验”，保存 v1；在复盘中补充练习文字后保存 v2。空洞或未核验的卡片是草稿，不是可执行买卖建议。</p>
+<p><img src="qa/desktop-research.png" alt="研究编辑及版本示例；图片中的文字均为练习数据"></p>
+<h2 id="chapter-6">06 ETF 对比：IGV、XSW、WCLD、BUG</h2>
+<p>进入“研究” → <strong>ETF 对比</strong>。先看基金定位、加权方式、费率资料日期、持仓日期、项目数和集中度，再看交集，不只看名称。</p>
+<table>
+<thead>
+<tr>
+<th>ETF</th>
+<th>程序内用于区分的研究定位</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>IGV</td>
+<td>广义软件，关注龙头与整体软件经营</td>
+</tr>
+<tr>
+<td>XSW</td>
+<td>软件与服务等权取向，关注行业改善广度</td>
+</tr>
+<tr>
+<td>WCLD</td>
+<td>云软件取向，关注增长、续费与现金流</td>
+</tr>
+<tr>
+<td>BUG</td>
+<td>网络安全，关注安全预算、平台竞争与续费</td>
+</tr>
+</tbody></table>
+<p>这些是保存的参考框架，不是当前成分、费率或经营数据的保证。以页面标注日期和官方原始文件为准。<strong>WCLD 完整持仓文件尚未齐全时显示缺失，不能当成零持仓或零交集。</strong> 桌面研究库和手机参考快照不自动一致。</p>
+<h3>导入与导出</h3>
+<ol>
+<li>桌面展开 <strong>导入持仓快照</strong>，选 Excel / CSV；CSV 还需选 ETF，并在文件未含日期时补充持仓日期。小程序在完整持仓区分别点 <strong>导入 CSV / 导入 Excel</strong>，文件选择依赖微信文件能力。</li>
+<li>文件应含公司、代码及明确的权重列。CSV 数字 <code>3.4</code> 在明确百分比权重列中表示 3.4%；Excel 百分比单元格按其格式解释。含义不明或损坏文件会拒绝导入，不猜测。</li>
+<li>查看校验结果及持仓日期。现金、期货、零权重、负权重保留；不会为了凑 100% 改权重。</li>
+<li>在<strong>完整持仓</strong>先选已有数据的 ETF，再选择项目类型、排序并搜索；点击下载图标导出该 ETF 的完整 CSV。筛选后的列表不等于导出的完整文件。</li>
+<li>在交集区比较共同持仓、并集或仅一只持有；缺失基金时，不能据已取得的几只断定四只中的真正独有持仓。</li>
+</ol>
+<p>加权交集 = 同一可匹配股票在两只 ETF 中的<strong>正权重较小值</strong>相加，单位为净资产百分点。现金、期货、负权重和无法识别的代码不参与。不同日期或不同份额类别不能不加说明地直接比较。</p>
+<p>随手册提供 <code>qa/practice-igv-export.csv</code>，只含 Microsoft 70%、Apple 30% 两条<strong>练习</strong>项目，不是真实 IGV 持仓。导入练习会替换对应的本地持仓快照，应在独立测试库使用，不要覆盖自己的正式研究数据。</p>
+<h2 id="chapter-7">07 AI 产业 25、公司财报与财报预告</h2>
+<h3>AI 产业 25</h3>
+<p>搜索公司或机构，按产业角色、机构类型筛选，再打开详情查看主营、商业模式、竞争位置、风险和来源。25 个对象包括模型、平台、应用、芯片、风投、基金会和矿业；不是 25 家都能买股票的大模型公司。官网业务描述、分析推断和资料日期需要分开读。</p>
+<h3>公司财报</h3>
+<p>查看已保存的年度财报事实及来源，在公司对应页进一步核验。没有新的记录不表示经营没有变化；小程序读的是构建参考快照，刷新不会自动拉取新的财报全文。</p>
+<h3>财报预告</h3>
+<p>选择未来 7 / 30 / 90 天或全部范围，配合名称、代码、持仓/关注范围及排序查看。桌面可包含日期待更新的公司，小程序“全部（含待更新）”保留待更新项。热门与高成交额库不是每一只美股的实时全市场扫描。</p>
+<p>日期按<strong>美国东部日历</strong>；盘后公告可能落在北京时间次日。看“预计 / 待核验”状态和来源，最终以公司公告为准。相关位置有可识别公司的日期提示，但缺代码或缺日期时不会凭空生成。<code>MS</code> 是摩根士丹利，<code>MSFT</code> 才是微软。</p>
+<h2 id="chapter-8">08 四资产、韩股与行情图</h2>
+<h3>黄金、Bitcoin、原油、美债</h3>
+<p>从市场专题看价格、原始时间、来源、新闻及情景。手机的黄金为 XAU/USD 现货参考，BTC 为 Coinbase BTC/USD 单一场所价格；原油为 CL 参考序列，未确认具体交割月；美债为 <strong>DGS5 五年期日频收益率</strong>，不是债券盘中价格。美债以 bp 读变化，收益率上升一般与固定现金流债价方向相反，不把收益率涨直接叫作债券利多。</p>
+<p>小程序新闻“过去 24 小时”只总结已取得的去重样本；没有报道不是全网没人关注。未来情景是规则研究卡，不是已校准的涨跌概率。桌面中的数值信号也未经概率校准。</p>
+<h3>三星 / 海力士</h3>
+<p>从市场监测进入，只看三星电子和 SK 海力士。手机按韩国工作日 09:00–15:30 的近似时段处理，节假日需要额外核对。公开参考行情不能当成交易所实时授权报价。</p>
+<p>手机海力士 ADR 差价计算需要 ADR 美元价、每份 ADR 对应普通股数及“1 美元 = 多少韩元”，并有有效韩股报价。先核验证券条款与时间一致性，不能把算术差价称为无风险套利。</p>
+<h3>分时、日 K、周 K</h3>
+<p>桌面双击持仓行打开图表，使用<strong>分时 / 日 K / 周 K</strong>及周期按钮；手机先点持仓或标的详情，再点 <strong>查看行情图</strong>。指标取决于数据量；不足时显示待确认。基金是单位净值，不是股票分时成交，不用虚构 OHLC 填补。</p>
+<p>图表控件和指标逻辑已测试，<strong>本手册不保证外部历史源每次成功</strong>。本轮没有用真实在线 K 线或手机网络证明全部证券可读。若出现 SSL、限流或域名错误，按第 12 节处理，不能把失败解释为公司停牌。</p>
+<h2 id="chapter-9">09 新闻情绪、社交和提醒</h2>
+<h3>情绪来源先分清</h3>
+<p>桌面“情绪仪表盘”提供导入帖子、网页源和授权平台配置入口。没有连接时显示待接入；未明确表态的讨论不按看多/看空收录。手工导入不意味着小红书、抖音、X 或 Threads 已自动开通。</p>
+<p>手机“市场监测” → <strong>新闻情绪</strong>依据过去 24 小时取得的新闻样本，可按报道数、偏多、偏空、最近事件或名称排序；点标的看关联新闻。它<strong>不是社交热度</strong>。</p>
+<p>手机 <strong>社交 / Trump</strong> → <strong>记录明确表态 / Trump 原文</strong>可手工保存明确看多或看空的原文、平台、日期和链接。当前不自动采集这些社交网络，也不持续抓取 Trump 原帖。无数据不是无人问津。</p>
+<h3>异动和提醒</h3>
+<p>桌面异动范围是<strong>全部股票持仓 + 三星/海力士</strong>，不是每一只全市场股票。原因是候选归因，先核对事件时间和公司归属；“待确认”不应改写成确定原因。</p>
+<p>桌面系统通知仅针对黄金/BTC，需要本地服务运行且 Windows 允许通知；未在本次手册验收中实际弹出系统通知。小程序的“提醒”是<strong>前台黄金/BTC</strong>阈值设置和观察记录，不会产生 Windows 通知或微信后台持续推送。可保存阈值，不代表停留在后台仍能监控。</p>
+<h2 id="chapter-10">10 前向记录与验证统计</h2>
+<p>桌面的前向记录等待后续实际收到的新鲜报价核对；小程序需点 <strong>冻结前向判断</strong>，填方向、期限、依据及假设费用/滑点。有有效新鲜黄金/BTC 报价才能冻结，重复未结束窗口会被拒绝。</p>
+<p>“研究者主观上涨概率”可留空，若填写采用 0–1，例如 <code>0.6</code>，不是输入 <code>60</code>。它是研究者主观数值，不是程序证明的真实胜率。</p>
+<p>结果核对、缺失、成本及 Brier 的逻辑已有测试；本次没有现场等待完整 15 分钟/1 小时/24 小时窗口。错过报价会标缺失，不用后来历史价回填成漂亮成绩。分组不能混合不同周期、费用和规则版本；单笔纸上收益不是账户累计收益。</p>
+<p>从<strong>原始数据</strong>打开输入、分析版本和前向依据。桌面归档导入手机后保持只读，不重算为手机自己的新成绩；长正文可能仅预览一部分，需导出完整记录核对。</p>
+<h2 id="chapter-11">11 记忆、备份与刷新</h2>
+<h3>小程序个人备份</h3>
+<ol>
+<li>“设置” → <strong>导出手机个人数据备份</strong> → 确认。文件含持仓、本金、个人研究、关注等私有内容，不要发给无关人员。</li>
+<li>需要恢复时先再备份当前数据，再点 <strong>恢复个人数据备份</strong>，选完整 JSON 并核对数量后确认。</li>
+<li>恢复会替换手机个人库、关注和提醒设置；格式错误或取消时原记录保留。它不恢复电脑数据库。</li>
+<li><strong>清除公开缓存与筛选</strong>不删除个人研究；<strong>清空我的关注</strong>只影响关注。微信系统“清除全部小程序数据”会丢失本地记录，性质不同。</li>
+</ol>
+<p>电脑没有与手机同格式的一键完整恢复。重要电脑数据应在服务停止、SQLite 已关闭后，一起备份 <code>config.json</code> 和 <code>data/</code>；不要仅复制正在写入的 <code>.db</code> 而忽略 WAL 文件。不要将私人备份放入小程序公开包。</p>
+<h3>刷新意味着什么</h3>
+<table>
+<thead>
+<tr>
+<th>情况</th>
+<th>应如何理解</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>页面刷新 / 回到前台</td>
+<td>先读缓存，再尝试新请求；请求成功也可能还是来源原来的内容</td>
+</tr>
+<tr>
+<td>小程序前台视图轮询</td>
+<td>目标 30 秒；新闻源最短 60 秒、原油最短 5 分钟、美债最短 1 小时读取，限流会延长</td>
+</tr>
+<tr>
+<td>桌面调度</td>
+<td>各模块独立；页面新闻刷新、源采集、分析完成和新报价不是同一个时钟</td>
+</tr>
+<tr>
+<td>手机进入后台</td>
+<td>停止刷新并作废迟到响应，不持续采集或推送</td>
+</tr>
+<tr>
+<td>电脑休眠 / 关机 / 服务退出</td>
+<td>后台监测停止；关网页不一定停止 Python 服务</td>
+</tr>
+<tr>
+<td>财报、ETF、年报参考快照</td>
+<td>看资料截至日；点击刷新不等于取得今天的新官方文件</td>
+</tr>
+</tbody></table>
+<p>不要用高刷新频率推断更高预测准确率。来源退避时不要反复点击刷新，也不要为此关闭 TLS 或合法域名校验。</p>
+<h2 id="chapter-12">12 排障与启用范围</h2>
+<table>
+<thead>
+<tr>
+<th>表现</th>
+<th>检查与处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>桌面打不开</td>
+<td>从项目目录运行启动依赖检查；读 <code>data/desktop-launcher-error.log</code>、<code>desktop-app-error.log</code>，不要先清空数据</td>
+</tr>
+<tr>
+<td>看见旧数据</td>
+<td>看资料时间及新鲜度标记，检查来源状态；旧快照保留不代表请求成功</td>
+</tr>
+<tr>
+<td>持仓总额为 <code>--</code></td>
+<td>检查报价、币种和汇率；资料不全不能按零价或 1:1 汇率强行凑总额</td>
+</tr>
+<tr>
+<td>新闻没有明确方向</td>
+<td>查否定、公司归属、引用、时间及预期基准；不能为了数量强行判利多利空</td>
+</tr>
+<tr>
+<td>社交页面为空</td>
+<td>检查是否只有手工记录、网页源是否启用、是否有授权；手机当前没有自动社交采集</td>
+</tr>
+<tr>
+<td>ETF 无法导出</td>
+<td>先在完整持仓中选择已有数据的 ETF；未导入的 ETF 无可导出文件</td>
+</tr>
+<tr>
+<td>手机股票/基金行情报域名错误</td>
+<td>工程保留合法域名校验；新增 Yahoo/基金域名尚未完成真机验收，不通过就显示失败，不能靠本手册绕过</td>
+</tr>
+<tr>
+<td>图表 SSL / 429 / 无历史数据</td>
+<td>保留原记录、等待退避并检查来源；仅切换周期不能保证修复网络</td>
+</tr>
+<tr>
+<td>手工消息找不到</td>
+<td>先检查股票池、选择的目标和搜索筛选；桌面“添加消息”在总览顶部，不保证所有研究子页都显示</td>
+</tr>
+<tr>
+<td>手机原文没有内嵌窗口</td>
+<td>当前按钮是“复制原文链接”；不把复制成功称为文章加载成功</td>
+</tr>
+<tr>
+<td>好友打不开分享</td>
+<td>当前尚未正式发布；开发版/预览的权限和有效期不是公开访问权限</td>
+</tr>
+</tbody></table>
+<h3>未作为已启用能力承诺</h3>
+<p>手机后台持续采集、自动 X/Threads/抖音/小红书/Trump 抓取、云端模型、电脑私有数据库自动同步、券商交易、全市场逐秒扫描、全部历史源稳定可读、正式公网发布。没有开通云托管或付费服务。</p>
+<h3>给维护者的复现入口</h3>
+<p>在项目目录执行，测试使用临时数据库和合成数据：</p>
+<pre><code class="language-powershell">.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -p &quot;test_*.py&quot;
+node --test tests/test_miniprogram.cjs tests/test_mini_direct.cjs tests/test_mini_parity.cjs tests/test_mini_complete.cjs tests/test_mini_news.cjs tests/test_manual_examples.cjs
+</code></pre>
+<p>浏览器实测入口为 <code>tests/check_manual_workflows.cjs</code>，小程序布局代理为 <code>tests/check_miniprogram_layout.cjs</code>；运行需要 Playwright 和本机 Edge。它们不等于微信手机端认证。完整运行结果和本机依赖路径见 <code>Verification.md</code>。</p>
+<p><strong>文档维护原则：</strong> 功能、删除范围、来源或版本变化后，重新执行对应验收再更新说明；不得把上次版本的通过记录当成本次全部通过。</p>
+<footer>STock · 用来源和时间核对判断。验证记录见 Verification.md。</footer></article></div></body></html>

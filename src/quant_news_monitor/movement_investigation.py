@@ -275,8 +275,8 @@ def evidence_check(movement, sources):
 
 
 def model_investigation(config, movement, sources):
-    from openai import OpenAI
-    client = OpenAI(api_key=config.api_key, timeout=65, max_retries=0)
+    from .model_providers import model_client
+    client = model_client(config, 65)
     facts = movement_facts(movement)
     public = {'market': movement['market'], 'symbol': movement['symbol'], 'name': movement.get('name'),
               'movement': {key: movement.get(key) for key in SNAPSHOT_FIELDS},

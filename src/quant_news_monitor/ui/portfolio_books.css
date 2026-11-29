@@ -73,6 +73,7 @@
 .portfolio-book > .portfolio-book-actions { display: grid; grid-template-columns: repeat(2, 34px); align-content: center; width: 100px; flex: none; padding: 12px; gap: 4px; justify-content: end; border-left: 1px solid var(--line); background: var(--surface-muted); }
 .portfolio-book > .portfolio-book-actions .icon-button { width: 34px; min-width: 34px; height: 34px; min-height: 34px; border-color: transparent; background: transparent; }
 .portfolio-book-open:focus-visible { outline: 2px solid var(--info); outline-offset: -3px; }
+a.portfolio-book-open, .overview-portfolio-header a.text-button { text-decoration: none; }
 .portfolio-book-detail[hidden], .portfolio-book-list[hidden] { display: none; }
 .portfolio-book-dialog { width: min(440px, calc(100% - 32px)); padding: 24px; }
 .portfolio-book-dialog input { display: block; width: 100%; min-width: 0; margin: 10px 0; }

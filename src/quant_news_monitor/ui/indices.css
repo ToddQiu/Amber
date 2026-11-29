@@ -4,7 +4,7 @@
 .indices-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-bottom: 10px; }
 .indices-caption, .indices-message { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .indices-caption { font-variant-numeric: tabular-nums; text-align: right; }
-.topbar.indices-header { grid-template-columns: max-content minmax(90px,.6fr) minmax(0,1fr) auto; }
+.topbar.indices-header { grid-template-columns: max-content minmax(90px,1fr) auto auto; }
 .indices-message { color: var(--warning); margin-bottom: 12px; }
 .indices-message:empty { display: none; }
 .indices-toolbar .icon-button { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }

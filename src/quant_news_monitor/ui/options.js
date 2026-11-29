@@ -8,9 +8,21 @@
   const money = value => Number.isFinite(value) ? '$' + value.toLocaleString('en-US', {minimumFractionDigits:2,maximumFractionDigits:2}) : '无上限';
   const q = id => document.getElementById(id);
   const SAVE_KEY = 'stock.options.exercise.v1', PROGRESS_KEY = 'stock.options.progress.v1';
+  const group = document.documentElement?.dataset.workspaceGroup;
+  const shared = Boolean(document.documentElement?.dataset.hostedUser);
+  const workspaceLabel = group && group !== 'personal' ? 'MH 共用工作台' : '个人云端工作台';
+  let revision = null;
+  async function sharedPractice(body) {
+    const response = await fetch('/api/options/workspace', body ? {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
+    } : {});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '共用练习读取失败');
+    return data;
+  }
   const tabs = {learn:'从这里开始',library:'策略库',simulate:'模拟工作台',reference:'术语与规则'};
   let account = C.createAccount(10000), actions = [], completed = new Set(), caseLabel = '通用标的 · 假设行情';
-  try { const saved = JSON.parse(localStorage.getItem(PROGRESS_KEY) || '[]'); if (Array.isArray(saved)) completed = new Set(saved.filter(id => L.lessons.some(l => l.id === id))); } catch { /* 学习记录不可用时仍可练习。 */ }
+  if (!shared) try { const saved = JSON.parse(localStorage.getItem(PROGRESS_KEY) || '[]'); if (Array.isArray(saved)) completed = new Set(saved.filter(id => L.lessons.some(l => l.id === id))); } catch { /* 学习记录不可用时仍可练习。 */ }
   const numberField = (id,label,value,min,max,step='any',note='') => `<label class="opt-field" for="opt-${id}"><span>${label}</span><input id="opt-${id}" type="number" value="${value}" min="${min}" max="${max}" step="${step}" required>${note ? `<small>${note}</small>` : ''}</label>`;
   const button = (action,text,extra='',primary=false) => `<button type="button" class="${primary?'primary':'secondary'}-button" data-opt-action="${action}" ${extra}>${text}</button>`;
 
@@ -118,7 +130,7 @@
     if(actions.length>=500) throw new Error('本次练习已达到 500 步，请保存后重新练习。');
     const base=!actions.length?C.createAccount(num('capital')):account;
     const next=applyAction(base,action);
-    account=next;actions.push(action);error();q('opt-status').textContent='操作已记录；记得手动保存本机练习。';renderAccount();preview();
+    account=next;actions.push(action);error();q('opt-status').textContent=shared?'操作已记录，保存后与 MH 成员共享。':'操作已记录；记得手动保存本机练习。';renderAccount();preview();
   }
   function syncOrder() {
     q('opt-capital').value=String(account.initialCapital);
@@ -131,15 +143,16 @@
     }
     if(!account.position&&account.shares) q('opt-spot').value=String(account.spot);
   }
-  function restore() {
-    const text=localStorage.getItem(SAVE_KEY);
-    if(!text) throw new Error('还没有保存的练习。先开仓，再点击“保存本机练习”。');
+  function restore(current=null) {
+    const text=shared?(current.exercise && JSON.stringify(current.exercise)):localStorage.getItem(SAVE_KEY);
+    if(!text) throw new Error('还没有保存的练习。');
     if(text.length>500000) throw new Error('保存的练习过大，未载入。');
     const saved=JSON.parse(text);
     if(saved?.version!==1||!Array.isArray(saved.actions)||saved.actions.length>500) throw new Error('保存的练习格式无效，当前练习保持不变。');
     let next=C.createAccount(saved.capital);
     for(const action of saved.actions) { if(!action||typeof action!=='object') throw new Error('保存的操作格式无效。');next=applyAction(next,action); }
     account=next;actions=saved.actions;caseLabel=saved.case==='soxl'?'SOXL · 高波动假设案例':'通用标的 · 假设行情';
+    if (shared) revision=current.revision;
     syncOrder();renderAccount();preview();showTab('simulate');q('opt-status').textContent='已从保存的操作逐步重算并恢复。';
   }
   host.addEventListener('submit',event=>{
@@ -157,7 +170,7 @@
       if(event.target.id==='opt-capital'&&!actions.length) { account=C.createAccount(num('capital'));renderAccount();error(); }
     } catch(e) { error(e.message); }
   });
-  host.addEventListener('click',event=>{
+  host.addEventListener('click',async event=>{
     const control=event.target.closest('[data-opt-action]');if(!control)return;
     const d=control.dataset;error();
     try {
@@ -168,7 +181,11 @@
           const index=Number(d.lesson),lesson=L.lessons[index];if(!lesson)return;
           const correct=Number(d.choice)===lesson.quiz.answer;
           q('opt-quiz-'+index).textContent=(correct?'答对了。':'再想一想。')+lesson.quiz.explanation;
-          if(correct) { completed.add(lesson.id);progress();try{localStorage.setItem(PROGRESS_KEY,JSON.stringify([...completed]));}catch{q('opt-quiz-'+index).textContent+=' 学习进度暂时无法保存。';} }
+          if(correct) {
+            if(shared) await sharedPractice({lesson:lesson.id});
+            completed.add(lesson.id);progress();
+            if(!shared) try{localStorage.setItem(PROGRESS_KEY,JSON.stringify([...completed]));}catch{q('opt-quiz-'+index).textContent+=' 学习进度暂时无法保存。';}
+          }
           break;
         }
         case 'scenario': {
@@ -190,8 +207,19 @@
           for(const action of remaining)next=applyAction(next,action);
           account=next;actions=remaining;syncOrder();renderAccount();preview();q('opt-status').textContent='已撤销上一步，可以试另一种选择。';break;
         }
-        case 'save': localStorage.setItem(SAVE_KEY,JSON.stringify({version:1,capital:account.initialCapital,case:caseLabel.startsWith('SOXL')?'soxl':'standard',actions}));q('opt-status').textContent='练习已保存到本浏览器；下次可恢复继续。';break;
-        case 'restore': restore();break;
+        case 'save': {
+          const exercise={version:1,capital:account.initialCapital,case:caseLabel.startsWith('SOXL')?'soxl':'standard',actions};
+          if (shared) {
+            if (revision===null) throw new Error('共用练习尚未载入，请重新打开期权学习。');
+            revision=(await sharedPractice({exercise,revision})).revision;
+            q('opt-status').textContent=`练习已保存到${workspaceLabel}。`;
+          } else {
+            localStorage.setItem(SAVE_KEY,JSON.stringify(exercise));
+            q('opt-status').textContent='练习已保存到本浏览器；下次可恢复继续。';
+          }
+          break;
+        }
+        case 'restore': restore(shared ? await sharedPractice() : null);break;
         case 'reset': q('opt-reset-confirm').hidden=false;break;
         case 'cancel-reset': q('opt-reset-confirm').hidden=true;break;
         case 'reset-confirm': account=C.createAccount(num('capital'));actions=[];caseLabel='通用标的 · 假设行情';q('opt-reset-confirm').hidden=true;selectStrategy('cash_put');renderAccount();q('opt-status').textContent='新的练习已开始；之前手动保存的练习仍保留。';break;
@@ -205,4 +233,17 @@
     } catch(e) { error(e.message || '操作未完成，当前练习保持不变。'); }
   });
   progress();showTab('learn');renderAccount();preview();
+  if (shared) {
+    host.querySelector('[data-opt-action="save"]').textContent='保存云端练习';
+    host.querySelector('.opt-journal > .opt-muted').textContent='手动保存到当前云端工作台，桌面与网站可恢复同一份练习；其他账号独立，MH 成员共用。';
+    new IntersectionObserver(async entries=>{
+      if (!entries.some(entry=>entry.isIntersecting)) return;
+      try {
+        const data=await sharedPractice();
+        for(const id of data.completed) completed.add(id);
+        if (revision===null) revision=data.revision;
+        progress();
+      } catch(e) { error(e.message); }
+    }).observe(host);
+  }
 })();

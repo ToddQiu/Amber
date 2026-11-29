@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 
 from .models import iso_utc
 from .portfolio_chart import _request_json
-from .us_sessions import session_at, us_quote_fields
+from .us_sessions import boats_realtime, overnight_period, session_at, us_quote_fields, us_scheduled_periods
+from .yahoo_session_quotes import YahooSessionQuotes
 
 
 REFERENCE_DEFINITIONS = {
@@ -28,6 +29,7 @@ CFD_MAX_QUOTE_AGE_SECONDS = 30
 # Yahoo's exchange table identifies CME quotes as delayed by ten minutes.
 # https://help.yahoo.com/kb/SLN2310.html
 CME_DELAY_SECONDS = 600
+_SESSION_QUOTES = YahooSessionQuotes()
 
 
 def _number(value: Any) -> float | None:
@@ -83,7 +85,7 @@ def _valid_periods(value: Any) -> dict:
     if not isinstance(value, dict):
         return {}
     periods = {}
-    for key in ("pre", "regular", "post"):
+    for key in ("pre", "regular", "post", "overnight"):
         period = value.get(key)
         if not isinstance(period, dict):
             continue
@@ -97,6 +99,22 @@ def fetch_index_reference(symbol: str, timeout_seconds: int, now: datetime) -> d
     if symbol == "NQ.CFD":
         return _fetch_sina_cfd_reference(timeout_seconds, now)
     reference = empty_index_reference(symbol)
+    night = overnight_period(now.timestamp()) if symbol == "SOXX" else {}
+    if night:
+        started = time.monotonic()
+        tick = _SESSION_QUOTES.fetch(symbol, timeout_seconds)
+        now += timedelta(seconds=time.monotonic() - started)
+        stamp, price = _positive(tick.get("overnightMarketTime")), _positive(tick.get("overnightMarketPrice"))
+        if (tick.get("quoteType") != "ETF" or tick.get("currency") != "USD" or not boats_realtime(tick) or not stamp or not price
+                or not night["start"] <= stamp <= now.timestamp()):
+            raise ValueError("SOXX 夜盘尚无带成交时间的有效报价")
+        base_time = _positive(tick.get("regularMarketTime"))
+        base = _positive(tick.get("regularMarketPrice")) if base_time and base_time <= stamp else None
+        reference.update(price=price, previous_close=base, change=price-base if base else None,
+                         change_pct=(price / base-1)*100 if base else None, quote_time=iso_utc(datetime.fromtimestamp(stamp, timezone.utc)),
+                         fetched_at=iso_utc(now), source="Yahoo Finance / Blue Ocean ATS", session="overnight",
+                         session_periods={"overnight": night}, delay_seconds=0, delay_status="reported_realtime")
+        return evaluate_reference({"session_state": "open"}, reference, now)
     payload = _request_json(
         f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(symbol, safe='')}"
         "?interval=1m&range=5d&includePrePost=true", timeout_seconds=timeout_seconds)
@@ -193,7 +211,9 @@ def evaluate_reference(index_row: dict, reference: dict, now: datetime) -> dict:
     periods = _valid_periods(result.get("session_periods"))
     current_session = (("closed" if _cme_closed(now) else "reference") if symbol == "NQ.CFD"
                        else _future_session(now, periods) if symbol == "NQ=F"
-                       else session_at(periods, now.timestamp()) if periods else "unknown")
+                       else "overnight" if overnight_period(now.timestamp())
+                       else session_at(periods, now.timestamp()) if session_at(periods, now.timestamp()) != "closed"
+                       else session_at(us_scheduled_periods(now), now.timestamp()))
     result["market_session"] = current_session
     try:
         stamp = datetime.fromisoformat(str(result.get("quote_time")).replace("Z", "+00:00"))
@@ -217,7 +237,7 @@ def evaluate_reference(index_row: dict, reference: dict, now: datetime) -> dict:
         if symbol == "NQ.CFD":
             in_session = current_session == "reference" and not _cme_closed(stamp)
         elif symbol == "SOXX":
-            in_session = (current_session in {"pre", "post"} and result.get("session") == current_session
+            in_session = (current_session in {"pre", "post", "overnight"} and result.get("session") == current_session
                           and session_at(periods, stamp.timestamp()) == current_session)
         else:
             in_session = (current_session in {"regular", "overnight"}

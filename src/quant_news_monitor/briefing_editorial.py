@@ -114,7 +114,7 @@ def _week_rows(report, cutoff):
     return [row for _, row in sorted(upcoming, key=lambda entry: entry[0])[:10]]
 
 
-def build_sections(report, sessions):
+def build_sections(report, sessions, important_news):
     """Keep the same section order when individual sources have no usable data."""
     narrative = report['narrative']
     hypotheses = narrative.get('hypotheses') or []
@@ -134,9 +134,13 @@ def build_sections(report, sessions):
     if report['kind'] == 'morning':
         by_event = {ref: row for row in hypotheses for ref in row['refs'] if ref.startswith('N')}
         important = []
-        for item in news[:5]:
+        by_identity = {(item['market'], item['symbol'], item['event_key']): item for item in news}
+        for row in important_news:
+            item = by_identity[(row['market'], row['symbol'], row['event_key'])]
             hypothesis = by_event.get(item['ref'])
-            detail = f"{hypothesis['sector']} · {hypothesis['impact']}" if hypothesis else ''
+            detail = item.get('analysis') if item.get('signal') != 'unknown' else ''
+            if hypothesis:
+                detail = f"{hypothesis['sector']} · {hypothesis['impact']}"
             important.append(_news_row(item, detail))
         add('重要新闻与行业影响', important, '本期未取得可核对的重要新闻。')
         add('地缘政治', [_news_row(item) for item in news if GEO.search(item['title'])][:4], '本期采集未覆盖可核对的地缘事件。')

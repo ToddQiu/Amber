@@ -28,19 +28,42 @@
           <button type="button" class="window-control window-minimize" data-window-action="minimize" aria-label="最小化窗口" title="最小化窗口"><span data-ui-icon="minus" aria-hidden="true"></span></button>
           <button type="button" class="window-control window-maximize" data-window-action="toggleMaximize" aria-label="最大化窗口" title="最大化窗口"><span data-ui-icon="plus" aria-hidden="true"></span></button>
         </div>
-        <div class="brand">
-          <img class="brand-mark" src="/logo.svg?v=stock-20261011" alt="" aria-hidden="true">
-          <strong>STock</strong>
-        </div>
-        <time id="header-clock" class="header-clock" title="东八区时间（UTC+8）">--:--:-- UTC+8</time>
+        <svg class="brand" role="img" aria-label="STock" width="64" height="18" viewBox="0 0 164 45" fill="currentColor">
+          <path d="M34 15H23.2C22.8 12.1 21 10.8 17.8 10.8C14.2 10.8 12.6 12.1 12.6 14.5C12.6 16.7 14.9 17.5 21.6 19C30 20.9 35 24.2 35 31.5C35 39.3 28.8 43.9 17.8 43.9C7.4 43.9 1.4 39.2.7 31.2H11.5C12.2 34.3 14.5 35.6 18.2 35.6C21.8 35.6 23.7 34.2 23.7 31.8C23.7 29.4 21.5 28.5 15.3 27.2C6.5 25.2 1.4 22.5 1.4 15C1.4 7 8.2 2.1 17.9 2.1C27.2 2.1 33.2 6.7 34 15Z"/>
+          <path d="M36.3 3.5H69.9V12.7H58.9V42.9H47.1V12.7H36.3Z"/>
+          <path fill-rule="evenodd" d="M82 11.5C92.6 11.5 98.2 17.7 98.2 27.6S92.6 43.7 82 43.7S65.9 37.3 65.9 27.6S71.7 11.5 82 11.5ZM82 20.5C78.3 20.5 77.1 23.3 77.1 27.6S78.3 34.9 82 34.9S86.8 32.1 86.8 27.6S85.6 20.5 82 20.5Z"/>
+          <path d="M128.8 23.8H118.5C118 21.6 116.5 20.4 114.2 20.4C110.9 20.4 109.5 23.1 109.5 27.6S111 34.9 114.2 34.9C116.8 34.9 118.2 33.4 118.6 31.1H129C127.8 39.3 122.6 43.7 114 43.7C104.2 43.7 98.4 37.3 98.4 27.6S104.5 11.5 114 11.5C122.7 11.5 127.8 15.8 128.8 23.8Z"/>
+          <path d="M131.1 1.1H142V24.1L149.9 12.1H162.3L152.3 25.2L163 42.9H149.9L143.2 32L142 33.5V42.9H131.1Z"/>
+        </svg>
+        <time id="header-clock" class="header-clock" title="北京时间（UTC+8）">
+          <svg width="22" height="22" viewBox="-11 -11 22 22" aria-hidden="true">
+            <circle r="10.6" fill="white" stroke="#c9cdd2" stroke-width=".7"/>
+            <path d="M0 -9.4v1.6 M9.4 0H7.8 M0 9.4V7.8 M-9.4 0h1.6" stroke="#737981" stroke-width=".8"/>
+            <circle r="9" fill="none" stroke="#a4a9af" stroke-width=".75" stroke-dasharray=".7 4.012"/>
+            <g stroke="#282b31" stroke-linecap="round">
+              <path id="clock-hour-hand" d="M0 1V-5" stroke-width="1.65"/>
+              <path id="clock-minute-hand" d="M0 1V-7.6" stroke-width="1.1"/>
+            </g>
+            <path id="clock-second-hand" d="M0 2.4V-8.1" stroke="#db7139" stroke-width=".78"/>
+            <circle r="1" fill="#db7139"/>
+          </svg>
+          <span class="clock-digits"><span id="clock-hm">--:--</span><span id="clock-seconds">:--</span></span>
+          <span class="clock-zone">UTC+8</span>
+        </time>
       </div>
       <div class="page-heading">
-        <p id="page-eyebrow">市场情报</p>
-        <h1 id="page-title">监测总览</h1>
-      </div>
-      <div class="connection-strip" id="connection-strip" role="status">
-        <span id="connection-message">正在连接本地服务…</span>
-        <button class="text-button" id="connection-retry" type="button" hidden>重新连接</button>
+        <section class="market-mood" role="button" tabindex="0" aria-haspopup="dialog" aria-label="综合市场情绪，点击查看计算依据">
+          <div class="market-mood-heading">
+            <span class="market-mood-label">综合市场情绪</span>
+            <p id="page-eyebrow">市场情报</p>
+            <h1 id="page-title" hidden>监测总览</h1>
+          </div>
+          <div class="market-mood-reading"><span class="market-mood-value">—</span><span class="market-mood-status">计算中</span></div>
+          <div class="market-mood-meter" aria-hidden="true">
+            <div class="market-mood-track"><i class="market-mood-pointer" hidden></i></div>
+            <div class="market-mood-scale"><span>偏空</span><span>中性</span><span>偏多</span></div>
+          </div>
+        </section>
       </div>
       <div class="topbar-actions">
         <div class="auto-control" hidden>
@@ -57,6 +80,7 @@
         <button class="primary-button" id="scan-button" type="button" title="立即检测" aria-label="立即检测"><span class="scan-symbol" aria-hidden="true" data-ui-icon="refresh-cw"></span><span class="window-action-label">立即检测</span></button>
         <button class="secondary-button" id="refresh-version-button" type="button" title="重新加载本机最新界面；未保存的输入不会保留" aria-label="刷新当前版本"><span aria-hidden="true" data-ui-icon="refresh-cw"></span><span class="window-action-label">刷新版本</span></button>
       </div>
+      <span class="status-dot warning" id="sidebar-status-dot" role="button" tabindex="0" aria-label="数据未同步，正在连接 · 点击重试" title="数据未同步，正在连接 · 点击重试"></span>
       <span id="indices-caption" class="indices-caption" role="status" hidden>等待指数行情</span>
     </header>
     <aside class="sidebar" aria-label="主导航">
@@ -72,6 +96,9 @@
           <div id="market-nav" class="nav-sublist">
         <button class="nav-item" data-view-target="signals" type="button">
           <span class="nav-icon" data-ui-icon="activity" aria-hidden="true"></span><span>事件中心</span>
+        </button>
+        <button class="nav-item" data-view-target="sentimentrader" type="button">
+          <span class="nav-icon" data-ui-icon="chart-no-axes-combined" aria-hidden="true"></span><span>SentimenTrader</span>
         </button>
         <button class="nav-item" data-view-target="assets" type="button">
           <span class="nav-icon" data-ui-icon="chart-no-axes-combined" aria-hidden="true"></span><span>跨资产监测</span>
@@ -112,13 +139,18 @@
         </button>
       </nav>
 
-      <div class="sidebar-footer">
-        <span class="status-dot" id="sidebar-status-dot"></span>
-        <div>
-          <strong id="sidebar-status">系统就绪</strong>
-          <small id="sidebar-status-detail">等待检测</small>
-        </div>
-      </div>
+      <button id="cnn-gauge" class="cnn-gauge" type="button" aria-label="CNN恐惧与贪婪指数，点击查看依据" aria-haspopup="dialog">
+        <span class="cnn-gauge-title">CNN 恐惧与贪婪</span>
+        <svg class="cnn-gauge-svg" viewBox="0 0 200 116" aria-hidden="true">
+          <g id="cnn-gauge-sectors"></g>
+          <g id="cnn-gauge-ticks"></g>
+          <g id="cnn-gauge-needle" hidden><path d="M24 98L100 94L100 102Z" fill="currentColor"/></g>
+          <circle cx="100" cy="98" r="24" class="cnn-gauge-hub"/>
+          <text id="cnn-gauge-value" x="100" y="104" text-anchor="middle">—</text>
+        </svg>
+        <span id="cnn-gauge-rating" class="cnn-gauge-rating">等待日频数据</span>
+        <span id="cnn-gauge-date" class="cnn-gauge-date">点击查看来源与分项</span>
+      </button>
     </aside>
 
     <main class="main-area" id="main-content" tabindex="-1">
@@ -130,6 +162,16 @@
           <button type="button" data-view-target="alerts">告警</button>
           <button type="button" data-view-target="social">情绪与政策</button>
         </nav>
+        <section class="view" data-view="sentimentrader" aria-labelledby="st-daily-title">
+          <header class="section-heading st-daily-heading">
+            <div><h2 id="st-daily-title">SentimenTrader</h2><p class="st-note">资金信心与市场情绪 · 日频观察</p></div>
+            <div class="st-actions"><label class="st-range-label">时间范围<select id="st-daily-range"><option value="30">近一个月</option><option value="90">近三个月</option><option value="365" selected>近一年</option></select></label><button type="button" class="secondary-button" id="st-daily-refresh">刷新记录</button></div>
+          </header>
+          <p id="st-daily-status" class="st-note" role="status">正在读取日频记录…</p>
+          <div id="st-daily-results"></div>
+          <p class="st-note">每日北京时间 07:15 采集；页面显示来源已公布的日期。历史曲线是本次读取的公开历史，不代表当时已采集，也不是实时行情。</p>
+          <details class="st-daily-about"><summary>数据口径与其他数据源</summary><p class="st-note">Smart / Dumb Money 使用 SentimenTrader 首页公开曲线，0–100%；差值＝Smart − Dumb，单位为百分点。CNN 为独立的恐惧与贪婪指数，七个分项不重复加入顶部评分。本页新增曲线不改变评分权重。</p><button type="button" class="text-button" data-sentimentrader-open>可选：已有订阅数据的配置</button></details>
+        </section>
         <section class="view active" data-view="overview">
           <div class="overview-workspace">
             <div class="overview-navigation">
@@ -152,12 +194,8 @@
               <button id="briefing-skills" class="secondary-button" type="button" title="编辑早报、晚报 Skill">Skill</button>
               <button id="briefing-run" class="secondary-button" type="button" disabled>立即生成</button>
             </div>
-            <div class="briefing-summary-row">
-              <div><strong id="briefing-latest-title">读取报表记录…</strong><p id="briefing-status" class="quiet-note" role="status" aria-live="polite"></p></div>
-            </div>
-            <div id="briefing-preview" class="briefing-preview" tabindex="0" role="region" aria-label="报表摘要" aria-live="polite"></div>
-            <footer id="briefing-tools" class="briefing-footer">
-              <div class="briefing-tool-row">
+            <div id="briefing-tools" class="briefing-toolbar">
+              <div class="briefing-tool-row" hidden>
                 <select id="briefing-history" aria-label="最近100期报表"><option value="">暂无记录</option></select>
                 <button id="briefing-open" type="button" class="text-button" disabled>全文</button>
               </div>
@@ -167,7 +205,7 @@
                 <a id="briefing-pdf-view" hidden target="_blank" rel="noopener noreferrer">查看PDF</a>
                 <a id="briefing-pdf-download" hidden>另存PDF</a>
               </div>
-              <details id="briefing-evidence" class="briefing-evidence"><summary>分析与依据</summary><div id="briefing-evidence-body"></div></details>
+              <details id="briefing-evidence" class="briefing-evidence" hidden><summary>分析与依据</summary><div id="briefing-evidence-body"></div></details>
             <details id="briefing-settings" class="briefing-settings">
               <summary>自动运行与数据范围</summary>
               <form id="briefing-settings-form">
@@ -180,12 +218,15 @@
               <p class="quiet-note">一份报告综合A股、美股、港股和韩股，并关联各组合持仓及白名单。各市场时段和报价交易日分别标注。程序需保持运行；错过自动时段后可手动更新，保留实际生成时间和旧版记录。</p>
               <div id="briefing-schedule" class="briefing-schedule"></div>
             </details>
-            </footer>
+            </div>
+            <div class="briefing-summary-row">
+              <div><strong id="briefing-latest-title">读取报表记录…</strong><p id="briefing-status" class="quiet-note" role="status" aria-live="polite"></p></div>
+            </div>
+            <div id="briefing-preview" class="briefing-preview" tabindex="0" role="region" aria-label="报表摘要" aria-live="polite"></div>
           </section>
 
           <div class="overview-analysis-column">
-            <section class="overview-market-analysis" aria-labelledby="overview-market-title">
-              <div class="panel-header overview-market-heading"><h2 id="overview-market-title">市场分析</h2><span class="quiet-note">重点事件与告警</span></div>
+            <section class="overview-market-analysis" aria-label="重点事件与告警">
             <div class="overview-event-stack">
               <section class="panel news-panel">
                 <div class="panel-header">
@@ -572,9 +613,17 @@
                 </div>
                 <label class="search-box portfolio-search-box">
                   <span aria-hidden="true" data-ui-icon="search"></span>
-                  <input id="portfolio-search" type="search" placeholder="搜索名称或代码">
+                  <input id="portfolio-search" type="search" placeholder="搜索名称、代码或分类">
                 </label>
                 <div class="portfolio-list-tools">
+                  <label class="portfolio-sort-control portfolio-group-control">
+                    <span>分类</span>
+                    <select id="portfolio-group-by" aria-label="持仓分类方式">
+                      <option value="none">不分组</option>
+                      <option value="strategy">按策略分类</option>
+                      <option value="industry">按行业分类</option>
+                    </select>
+                  </label>
                   <label class="portfolio-sort-control">
                     <span>排序</span>
                     <select id="portfolio-sort-key" aria-label="持仓排序方式">
@@ -796,7 +845,7 @@
           <details class="social-platform-connections"><summary>公开社区数据源 <span id="social-web-sync">公开订阅</span></summary>
             <div id="social-web-sources" class="social-source-band social-web-source-band" aria-label="网页讨论来源"></div>
           </details>
-          <details class="social-platform-connections"><summary>小红书 / 抖音 / X / Threads <span id="social-platform-status">待接入</span></summary><div id="social-sources" class="social-source-band" aria-label="平台连接状态"></div></details>
+          <details class="social-platform-connections"><summary>小红书 / 抖音 / X / Threads / Reddit / Instagram <span id="social-platform-status">待接入</span></summary><div id="social-sources" class="social-source-band" aria-label="平台连接状态"></div></details>
           <div id="social-health" class="social-health" role="status">
             <div><strong id="social-status-title">正在读取采集状态</strong><p id="social-notice" class="social-notice"></p></div>
             <button id="social-connect-button" class="secondary-button" type="button" hidden>接入数据源</button>
@@ -813,7 +862,7 @@
               <button type="button" data-scope="watchlist" aria-pressed="false">我的股票池</button>
             </div>
             <input id="social-search" type="search" placeholder="搜索股票名称或代码" aria-label="搜索社交情绪股票">
-            <select id="social-platform" aria-label="选择社交平台"><option value="all">全部来源</option><option value="hackernews">Hacker News</option><option value="valuepickr">ValuePickr</option><option value="tradingqna">Trading Q&A</option><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option><option value="x">X</option><option value="threads">Threads</option></select>
+            <select id="social-platform" aria-label="选择社交平台"><option value="all">全部来源</option><option value="hackernews">Hacker News</option><option value="valuepickr">ValuePickr</option><option value="tradingqna">Trading Q&A</option><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option><option value="x">X</option><option value="threads">Threads</option><option value="reddit">Reddit</option><option value="instagram">Instagram</option></select>
             <select id="social-sort" aria-label="情绪榜排序"><option value="heat">讨论热度</option><option value="signal">样本质量</option><option value="change">热度升温</option><option value="cooling">热度降温</option><option value="bullish">看多情绪</option><option value="bearish">看空情绪</option></select>
             <span id="social-result-count" class="quiet-note"></span>
           </div>
@@ -1039,15 +1088,19 @@
                     <button data-value="openai" type="button">模型</button>
                   </div>
                 </div>
+                <label class="field-row model-setting"><strong>模型服务商</strong><select id="analysis-provider" disabled></select></label>
+                <label class="field-row model-setting"><strong>模型 ID</strong><input id="analysis-model" autocomplete="off" spellcheck="false" maxlength="256" disabled></label>
+                <label class="field-row model-setting" id="analysis-url-row" hidden><strong>API Base URL</strong><input id="analysis-url" type="url" placeholder="https://…/v1" autocomplete="off" spellcheck="false" disabled></label>
                 <div class="field-row x-token-row">
                   <span><strong>API Key</strong><small id="analysis-key-status">未配置</small></span>
                   <div class="x-token-control">
-                    <input id="analysis-key-input" type="password" autocomplete="off" placeholder="仅在本机填写" aria-label="API Key" maxlength="4096" spellcheck="false">
-                    <button class="icon-button" id="analysis-key-save" type="button" title="加密保存 OpenAI 密钥" aria-label="加密保存 OpenAI 密钥" data-ui-icon="save"></button>
-                    <button class="icon-button danger-button" id="analysis-key-clear" type="button" title="清除本机 OpenAI 密钥" aria-label="清除本机 OpenAI 密钥" data-ui-icon="x"></button>
+                    <input id="analysis-key-input" type="password" autocomplete="off" placeholder="输入自己的 API Key" aria-label="API Key" maxlength="4096" spellcheck="false">
+                    <button class="icon-button" id="analysis-key-save" type="button" title="保存模型设置与密钥" aria-label="保存模型设置与密钥" data-ui-icon="save" disabled></button>
+                    <button class="icon-button danger-button" id="analysis-key-clear" type="button" title="清除当前服务商的密钥" aria-label="清除当前服务商的密钥" data-ui-icon="x" disabled></button>
                   </div>
                 </div>
-                <p class="settings-footnote">Windows 当前账户加密保存，密钥不写入配置文件。远程分析会向 OpenAI 发送本期新闻和关注标的资料，API 使用按服务商计费。</p>
+                <div class="field-row"><small>仅发送测试消息，按服务商计费</small><button class="secondary-button" id="analysis-key-test" type="button" disabled>测试连接</button></div>
+                <p class="settings-footnote">密钥按账号加密保存。远程分析会将所需资料发送至所选服务商。</p>
                 <label class="field-row">
                   <span><strong>英文新闻翻译</strong><small id="translation-status">保留原文</small></span>
                   <span class="switch"><input type="checkbox" id="setting-translation" aria-label="英文新闻译为中文"><span class="switch-track"></span></span>
@@ -1084,6 +1137,13 @@
               </div>
             </section>
 
+            <section class="settings-section" id="settings-sentimentrader">
+              <div class="settings-heading"><h3>中期资金情绪</h3></div>
+              <div class="settings-fields">
+                <div class="field-row"><span><strong>SentimenTrader</strong><small>Smart / Dumb Money · 广度 · Optix · 趋势</small></span><button type="button" class="secondary-button" data-sentimentrader-open>数据与配置</button></div>
+                <p class="settings-footnote">独立的 Data API 订阅，按账号配置；指标保留原始日期，不替代实时行情。</p>
+              </div>
+            </section>
             <section class="settings-section" id="settings-workspaces">
               <div class="settings-heading"><h3>工作区</h3></div>
               <div class="settings-shortcuts">
@@ -1159,7 +1219,7 @@
         <label class="social-auto-field"><span>自动采集</span><input id="social-auto" type="checkbox"></label>
         <label><span>采集间隔</span><select id="social-interval"><option value="60">1 分钟</option><option value="300">5 分钟</option><option value="900">15 分钟</option><option value="1800">30 分钟</option><option value="3600">60 分钟</option></select></label>
       </div>
-      <label><span>平台</span><select id="social-config-platform"><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option><option value="x">X</option><option value="threads">Threads</option></select></label>
+      <label><span>平台</span><select id="social-config-platform"><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option><option value="x">X</option><option value="threads">Threads</option><option value="reddit">Reddit</option><option value="instagram">Instagram</option></select></label>
       <p id="social-connection-note" class="social-connection-note"></p>
       <label><span id="social-feed-label">授权数据源地址（可选）</span><input id="social-feed-url" type="url" placeholder="https://" autocomplete="off"></label>
       <label><span>授权令牌</span><input id="social-token" type="password" autocomplete="new-password" placeholder="留空保留现有令牌"></label>
@@ -1174,7 +1234,7 @@
   <dialog id="social-import-dialog" class="modal">
     <form id="social-import-form">
       <div class="modal-header"><h2>导入公开帖子</h2><button class="icon-button close-dialog" type="button" title="关闭">×</button></div>
-      <label><span>平台</span><select name="platform"><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option><option value="x">X</option><option value="threads">Threads</option></select></label>
+      <label><span>平台</span><select name="platform"><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option><option value="x">X</option><option value="threads">Threads</option><option value="reddit">Reddit</option><option value="instagram">Instagram</option></select></label>
       <label><span>原帖链接</span><input name="url" type="url" required></label>
       <label><span>发布时间（本地时间）</span><input name="published_at" type="datetime-local" required></label>
       <label><span>公开作者名称（选填）</span><input name="author" maxlength="200"></label>
@@ -1519,9 +1579,44 @@
     </form>
   </dialog>
 
+  <dialog id="market-mood-dialog" class="modal" aria-labelledby="market-mood-title">
+    <article>
+      <header class="modal-header"><h2 id="market-mood-title">综合市场情绪</h2><button id="market-mood-close" class="icon-button" aria-label="关闭">×</button></header>
+      <p id="market-mood-summary"></p>
+      <section id="daily-sentiment" aria-label="网页日频情绪"></section>
+      <div id="market-mood-components"></div>
+      <details><summary>计算方法</summary><p id="market-mood-method"></p></details>
+      <button type="button" class="secondary-button" data-sentimentrader-daily>日频曲线 · SentimenTrader</button>
+    </article>
+  </dialog>
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
+  <dialog id="st-data-dialog" class="modal" aria-labelledby="st-data-title">
+    <article>
+      <header class="modal-header"><div><h2 id="st-data-title">中期资金情绪</h2><p class="st-note">SentimenTrader · 按原始周期更新</p></div><button type="button" class="icon-button" id="st-data-close" aria-label="关闭中期资金情绪">×</button></header>
+      <div class="st-toolbar"><p id="st-data-status" role="status">正在读取配置…</p><button type="button" class="secondary-button" id="st-data-refresh">同步数据</button></div>
+      <div id="st-data-results"></div>
+      <p class="st-note" id="st-data-method">该数据用于独立观察，尚未纳入综合情绪评分。</p>
+      <details id="st-config"><summary>数据源配置</summary>
+        <p class="st-note">填写官方 Data API 邮箱和密码，与 AI Key 无关。只对当前账号生效。多人共享及报告分发须有对应数据授权。</p>
+        <div class="st-credentials">
+          <label>Data API 邮箱<input id="st-email" type="email" autocomplete="off" maxlength="254" placeholder="数据订阅账号"></label>
+          <label>Data API 密码<input id="st-password" type="password" autocomplete="new-password" maxlength="4096" placeholder="未配置" spellcheck="false"></label>
+        </div>
+        <div class="st-toolbar"><label class="st-enable"><input type="checkbox" id="st-enabled">启用所选指标同步</label><div class="st-actions"><button type="button" class="secondary-button" id="st-save">保存账号</button><button type="button" class="text-button danger-button" id="st-clear">清除账号</button></div></div>
+        <div class="st-toolbar"><span id="st-catalog-status">未读取订阅目录</span><button type="button" class="secondary-button" id="st-catalog">读取订阅目录</button></div>
+        <label>查找已授权指标<input type="search" id="st-filter" placeholder="Smart Money、Optix、Trend、50…"></label>
+        <div id="st-catalog-list"></div>
+        <div class="st-toolbar"><span id="st-selected-count">已选 0 项</span><button type="button" class="primary-button" id="st-selection-save">保存指标选择</button></div>
+        <p id="st-config-status" class="st-note" role="status"></p>
+      </details>
+      <details><summary>建议接入的指标范围</summary><ul id="st-recommended"></ul><p class="st-note">目录与覆盖范围以实际订阅为准；个股和 ETF 指标需要对应标的的数据权限。没有数据时不生成替代分数。</p></details>
+    </article>
+  </dialog>
+  <link rel="stylesheet" href="/sentimentrader.css">
   <script src="/startup_memory.js"></script>
   <script src="/app.js"></script>
+  <script src="/market_mood.js"></script>
+  <script src="/sentimentrader.js"></script>
   <script src="/movement_investigation.js"></script>
   <script src="/watchlist.js"></script>
   <script src="/chart_tools.js"></script>

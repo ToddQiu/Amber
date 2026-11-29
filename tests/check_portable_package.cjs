@@ -78,7 +78,7 @@ async function close(app,url){
     assert.equal(await page.evaluate(()=>typeof require),'undefined');
     assert.deepEqual(await page.evaluate(()=>state.dashboard.portfolio.positions),[]);
     assert.equal(await page.locator('#overview-compass').isVisible(),true);
-    assert.ok(await page.locator('.brand-mark').evaluate(image=>image.complete&&image.naturalWidth>0));
+    assert.ok(await page.getByRole('img',{name:'STock',exact:true}).isVisible());
     report.checks.push('fresh packaged app boots without Python/Node on PATH','empty holdings','compass and logo render','loopback port avoids original service');
     const api=async(route,payload)=>page.evaluate(async({route,payload})=>{
       const response=await fetch(route,payload===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});

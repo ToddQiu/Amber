@@ -1,0 +1,13 @@
+<view class="surface">
+  <text class="page-title">{{title}}</text><view wx:if="{{error}}" class="notice" role="alert">{{error}}</view>
+  <view wx:if="{{error}}" class="controls"><button class="secondary" bindtap="retry">重新读取</button><button class="secondary" bindtap="back">返回列表</button></view>
+  <view class="controls"><button wx:if="{{canEdit}}" class="primary" bindtap="edit">{{private?'编辑 / 复盘':'编辑'}}</button><button wx:if="{{canResearch}}" class="primary" bindtap="createResearch">建立研究</button><button wx:if="{{canRelatedResearch}}" class="secondary" bindtap="relatedResearch">相关研究</button><button wx:if="{{canChart}}" class="secondary" bindtap="chart">查看行情图</button><button wx:if="{{canExport}}" class="icon" bindtap="exportRecord" aria-label="导出完整个人记录"><image src="/static/download-selected.png"/></button></view>
+  <view wx:for="{{sections}}" wx:key="label"><text class="section-title block">{{item.label}}</text><text class="body" selectable="true">{{item.value}}</text></view>
+  <view wx:for="{{scenarios}}" wx:key="label"><text class="section-title block">{{item.label}}情景 · 推断</text><text class="body">{{item.thesis||'未填写'}}</text><text class="meta">成立：{{item.conditions||'未填写'}}</text><text class="meta">失效：{{item.invalidation||'未填写'}}</text></view>
+  <text wx:if="{{sources.length}}" class="section-title block">来源与证据</text><view wx:for="{{sources}}" wx:key="url"><text class="body">{{item.title}}</text><text class="meta">{{item.time}}</text><text class="body" selectable="true">{{item.excerpt}}</text><button class="secondary" data-index="{{index}}" bindtap="source">复制原文链接</button></view>
+  <text wx:if="{{versions.length}}" class="section-title block">保存版本</text><button wx:for="{{versions}}" wx:key="id" class="list-item" data-id="{{item.id}}" bindtap="version">{{item.label}}</button>
+  <text wx:if="{{analyses.length}}" class="section-title block">原始分析记录</text><button wx:for="{{analyses}}" wx:key="id" class="list-item" data-id="{{item.id}}" bindtap="analysis">{{item.label}}</button>
+  <text wx:if="{{newsAnalyses.length}}" class="section-title block">按标的归属 · 本地规则</text><button wx:for="{{newsAnalyses}}" wx:key="id" class="list-item" data-id="{{item.id}}" bindtap="newsAnalysis">{{item.label}}</button>
+  <text wx:if="{{relatedNews.length}}" class="section-title block">关联新闻</text><button wx:for="{{relatedNews}}" wx:key="id" class="list-item" data-id="{{item.id}}" bindtap="news"><text class="row-title">{{item.title}}</text><text class="meta">{{item.time}} · {{item.stanceLabel}}</text></button>
+  <text class="meta notice-copy">事实与推断分开；未校准信号不是上涨概率，不自动生成交易指令。</text>
+</view>

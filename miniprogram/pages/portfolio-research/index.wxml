@@ -1,0 +1,129 @@
+<view class="surface">
+  <text class="page-title">组合与事件研究</text>
+  <button class="secondary" bindtap="backtest">回测系统</button>
+  <text class="meta block">{{portfolioName}}</text>
+  <view wx:if="{{error}}" class="notice" role="alert">{{error}}</view>
+  <view class="controls"><button class="secondary" bindtap="account">账户与风险规则</button><button class="secondary" bindtap="exportData">导出研究</button></view>
+  <view class="research-tabs" role="tablist"><button wx:for="{{tabs}}" wx:key="*this" class="research-tab {{tab===index?'selected':''}}" data-tab="{{index}}" bindtap="selectTab" aria-role="tab" aria-selected="{{tab===index}}">{{item}}</button></view>
+  <view wx:if="{{tab===0}}">
+    <view class="research-stats"><view wx:for="{{summary}}" wx:key="label"><text class="meta">{{item.label}}{{index===0?' / '+baseCurrency:''}}</text><text class="value">{{item.value}}</text></view></view>
+    <view class="controls"><picker range="{{bases}}" value="{{basisIndex}}" data-key="basisIndex" bindchange="riskChoice"><view class="picker">{{bases[basisIndex]}}</view></picker><picker range="{{windows}}" value="{{windowIndex}}" data-key="windowIndex" bindchange="riskChoice"><view class="picker">{{windows[windowIndex]}}</view></picker></view>
+    <text class="meta block">{{portfolioNote}}</text><text class="meta block">{{coverage}}</text><view wx:for="{{alerts}}" wx:key="*this" class="notice">{{item}}</view>
+    <text class="meta block">{{fxNote}}</text>
+    <view class="research-band"><text class="section-title">组合诊断全文</text><view wx:for="{{report}}" wx:key="title" class="research-row"><text class="row-title">{{item.title}}</text><text class="body">依据：{{item.fact}}</text><text class="body">解释：{{item.meaning}}</text><text class="body">检查重点：{{item.action}}</text></view></view>
+    <view class="research-band"><text class="section-title">持仓关联研究</text><button wx:for="{{holdingResearch}}" wx:key="target" class="secondary" data-target="{{item.target}}" bindtap="openResearch">{{item.name}} · 同行与财报</button><text wx:if="{{!holdingResearch.length}}" class="meta">添加持仓后可按公司展开研究。</text></view>
+    <view class="research-band"><text class="section-title">前五大持仓</text><view class="research-row" wx:for="{{largest}}" wx:key="symbol"><text class="row-title">{{item.name||item.symbol}}</text><text class="body">{{item.valueText}} {{baseCurrency}} · {{item.weightText}}%</text></view></view>
+    <view wx:for="{{allocations}}" wx:key="label" class="research-band"><text class="section-title">{{item.label}}分布</text><text wx:for="{{item.rows}}" wx:for-item="row" wx:key="name" class="body">{{row.name}} · {{row.weight}}%</text></view>
+    <view class="research-band"><text class="section-title">行业与基金投资方向</text><view wx:for="{{classifications}}" wx:key="target" class="research-row"><text class="row-title">{{item.name}} · {{item.type}}</text><text class="body">{{item.description}}</text><text class="meta">{{item.as_of||'资料时间未取得'}} · {{item.note}}</text><button wx:if="{{item.source_url}}" class="secondary" data-url="{{item.source_url}}" bindtap="source">{{item.source||'资料来源'}}</button></view></view>
+    <view class="research-band"><text class="section-title">收益率相关性</text><view wx:for="{{correlations}}" wx:key="index" class="research-row"><text class="body">{{item.a}} / {{item.b}}：{{item.value}}</text><text class="meta">{{item.samples}} 个对齐区间 · {{item.reason||'来源复权序列'}}</text></view><text class="meta">60日窗口至少20个、120日窗口至少40个对齐区间。缺复权不填数值，跨市场并非同时刻价格，历史相关性不保证未来。</text></view>
+    <view class="research-band"><text class="section-title">ETF 与直接持仓重叠</text><text wx:for="{{exposures}}" wx:key="target" class="body">{{item.name}} · {{item.valueText}} {{baseCurrency}} / {{item.weightText}}% · {{item.originsText}}</text><text wx:for="{{exposurePairs}}" wx:key="index" class="body">{{item.a}} / {{item.b}} · 共同股票 {{item.count}} 只 / 权重重叠 {{item.weightText}}%</text><text wx:if="{{!exposures.length}}" class="meta">已取得的底仓中未发现重叠；未覆盖部分不代表没有重叠。</text><text class="meta">{{exposureNote}}</text><text class="meta">行业分布为外层证券分类，不冒充底层行业穿透。</text></view>
+  </view>
+  <view wx:if="{{tab===1}}">
+    <view class="research-band"><text class="section-title">过去7日 / 未来14日</text><input class="input" value="{{target}}" data-key="target" bindinput="input" placeholder="市场:代码，例如 US:AAPL" aria-label="研究标的"/><button class="primary" bindtap="refresh" loading="{{loading}}" disabled="{{loading}}">更新研究数据</button><text class="meta">{{loading?progress:observed}}</text><text class="meta">{{sourcesNote}}</text><text class="body">7日变化 {{return7}}% · 量比 {{volumeRatio}}</text><text class="body">基准 {{baseline}} · {{baseReturn}}% / 差值 {{excess7}} 个百分点</text><text class="meta">{{study.past.source}} · {{study.past.to||'缺少日线'}} · {{study.past.basis}}</text><text class="meta">仅日期与复权口径一致才比较基准，不是风险调整后收益。</text>
+      <text class="meta">{{study.window}}</text>
+      <button class="secondary" bindtap="toggleEventPath">{{showEventPath?'收起价格路径':'价格路径与计算口径'}}</button>
+      <block wx:if="{{showEventPath}}"><view wx:for="{{pricePath}}" wx:key="date" class="research-row"><text class="row-title">{{item.date}} · 收盘 {{item.close}}</text><text class="body">单日 {{item.change}}% · 累计 {{item.cumulative}}% · 基准累计 {{item.benchmark}}%</text></view><text class="meta">{{study.method}}</text></block>
+      <text class="meta">价格窗口内 {{study.relatedCount}} 条公司相关样本；公司泛新闻不等于事件证据。</text>
+      <view wx:for="{{eventLinks}}" wx:key="key" class="research-row">
+        <text class="row-title">{{item.event.title}}</text><text class="body">{{item.event.date}} · {{item.days===0?'今天':item.days+'日后'}} · {{item.status}}</text>
+        <text class="meta">来源快照 {{item.event.data_as_of || item.event.observed_at}}</text>
+        <text class="body">事实：{{item.facts}}</text><text class="body">解释（待验证）：{{item.interpretation}}</text><text class="body">预期基准：{{item.expected}}</text>
+        <text class="meta">{{item.chronology}} {{item.receipt}}</text>
+        <button class="secondary" data-key="{{item.key}}" bindtap="toggleEvent">{{expandedEvent===item.key?'收起证据':'事件证据与缺项'}} · {{item.evidenceCount}}</button>
+        <block wx:if="{{expandedEvent===item.key}}"><view wx:for="{{item.evidence}}" wx:for-item="proof" wx:key="url"><text class="body">{{proof.title}}</text><text class="meta">公开 {{proof.published_at}} · {{proof.timing}}</text><text class="meta">采到 {{proof.observed_at || proof.collected_at}} · {{proof.receipt}}</text><button class="secondary" data-url="{{proof.source_url}}" bindtap="source">证据链接</button></view><text wx:for="{{item.gaps}}" wx:for-item="gap" wx:key="*this" class="meta">待补：{{gap}}</text><text class="body">成立：{{item.confirmation}}</text><text class="body">失效：{{item.invalidation}}</text></block>
+        <view wx:for="{{item.sources}}" wx:for-item="sourceItem" wx:key="source_url"><text class="meta">{{sourceItem.source || '日程来源'}} · {{sourceItem.data_as_of || sourceItem.observed_at}}</text><button class="secondary" data-url="{{sourceItem.source_url}}" bindtap="source">事件原文链接</button></view>
+        <button class="secondary" data-key="{{item.key}}" bindtap="eventDraft" disabled="{{!item.canDraft}}">将此事件带入研究草稿</button>
+      </view><text wx:if="{{!eventLinks.length}}" class="meta">未取得未来14日事件，不代表没有事件。可更新或导入带日期和来源的公告。</text><text class="meta">{{study.risk}}</text>
+    </view>
+    <view class="research-band" aria-label="自动一致预期与反推">
+      <text class="section-title">自动一致预期与反推</text>
+      <text class="meta">{{consensus.source}} · 采集 {{consensus.observed_at || '未取得'}} · 来源更新日 {{consensus.sourceAsOf}}</text>
+      <text class="meta">{{consensus.unitNote}} 采集时间不是分析师更新时间；样本数不等于独立分析师人数。</text>
+      <view wx:for="{{consensus.rows}}" wx:key="period" class="research-row">
+        <text class="row-title">{{item.label}}</text><text class="body">EPS均值 {{item.epsText}} · 低 {{item.lowText}} / 高 {{item.highText}}</text>
+        <text class="meta">预期样本 {{item.sampleText}} 份 · 近4周上调 / 下调次数 {{item.revisions}}</text>
+        <text wx:if="{{!item.rangeValid}}" class="meta">高低区间不完整或无效。</text>
+      </view>
+      <block wx:if="{{consensus.rows.length}}">
+        <text class="meta">预测财年</text><picker range="{{consensus.rows}}" range-key="label" value="{{consensusIndex}}" bindchange="consensusYear"><view class="input">{{consensus.selected.label || '选择财年'}}</view></picker>
+        <label class="body"><switch checked="{{consensusConfirmed}}" bindchange="consensusUnit" aria-label="确认预测币种与股份口径"/>已核对预测EPS与报价 {{outlook.currency || '币种未知'}} 的币种、每股/每ADS口径一致</label>
+        <button class="secondary" data-url="{{consensus.source_url}}" bindtap="source">预期原文链接</button>
+      </block>
+      <text class="body">{{consensus.reason}}</text>
+      <text class="body">预期分歧宽度 {{consensus.dispersionText}}% · 当下隐含预测PE {{consensus.forwardText}} 倍</text>
+      <text class="meta">分歧宽度=(最高EPS−最低EPS)/|均值|；高低值不是置信区间，修订次数不是概率。</text>
+      <view wx:for="{{consensus.grid}}" wx:key="multiple" class="research-row">
+        <text class="row-title">独立假设PE {{item.multiple}} 倍</text>
+        <text class="body">当前价要求EPS {{item.requiredText}} · 相对一致预期差 {{item.gapText}}%</text>
+        <text class="body">均值EPS对应估值 {{item.valueText}} {{outlook.currency}} · 低 / 高 {{item.rangeText}}</text>
+      </view>
+      <block wx:if="{{consensus.grid.length}}"><text class="meta">固定PE是敏感性情景，不是合理估值结论。正预期差表示所需盈利高于一致预期，不能据此断定涨跌或已充分定价。</text><view class="controls"><button class="secondary" bindtap="consensusAssumption">带入手动情景</button><button class="secondary" bindtap="consensusDraft">带入判断草稿</button></view></block>
+    </view>
+    <view class="research-band" aria-label="股息与派息">
+      <text class="section-title">股息与派息</text>
+      <text class="body">股息率看相对股价的股息收益；派息率看盈利分配比例。派息率不计入越高越好的评分，缺失不视为0，也不由股息率与PE反推。</text>
+      <view wx:for="{{dividendTerms}}" wx:key="term"><text class="meta">{{item.term}}：{{item.meaning}}</text></view>
+      <text class="meta">两种比率的特别股息、期间及股份类别口径可能不同，不能直接混算；未取得派息日或到账记录，不表示已到账。</text>
+      <view wx:for="{{dividends}}" wx:key="target" class="research-row">
+        <text class="row-title">{{item.name}} · {{item.target}}</text>
+        <text class="body">股息率 / 股价口径：{{item.yieldInfo.text}}</text><text class="meta">{{item.yieldInfo.basis}}</text>
+        <text class="body">派息率 / 盈利口径：{{item.payout.text}}</text><text class="meta">{{item.payout.basis}}</text>
+        <text wx:if="{{item.note}}" class="body">{{item.note}}</text>
+        <button class="secondary" data-url="{{item.source_url}}" bindtap="source">原文链接</button>
+      </view>
+      <text wx:if="{{!dividends.length}}" class="meta">尚未取得研究标的的股息资料。</text>
+    </view>
+    <view class="research-band" aria-label="同行算法排名">
+      <text class="section-title">同行研究评分 · {{peerEngine.version}}</text>
+      <text class="body">{{peerEngine.profile.name}} · {{peerEngine.note}}</text>
+      <text class="meta">{{peerEngine.profile.note}}</text>
+      <text class="body">{{peerEngine.stability}}</text><text class="meta">{{peerEngine.method}}</text>
+      <view wx:for="{{peerEngine.candidates}}" wx:key="target" class="research-row">
+        <text class="row-title">{{item.rank || '未排序'}} · {{item.name}}</text><text class="meta">{{item.target}}</text>
+        <text class="body">相对研究分 {{item.scoreText}} · 当前标的基准50</text>
+        <text class="body">证据覆盖 {{item.coverage}}% · 同组共同权重 {{peerEngine.commonCoverage}}%</text>
+        <text class="meta">资料缺口区间 {{item.intervalText}} · {{item.reason}}</text>
+        <text wx:if="{{item.drivers}}" class="body">{{item.drivers}}</text>
+        <button class="secondary" data-target="{{item.target}}" bindtap="togglePeer">{{expandedPeer === item.target ? '收起评分明细' : '评分明细'}}</button>
+        <block wx:if="{{expandedPeer === item.target}}"><view wx:for="{{item.evidence}}" wx:for-item="evidence" wx:key="metric">
+          <text class="body">{{evidence.label}} · 权重{{evidence.weight}}% · {{evidence.contributionText}}</text>
+          <text class="meta">候选 / 当前：{{evidence.valueText}} · 尺度下限{{evidence.floor}} · {{evidence.reason}}{{evidence.used ? '' : evidence.valid ? '；未进入共同评分指标' : ''}}</text>
+        </view></block>
+        <button class="secondary" data-url="{{item.source_url}}" bindtap="source">原文链接</button>
+        <button class="secondary" data-target="{{item.target}}" bindtap="openResearch">研究 {{item.name}}</button>
+      </view>
+      <text class="meta">{{peerEngine.formula}}</text><text class="meta">{{peerEngine.weightText}}</text>
+      <text class="meta">{{peerEngine.universe}} · 至少60%权重、3个维度且有估值和经营质量才排序。市值不直接加分，组合适配单列。规则尚未经过收益有效性校准。</text>
+      <text class="meta">资料缺口区间不是统计置信区间。数据检查时间 {{peerEngine.asOf}}</text>
+      <view wx:for="{{peerEngine.excluded}}" wx:key="target"><text class="meta">未纳入 {{item.name || item.target}}：{{item.reason}}</text></view>
+    </view>
+    <view class="research-band"><text class="section-title">同行比较 · {{peerProfile.name}}</text><text class="meta">{{peerProfile.note}}</text><view wx:for="{{peers}}" wx:key="target" class="research-row"><text class="row-title">{{item.name}} · {{item.target}}</text><view wx:for="{{item.metrics}}" wx:for-item="metric" wx:key="key"><text class="body">{{metric.label}}：{{metric.value}}</text><text class="meta">{{metric.basis}} · {{metric.asOf}} · {{metric.period}}</text></view><text class="meta">{{item.comparisons}}</text><button class="secondary" data-url="{{item.source_url}}" bindtap="source">原文链接</button></view><text wx:if="{{!peers.length}}" class="meta">未取得同行可比资料。</text><text class="meta">快照日期不等于财报报告期；缺项保留，不自动推荐买入。</text></view>
+    <view class="research-band"><text class="section-title">关联分析 · 为什么值得比较</text><view wx:for="{{candidates}}" wx:key="target" class="research-row"><text class="row-title">{{item.name}} · {{item.status}}</text><text class="body">{{item.conclusion}}</text><text class="meta">相对优势</text><text wx:for="{{item.advantages}}" wx:for-item="reason" wx:key="*this" class="body">{{reason}}</text><text wx:if="{{!item.advantages.length}}" class="body">暂无同口径优势证据。</text><text class="meta">反向证据</text><text wx:for="{{item.tradeoffs}}" wx:for-item="reason" wx:key="*this" class="body">{{reason}}</text><text wx:if="{{!item.tradeoffs.length}}" class="body">当前样本未发现，不代表不存在。</text><text wx:for="{{item.context}}" wx:for-item="reason" wx:key="*this" class="body">{{reason}}</text><text class="meta">待补资料</text><text wx:for="{{item.unknown}}" wx:for-item="reason" wx:key="*this" class="meta">{{reason}}</text><text class="body">组合影响：{{item.impact}}</text><text class="body">还要验证：{{item.checks}}</text><text class="meta">{{item.note}}</text><button class="secondary" data-url="{{item.source_url}}" bindtap="source">原文链接</button><button class="secondary" data-target="{{item.target}}" bindtap="openResearch">研究 {{item.name}}</button></view><text wx:if="{{!candidates.length}}" class="meta">尚无同市场、同细分行业可比资料，更新后按实际证据生成。</text></view>
+    <view class="research-band"><text class="section-title">未来90日财报与盈利预期</text><view wx:for="{{outlook.events}}" wx:key="index" class="research-row"><text class="row-title">{{item.date}} · {{item.title}}</text><text class="meta">{{item.statusText}} · 数据时间 {{item.asOf}}</text><text class="body">{{item.forecastText}}</text><button class="secondary" data-url="{{item.source_url}}" bindtap="source">原文链接</button></view><text wx:if="{{!outlook.events.length}}" class="meta">未取得未来90日带来源的财报日期，不能推测一个发布日期。</text><text class="meta">{{outlook.note}}</text></view>
+    <view class="research-band"><text class="section-title">从价格反推盈利要求</text><text class="body">参考未复权收盘 {{priceText}} {{outlook.currency}}</text><text class="meta">{{outlook.priceDate}} · {{outlook.priceSource}}</text><text class="meta">全年盈利期间</text><input class="input" value="{{valuation_period}}" data-key="period" bindinput="valuationInput" maxlength="80" aria-label="全年盈利期间"/><text class="meta">年度EPS假设（{{outlook.currency}}/股）</text><input class="input" type="digit" value="{{valuation_annual_eps}}" data-key="annual_eps" bindinput="valuationInput" aria-label="年度EPS假设"/><text class="meta">估值PE假设（倍）</text><input class="input" type="digit" value="{{valuation_multiple}}" data-key="multiple" bindinput="valuationInput" aria-label="估值PE假设"/><text class="meta">假设依据 / 公开来源</text><textarea class="input" value="{{valuation_basis}}" data-key="basis" bindinput="valuationInput" maxlength="500" aria-label="假设依据"/><text class="meta">手动研究假设，不是分析师一致预期；单季EPS不能直接乘四，亏损公司不适用正PE模型。</text><button class="secondary" bindtap="calculateValuation">计算反推与敏感性</button><text wx:if="{{valuationError}}" class="notice">{{valuationError}}</text><text class="body">{{valuationNote}}</text><view wx:for="{{valuationRows}}" wx:key="index" class="research-row"><text class="body">EPS {{item.eps}} / PE {{item.multiple}}倍</text><text class="body">条件估值 {{item.value}} {{outlook.currency}} / 相对参考价 {{item.change}}%</text></view><text wx:if="{{valuationNote}}" class="meta">EPS扰动90% / 100% / 110%，PE扰动80% / 100% / 120%；不是预测区间，不含股息、费用、汇率，也不是唯一的市场真实预期。</text><button wx:if="{{valuationNote}}" class="secondary" bindtap="useValuation">带入判断草稿</button></view>
+    <view class="controls"><button class="secondary" bindtap="importData">导入事件 / 平台样本</button><button class="secondary" bindtap="template">资料格式</button></view>
+  </view>
+  <view wx:if="{{tab===2}}">
+    <view class="research-band"><text class="section-title">热度样本覆盖</text><text wx:for="{{heatSamplesByPlatform}}" wx:key="platform" class="body">{{item.platform}} · {{item.date}} · 提及 {{item.count}} / 样本 {{item.total}} · {{item.quality}}</text><text wx:if="{{!heatSamplesByPlatform.length}}" class="meta">尚未取得可用平台样本，小红书等未接通时不填零。</text><text class="meta">手机直连版仅在前台采集，退出后不持续采样；连续日历史与覆盖需实际积累，不由刷新次数生成。</text><text class="body">{{propagationControl}}</text></view>
+    <view class="research-band"><text class="section-title">信息传播检验</text><text class="meta">领先平台</text><input class="input" value="{{from}}" data-key="from" bindinput="input" aria-label="领先平台"/><text class="meta">后续平台</text><input class="input" value="{{to}}" data-key="to" bindinput="input" aria-label="后续平台"/><button class="secondary" bindtap="render">检验滞后</button><text class="row-title">{{lagStatus}}</text><text class="body">{{lagBest}}</text><text wx:for="{{lagRows}}" wx:key="lag" class="body">滞后{{item.lag}}日：前段 {{item.trainValue}}（{{item.train}}条）；后段 {{item.testValue}}（{{item.test}}条）</text><text class="meta">{{lagNote}}</text><text class="meta">已采集样本不是全平台热度；没有采到不等于无人讨论。</text></view>
+    <view class="research-band"><text class="section-title">热度与随后价格</text><text wx:for="{{priceLags}}" wx:key="lag" class="body">{{item.lag}}日：前段 {{item.trainValue}}（{{item.train}}条）；后段 {{item.testValue}}（{{item.test}}条）</text><text class="meta">只使用首次采样之后的价格；事后导入不伪装成当时可交易信号，相关性不等于因果。</text></view>
+    <view class="research-band"><text class="section-title">热度算法 · 费用后留出对照</text><text class="meta">单边手续费 bps</text><input class="input" type="digit" value="{{heatFee === undefined ? '5' : heatFee}}" data-key="heatFee" bindinput="heatInput" aria-label="热度回测单边手续费"/><text class="meta">单边滑点 bps</text><input class="input" type="digit" value="{{heatSlip === undefined ? '5' : heatSlip}}" data-key="heatSlip" bindinput="heatInput" aria-label="热度回测单边滑点"/><text class="meta">卖出税费 bps</text><input class="input" type="digit" value="{{heatTax === undefined ? '0' : heatTax}}" data-key="heatTax" bindinput="heatInput" aria-label="热度回测卖出税费"/><button class="secondary" bindtap="heatBacktest">运行新旧对照</button><text class="body">{{heatStatus}} · 当前有效 {{heatSamples}} 日</text><text class="meta">{{heatNote}}</text><view wx:for="{{heatRows}}" wx:key="version" class="research-row"><text class="row-title">{{item.version}}</text><text class="body">费用后 {{item.net}}% · 回撤 {{item.drawdown}}%</text><text class="body">标的持有 {{item.benchmark}}% · 已平仓 {{item.trades}} 笔</text></view><button class="secondary" bindtap="saveHeat" disabled="{{!heatRows.length}}">保存到回测库</button><text class="meta">{{heatSaved}}</text><button class="secondary" bindtap="backtest">打开回测系统</button></view>
+  </view>
+  <view wx:if="{{tab===3}}">
+    <view class="research-band"><text class="section-title">冻结14日判断</text><text class="meta">{{parent_id?'修订版本，原记录保留':'独立判断'}} · {{target}}</text>
+      <text wx:if="{{event_key}}" class="meta">已关联具体事件，冻结时仅保存该事件及原始证据。</text>
+      <text class="meta">作者署名（不是登录认证）</text><input class="input" value="{{author}}" data-key="author" bindinput="input" maxlength="60" aria-label="作者署名"/>
+      <text class="meta">比较基准</text><input class="input" value="{{benchmark}}" data-key="benchmark" bindinput="input" maxlength="32" aria-label="比较基准"/>
+      <picker range="{{directions}}" value="{{directionIndex}}" bindchange="direction"><view class="picker">{{directions[directionIndex]}}</view></picker>
+      <text class="meta">判断依据</text><textarea class="input" value="{{note}}" data-key="note" bindinput="input" maxlength="4000" aria-label="判断依据"/>
+      <text class="meta">市场预期基准与来源</text><textarea class="input" value="{{expectation}}" data-key="expectation" bindinput="input" maxlength="2000" aria-label="市场预期基准与来源"/>
+      <text class="meta">成立条件</text><textarea class="input" value="{{confirmation}}" data-key="confirmation" bindinput="input" maxlength="2000" aria-label="成立条件"/>
+      <text class="meta">反证与失效条件</text><textarea class="input" value="{{invalidation}}" data-key="invalidation" bindinput="input" maxlength="2000" aria-label="反证与失效条件"/>
+      <view class="cost-grid"><view><text class="meta">单边手续费 bps</text><input class="input" value="{{fee}}" type="digit" data-key="fee" bindinput="input"/></view><view><text class="meta">单边滑点 bps</text><input class="input" value="{{slip}}" type="digit" data-key="slip" bindinput="input"/></view><view><text class="meta">往返税费合计 bps</text><input class="input" value="{{tax}}" type="digit" data-key="tax" bindinput="input"/></view><view><text class="meta">年化借券费 bps</text><input class="input" value="{{borrow}}" type="digit" data-key="borrow" bindinput="input"/></view></view>
+      <text class="meta">{{draftStatus}} 模拟参数，不代表真实成交。</text><button id="pr-native-freeze" class="primary" bindtap="freeze">冻结判断</button><button class="secondary" bindtap="newJudgment">新建独立判断</button>
+    </view>
+    <view class="research-band"><text class="section-title">费用后复盘</text><input class="input" value="{{filter}}" data-key="filter" bindinput="input" placeholder="筛选作者、标的或依据" aria-label="筛选记录"/><text class="body">{{backtestSummary}}</text><text class="meta">{{backtestNote}}</text>
+      <view wx:for="{{backtestRows}}" wx:key="index" class="research-row"><text class="row-title">{{item.target}} · {{item.author||'旧版未署名'}} · v{{item.version||1}}</text><text class="meta">{{item.created_at}} · {{item.statusLabel}}</text><text class="body">费用后 {{item.netText}}% / 最大不利 {{item.adverseText}}%</text><text class="body">标的减基准 {{item.excessText}} 个百分点</text><text class="meta">{{item.review||'待后续行情'}}；比较差值不代表做空策略超额收益。</text><view wx:for="{{item.eventFollowup}}" wx:for-item="tracking" wx:key="index"><text class="meta">日程跟踪：{{tracking.title}} · 冻结 {{tracking.frozenDate}} / 当前 {{tracking.currentDate || '未取得'}} · {{tracking.status}}</text></view><text class="body">依据：{{item.note}}</text><text class="body">预期基准：{{item.expectation||'旧版未单列'}}</text><text class="body">成立：{{item.confirmation||'旧版未单列'}}</text><text class="body">失效：{{item.invalidation||'旧版未单列'}}</text><text class="meta">单边手续费 {{item.fee_bps}} / 滑点 {{item.slippage_bps}} / 税费 {{item.tax_bps||0}} / 年化借券 {{item.borrow_bps||0}} bps</text><view wx:for="{{item.inputs.events}}" wx:for-item="event" wx:key="index"><text class="meta">{{event.date}} · {{event.title}}</text><button class="secondary" data-url="{{event.source_url}}" bindtap="source">冻结时原文</button></view><button wx:if="{{item.id}}" class="secondary" data-id="{{item.id}}" bindtap="revise">据此新建修订</button></view><text wx:if="{{!backtestRows.length}}" class="meta">暂无匹配记录。</text>
+    </view>
+  </view>
+</view>

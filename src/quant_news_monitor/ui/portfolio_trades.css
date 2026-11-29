@@ -56,6 +56,13 @@
 .portfolio-trade-manual-dialog { width: min(660px, calc(100vw - 32px)); }
 .portfolio-trade-manual-dialog > form { max-height: calc(100dvh - 48px); overflow-y: auto; }
 .portfolio-trades-dialog *, .portfolio-trade-manual-dialog * { font-family: var(--font-ui); font-synthesis: none; }
+.portfolio-ledger-inline { min-width: 0; font-family: var(--font-ui); }
+.portfolio-ledger-inline > article { display: grid; min-width: 0; gap: 16px; }
+.portfolio-ledger-inline h2 { font-size: 20px; margin: 0; }
+.portfolio-ledger-inline .trade-table-scroll { max-width: 100%; }
+.portfolio-ledger-inline .trade-table-scroll th { background: var(--surface-soft, #f5f7fa); white-space: nowrap; }
+.portfolio-ledger-inline .trade-table-scroll td { line-height: 1.6; }
+.trade-initial-row { background: var(--surface-soft, #f5f7fa); }
 
 .portfolio-balance-sections { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
 .portfolio-balance-sections h3 { margin: 0 0 8px; font-size: 14px; }

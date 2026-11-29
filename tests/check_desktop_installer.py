@@ -48,7 +48,9 @@ def check(setup: Path, node: Path, node_modules: Path):
             assert winreg.QueryValueEx(key, "InstallLocation")[0] == str(target)
         report["checks"].append("Windows uninstall registration points to this exact installation")
         env = {**os.environ, "NODE_PATH": str(node_modules)}
-        result = subprocess.run([str(node), str(ROOT / "tests/check_portable_package.cjs"), str(target)],
+        cloud = json.loads((target / 'build-info.json').read_text(encoding='utf-8')).get('mode') == 'cloud'
+        smoke_test = 'check_cloud_package.cjs' if cloud else 'check_portable_package.cjs'
+        result = subprocess.run([str(node), str(ROOT / "tests" / smoke_test), str(target)],
                                 capture_output=True, text=True, encoding="utf-8",
                                 env=env, creationflags=flags, timeout=600)
         if result.returncode:
@@ -56,11 +58,16 @@ def check(setup: Path, node: Path, node_modules: Path):
         smoke = json.loads(result.stdout)
         report["smoke"] = smoke
         profile = Path(smoke["profile"])
-        config = (profile / "config.json").read_bytes()
+        if cloud:
+            data_file = profile / 'user-preservation-check.txt'
+            data_file.write_text('Keep cloud profile data', encoding='utf-8')
+        else:
+            data_file = profile / 'config.json'
+        config = data_file.read_bytes()
         # Uninstall must leave both external user data and non-shipped local files untouched.
         marker = target / "user-file-not-in-package.txt"
         marker.write_text("Keep this file", encoding="utf-8")
-        report["checks"].append("Installed app passes isolated startup, AI, translation and persistence checks")
+        report["checks"].append("Installed cloud app passes isolated startup" if cloud else "Installed app passes isolated startup, AI, translation and persistence checks")
     finally:
         uninstaller = target / "Uninstall.exe"
         if uninstaller.is_file():
@@ -69,7 +76,7 @@ def check(setup: Path, node: Path, node_modules: Path):
     assert not (target / "STock.exe").exists()
     assert not any(exists(key) for key in KEYS)
     assert marker.read_text(encoding="utf-8") == "Keep this file"
-    assert (profile / "config.json").read_bytes() == config
+    assert data_file.read_bytes() == config
     report["checks"].append("Uninstall removes application and registration, preserving user data and unknown files")
     report["passed"] = True
     return report

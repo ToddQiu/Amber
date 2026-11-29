@@ -105,6 +105,8 @@ def clean_context(value):
 
 
 class Assistant:
+    hosted = False
+
     def __init__(self, project: Path, model=None):
         self.knowledge = Knowledge()
         home = Path(os.environ.get("STOCK_ASSISTANT_HOME", str(project / ".stock-assistant")))
@@ -116,7 +118,7 @@ class Assistant:
 
     def status(self):
         return {"installed": self.model.installed, "loaded": self.model.loaded,
-                "model": "Qwen2.5-1.5B-Instruct / Q4_K_M", "local_only": True,
+                "model": "账号模型" if self.hosted else "Qwen2.5-1.5B-Instruct / Q4_K_M", "local_only": not self.hosted,
                 "knowledge_version": self.knowledge.version, "documents": len(self.knowledge.rows),
                 "idle_seconds": 180, "busy": self._active is not None}
 
@@ -168,15 +170,15 @@ class Assistant:
             if not refs:
                 result["answer"] = "本地资料没有足够依据回答这个问题。我可以解释回测、收益与回撤、股息与派息率、ETF重叠及STock操作；不能查询最新行情或承诺投资收益。请具体写出术语或页面名称。"
             elif not self.model.installed:
-                result["notice"] = "本机模型未安装，以下为检索到的手册原文，不是AI生成。"
+                result["notice"] = "当前账号未启用模型，以下为手册原文。" if self.hosted else "本机模型未安装，以下为检索到的手册原文，不是AI生成。"
                 result["answer"] = refs[0]["text"]
             else:
                 result["answer"], result["truncated"] = evidence_answer(self.model, refs, question, context, job["cancel"])
-                result["mode"] = "local_model"
+                result["mode"] = "account_model" if self.hosted else "local_model"
                 result["notice"] = "模型选择并组织手册原句；数值直接引用回测结果，不让模型估算。资料选择仍可能不完整，请核对原文。"
         except Exception:
             result["answer"] = refs[0]["text"] if refs else "暂无可用资料。"
-            result["notice"] = "本地模型启动或生成未完成，已退回手册原文。可重新提问；没有调用外部服务。"
+            result["notice"] = "账号模型未能完成回答，已显示手册原文。" if self.hosted else "本地模型启动或生成未完成，已退回手册原文。可重新提问；没有调用外部服务。"
         finally:
             with self._lock:
                 if job["cancel"].is_set():

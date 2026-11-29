@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from itertools import zip_longest
 from urllib.parse import urlencode
@@ -12,10 +12,11 @@ from zoneinfo import ZoneInfo
 
 from .briefing import INDEXES, MAX_NEWS, MAX_QUOTES, _iso, _time, focus_signals, relevant_targets, select_news
 from .briefing_editorial import build_sections, index_commentary
-from .briefing_front import lead_news, portfolio_moves, selected_books
+from .briefing_front import lead_news, morning_news_picks, portfolio_moves, selected_books
 from .briefing_market_detail import build_market_detail
-from .briefing_narrative import _evidence, build_narrative
+from .briefing_narrative import _evidence, build_narrative, market_revision_notes
 from .briefing_narrative_review import build_narrative_review, freeze_narrative_tracking
+from .briefing_us import REFERENCES, build_us_update, collect_us_inputs
 from .config import AnalysisConfig, analysis_config_from_raw
 from .market_sessions import MARKETS, CalendarUnavailable
 
@@ -34,7 +35,7 @@ def fetch_market_news(market, now):
     from .sources import _fetch_rss
     query, language, country, edition = QUERIES[market]
     url = "https://news.google.com/rss/search?" + urlencode({"q": query, "hl": language, "gl": country, "ceid": edition})
-    rows = _fetch_rss(url, "Google News RSS", 8, cache_seconds=60)
+    rows = _fetch_rss(url, "Google News RSS", 8, cache_seconds=1)
     output = []
     for row in rows[:60]:
         published = _time(row.get("published_at"))
@@ -45,9 +46,12 @@ def fetch_market_news(market, now):
                     continue
             except (TypeError, ValueError):
                 continue
+        if published > now:
+            continue
         output.append({"market": market, "symbol": "", "title": row.get("title"),
                        "news_summary": row.get("summary"), "source": row.get("source"), "url": row.get("url"),
-                       "published_at": _iso(published), "discovered_at": _iso(now), "event_key": row.get("url"),
+                       "published_at": _iso(published), "discovered_at": _iso(datetime.now(timezone.utc)),
+                       "public_at_source": True, "event_key": row.get("url"),
                        "event_type": "other", "evidence_status": "unverified", "market_background": True})
     return output
 
@@ -71,9 +75,14 @@ def tick_global(monitor):
         monitor._last_checked = _iso(now)
 
 
-def build_global(monitor, kind, day):
-    raw = monitor.config_store.read()
+def build_global(monitor, kind, day, cutoff, snapshot=None, sentiment=None):
+    raw = monitor.report_config()
     targets = relevant_targets(raw)
+    us_symbols = dict(REFERENCES)
+    us_symbols.update((row["symbol"], row["name"]) for row in targets if row["market"] == "US" and row["role"] == "holding"
+                      and row["symbol"] not in REFERENCES)
+    pool = ThreadPoolExecutor(max_workers=5, thread_name_prefix="briefing-collection")
+    us_inputs = pool.submit(collect_us_inputs, monitor, us_symbols)
     books = selected_books(raw)
     selected = {(position["market"], position["symbol"]) for book in books for position in book.get("positions", [])}
     try:
@@ -86,8 +95,7 @@ def build_global(monitor, kind, day):
     errors = list(context.get("errors") or [])
     collected, collection = [], []
     fetcher = monitor.market_news_fetcher or fetch_market_news
-    pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="briefing-market-news")
-    jobs = {pool.submit(fetcher, market, monitor.now()): market for market in ORDER}
+    jobs = {pool.submit(fetcher, market, cutoff): market for market in ORDER}
     try:
         for future in as_completed(jobs, timeout=25):
             market = jobs[future]
@@ -108,7 +116,6 @@ def build_global(monitor, kind, day):
         if not any(row["market"] == market for row in collection):
             collection.append({"name": f"{MARKETS[market]['name']}市场新闻", "market": market,
                                "status": "failed", "as_of": None, "note": "采集超时，本市场覆盖不足"})
-    cutoff = monitor.now()
     start = cutoff - timedelta(days=3)
     quote_jobs, target_jobs, sections, sessions = [], [], [], {}
     for market in ORDER:
@@ -127,28 +134,43 @@ def build_global(monitor, kind, day):
                            note="行情采用最近已完成交易日收盘；不同市场收盘时刻不同，不视为同步表现")
             start = min(start, last.close)
             quote_jobs.extend((dict(market=market, symbol=s, name=n, role="index"), last, prior) for s, n in ANCHORS[market])
+            if market == "US":
+                quote_jobs.extend((dict(market="US", symbol=s, name=n, role="etf_reference"), last, prior)
+                                  for s, n in REFERENCES.items() if not any(t["market"] == "US" and t["symbol"] == s for t in targets))
             target_jobs.extend((row, last, prior) for row in targets if row["market"] == market)
         except CalendarUnavailable as error:
             section["note"] = str(error)
             errors.append(f"{info['name']}交易日历不可用；未猜测交易日")
         sections.append(section)
-    inputs = [*(context.get("news") or []), *collected]
+    target_jobs.sort(key=lambda job: (job[0]["market"], job[0]["symbol"]) not in selected)
+    quotes = monitor._quotes((quote_jobs + target_jobs)[:MAX_QUOTES])
+    us_close = sessions["US"][0] if "US" in sessions else None
+    bases = {row["symbol"]: row["close"] for row in quotes if row["market"] == "US" and row.get("close")
+             and us_close and row["session_date"] == us_close.date.isoformat()}
+    us_update, us_partial = build_us_update(monitor.calendar, us_close, cutoff, us_symbols, bases, us_inputs.result())
+    releases = [dict(market="US", symbol=row["symbol"], title=row["title"], source=row["source"], url=row["url"],
+                     news_summary=row["detail"], published_at=row["as_of"], discovered_at=_iso(monitor.now()),
+                     public_at_source=True, event_key=row["url"], event_type="earnings") for row in us_update[1]["rows"]]
+    inputs = [*(context.get("news") or []), *collected, *releases]
     per_market, total = [], 0
     for market in ORDER:
-        rows, count = select_news(inputs, market, start, cutoff, targets)
+        rows, count = select_news(inputs, market, start, cutoff, targets, limit=None if kind == "morning" else MAX_NEWS)
         total += count
         background = [row for row in rows if not row.get("symbol")]
         companies = [row for row in rows if row.get("symbol")]
         per_market.append([row for pair in zip_longest(background, companies) for row in pair if row is not None])
     # A company-heavy watchlist must not crowd another market out of the report.
     balanced = [row for group in zip_longest(*per_market) for row in group if row is not None]
-    headlines = lead_news(balanced, cutoff)
-    # Keep the lead headlines in the evidence packet, even with a large watchlist.
-    news = [*headlines, *(row for row in balanced if row not in headlines)][:MAX_NEWS]
-    target_jobs.sort(key=lambda job: (job[0]["market"], job[0]["symbol"]) not in selected)
-    quotes = monitor._quotes((quote_jobs + target_jobs)[:MAX_QUOTES])
+    headlines, important = morning_news_picks(balanced, cutoff) if kind == "morning" else (lead_news(balanced, cutoff), [])
+    featured = [*headlines, *important]
+    # Reserve evidence references for both editorial lists before filling the archive.
+    release_urls = {row["url"] for row in releases}
+    priority = [*featured, *(row for row in balanced if row["url"] in release_urls and row not in featured)][:12]
+    news = [*priority, *(row for row in balanced if row not in priority)][:MAX_NEWS]
     for section in sections:
         market = section["market"]
+        if market == "US" and us_update[0].get("active_phase"):
+            section["phase"] = us_update[0]["active_phase"]
         section.update(news_count=sum(row["market"] == market for row in news),
                        quote_available=sum(row["market"] == market and row["status"] == "ready" for row in quotes))
     events = [row for row in context.get("events") or [] if row.get("market") in ORDER
@@ -159,12 +181,12 @@ def build_global(monitor, kind, day):
     limitations = ["跨市场收盘按各自交易日匹配；报道晚于某市场收盘时，只能作为后续催化，不能解释此前涨跌。",
                    "未接入完整市场广度、真实资金流和事前一致预期，不能据局部样本断言资金迁移或超预期。", *errors]
     if late:
-        limitations.append("更新版按实际生成时间冻结判断，验证从发布后的交易时段开始。")
+        limitations.append("本期按请求生成时刻截稿，验证从报告发布后开始。")
     report = {"title": "全球市场综合早报" if kind == "morning" else "全球市场综合晚报", "market": "GLOBAL", "markets": sections,
               "editorial_version": 2,
               "kind": kind, "session_date": day, "generated_at": _iso(monitor.now()), "scheduled_at": _iso(planned),
               "window": {"start": _iso(start), "end": _iso(cutoff), "timezone": "Asia/Shanghai"},
-              "is_preopen": False, "late": late, "summary": "四地市场综合研判", "quotes": quotes, "news": news,
+              "is_preopen": False, "late": late, "summary": "四地市场综合研判", "quotes": quotes, "news": news, "us_update": us_update,
               "focus": focus_signals(targets, news), "events": events, "earnings": context.get("earnings") or [],
               "review": {"status": "unavailable", "items": [], "note": "跨时区按各市场交易日复盘，不将不同收盘日合成单一方向命中率。"},
               "sources": collection + [{"name": "证券/指数收盘", "status": "ready" if available == len(quotes) else "partial",
@@ -173,6 +195,16 @@ def build_global(monitor, kind, day):
               "coverage": {"target_total": len(targets), "quote_total": len(quote_jobs)+len(target_jobs), "quote_available": available,
                            "news_total": total, "market_total": 4}}
     report["front_page"] = _front_page(report, headlines, portfolio_moves(books, context.get("portfolio_snapshot") or {}, quotes, cutoff))
+    if sentiment:
+        report["sentiment_snapshot"] = sentiment
+    if snapshot:
+        current = {q["symbol"]: q for q in us_update[0]["rows"] if q.get("at_cutoff")}
+        for row in snapshot["rows"]:
+            sample = current.get(row["symbol"]) if row["market"] == "US" else None
+            if sample and (not row["as_of"] or _time(sample["as_of"]) > _time(row["as_of"])):
+                row.update(price=sample["price"], status=sample["price_basis"], detail=sample["detail"],
+                           as_of=sample["as_of"], source=sample["source"], url=sample["url"])
+        report["cutoff_quotes"] = snapshot
     report["front_page"]["market_analysis"] = index_commentary(report["front_page"])
     if kind == "close":
         report["market_detail"] = build_market_detail(monitor, report, sessions)
@@ -187,25 +219,37 @@ def build_global(monitor, kind, day):
     from .briefing_skills import DEFAULTS
     report['analysis_skill'] = raw.get('briefing_skills', {}).get(kind) or DEFAULTS[kind]
     config = analysis_config_from_raw(raw, monitor.config_store.path)
-    try:
-        narrative = (monitor.narrative_builder or build_narrative)(copy.deepcopy(report), config)
-    except Exception:
-        narrative = build_narrative(copy.deepcopy(report), AnalysisConfig(mode="rules", model=config.model))
-        narrative["limitations"].append("综合推演未成功，保留本期事实；可更新本期重试。")
-    report.update(narrative=narrative, factual_summary=report["summary"], summary=narrative.get("overview") or report["summary"],
-                  generated_at=_iso(monitor.now()))
-    report["sections"] = build_sections(report, sessions)
     since = (date.fromisoformat(day) - timedelta(days=21)).isoformat()
     with monitor._db() as db:
         prior = [json.loads(row["payload"]) for row in db.execute(
             "SELECT payload FROM briefing_reports WHERE market='GLOBAL' AND session_date BETWEEN ? AND ? "
-            "AND status IN ('ready','partial') AND payload IS NOT NULL ORDER BY session_date, created_at, id", (since, day))]
+            "AND status IN ('ready','partial') AND payload IS NOT NULL ORDER BY session_date, created_at, revision, id", (since, day))]
+    eligible = [r for r in prior if (end := _time((r.get("window") or {}).get("end"))) and end <= cutoff
+                and (published := _time(r.get("generated_at"))) and published <= cutoff and "evidence" in (r.get("narrative") or {})]
+    previous = max(reversed(eligible), key=lambda r: (_time(r["window"]["end"]), _time(r["generated_at"])), default=None)
+    generation_input = copy.deepcopy(report)
+    updates = market_revision_notes(report, previous) if previous else {}
+    if updates:
+        generation_input["market_updates"] = updates
+    try:
+        narrative = (monitor.narrative_builder or build_narrative)(generation_input, config)
+    except Exception:
+        narrative = build_narrative(copy.deepcopy(report), AnalysisConfig(mode="rules", model=config.model))
+        narrative["limitations"].append("本期采用本地证据初判，可随新增行情或公告复核。")
+    for view in narrative.get("market_views", []):
+        if view["market"] in updates:
+            view["update"] = updates[view["market"]]
+    report.update(narrative=narrative, factual_summary=report["summary"], summary=narrative.get("overview") or report["summary"],
+                  generated_at=_iso(monitor.now()))
+    report["sections"] = build_sections(report, sessions, important)
     report["narrative_review"] = build_narrative_review(report, prior, calendar=monitor.calendar, chart_fetcher=monitor.chart_fetcher)
     report["generated_at"] = _iso(monitor.now())
     report["narrative_review"]["tracking"] = freeze_narrative_tracking(report, monitor.calendar)
+    report["sources"].append({"name": "美股分时行情与业绩公告", "status": "partial" if us_partial else "ready",
+                              "as_of": _iso(cutoff), "note": "各条行情和公告均附来源时间"})
     report["sources"].append({"name": "综合叙事研判", "status": "ready" if narrative.get("mode") == "model" else "partial",
-                              "as_of": report["generated_at"], "note": "模型基于四地同一份证据推演" if narrative.get("mode") == "model" else "模型未完成，有限证据归纳"})
-    status = "partial" if errors or any(s["status"] != "ready" for s in collection) or available != report["coverage"]["quote_total"] or any(not s["news_count"] for s in sections) or narrative.get("status") != "ready" else "ready"
+                              "as_of": report["generated_at"], "note": "模型基于四地同一份证据推演" if narrative.get("mode") == "model" else "按各市场已有行情与报道形成初步判断"})
+    status = "partial" if errors or us_partial or any(s["status"] != "ready" for s in collection) or available != report["coverage"]["quote_total"] or any(not s["news_count"] for s in sections) or narrative.get("status") != "ready" else "ready"
     return report, status
 
 
@@ -233,11 +277,11 @@ def _front_page(report, headlines, portfolio_rows):
     return {"events": events, "markets": markets, "portfolios": portfolio_rows}
 
 
-def run_global(monitor, report_id, kind, day):
+def run_global(monitor, report_id, kind, day, cutoff, snapshot=None, sentiment=None):
     try:
         with monitor._db() as db:
             db.execute("UPDATE briefing_reports SET status='running' WHERE id=?", (report_id,))
-        report, status = build_global(monitor, kind, day)
+        report, status = build_global(monitor, kind, day, cutoff, snapshot, sentiment)
         with monitor._db() as db:
             db.execute("UPDATE briefing_reports SET status=?,completed_at=?,error=NULL,payload=? WHERE id=?",
                        (status, report["generated_at"], json.dumps(report, ensure_ascii=False, allow_nan=False), report_id))

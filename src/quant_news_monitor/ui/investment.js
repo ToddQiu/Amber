@@ -128,7 +128,7 @@
     sortPlanRows();
   }
   const tradeNames={deposit:'入金',withdraw:'出金',initial:'期初持仓',buy:'买入',sell:'卖出',dividend:'分红'};
-  function renderTrades(p) {
+  function renderPlanTrades(p) {
     const book=C.ledger(p);
     root.innerHTML=toolbar()+`<h3>方案交易账本</h3><p class="investment-note">独立记录 ${esc(p.name)} 的成交，不自动修改“当前持仓”。首次使用先录入实际现金和期初持仓；期初价格是成本，不是实时价格。</p>
       <form data-form="trade"><div class="investment-fields">${field('交易日','date',today(),'date','required')}${field('账户','account','方案账户','text','required maxlength="80"')}
@@ -139,6 +139,13 @@
       ${table(['标的 / 账户','数量','平均成本','成本金额','参考市值','浮动盈亏'],book.positions.map(r=>{const price=reference(p,r),value=price.price==null?null:r.quantity*price.price;return `<tr><td>${esc(r.name)}<small>${esc(r.account)} · ${esc(price.source)} ${esc(price.date)}</small></td>${money(r.quantity)}${money(r.average_cost)}${money(r.cost_amount)}${money(value)}${money(value==null?null:value-r.cost_amount)}</tr>`;}))}
       ${table(['日期 / 账户','类型 / 标的','数量 × 价格','资金 / 费用','备注','操作'],p.trades.slice().reverse().map(r=>`<tr><td>${esc(r.date)}<small>${esc(r.account)}</small></td><td>${tradeNames[r.kind]}<small>${esc(r.target)}</small></td>${td(r.quantity==null?'--':num(r.quantity)+' × '+num(r.price))}${td(num(r.amount)+' / '+num(r.fee))}${td(r.note)}<td><button type="button" class="text-button" data-delete-trade="${esc(r.id)}">删除记录</button></td></tr>`))}
       ${!p.trades.length?'<p class="investment-empty">尚无实际流水。配置金额不会自动生成成交。</p>':''}`;
+  }
+  function renderTrades(p) {
+    if (p) renderPlanTrades(p);
+    const plan = p ? root.innerHTML : toolbar() + '<p class="investment-note">可新建或导入独立配置方案，保留方案自己的模拟账本。</p>';
+    root.innerHTML = '<section class="portfolio-ledger-inline" data-portfolio-ledger></section>' +
+      '<details class="investment-section"><summary>独立配置方案账本</summary>' + plan + '</details>';
+    window.PortfolioTrades?.mount(root.querySelector('[data-portfolio-ledger]'));
   }
   function renderExposure(p) {
     const inputs=M.mode==='target'?p.targets:M.mode==='book'?ledgerRows(p):actualRows(p);
@@ -174,12 +181,13 @@
     for(const k of ['eps','growth','pe','discount','dividends','years','conditions','invalidation','source_url','as_of'])f.elements[k].value=row[k]??'';
   }
   function render() {
+    window.PortfolioTrades?.unmount();
     const p=current()?.plan;original.hidden=M.tab!=='holdings';root.hidden=['holdings','analysis','dividends'].includes(M.tab);
     const insights=document.getElementById('portfolio-insights');if(insights)insights.hidden=M.tab!=='analysis';
     const dividends=document.getElementById('portfolio-dividends');if(dividends)dividends.hidden=M.tab!=='dividends';
     root.setAttribute('aria-labelledby','investment-tab-'+M.tab);
     tabs.querySelectorAll('button').forEach(b=>{const chosen=b.dataset.section===M.tab;b.setAttribute('aria-pressed',String(chosen));b.setAttribute('aria-selected',String(chosen));b.tabIndex=chosen?0:-1;});
-    if(p&&M.tab==='plan')renderPlan(p);else if(p&&M.tab==='trades')renderTrades(p);else if(p&&M.tab==='exposure')renderExposure(p);
+    if(p&&M.tab==='plan')renderPlan(p);else if(M.tab==='trades')renderTrades(p);else if(p&&M.tab==='exposure')renderExposure(p);
     else root.innerHTML=toolbar()+'<p class="investment-empty">暂无配置方案。可导入工作簿，或新建一份独立方案。</p>';
     renderResearch(p);
     document.querySelectorAll('#investment-assets button,#investment-research button').forEach(b=>{if(M.busy)b.disabled=true;});

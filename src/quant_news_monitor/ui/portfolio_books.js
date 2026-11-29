@@ -15,6 +15,7 @@
     node.addEventListener('click', handler); return node;
   }
   const back = button('返回组合列表', 'arrow-left', () => {
+    if (sharedBookId) { leaveShared('portfolio'); return; }
     show(false);cards.get(portfolioContext.id)?.querySelector('.portfolio-book-open').focus();
   });
   back.className='icon-button portfolio-book-back';
@@ -24,6 +25,11 @@
     try { await api('/api/portfolio/refresh', {method:'POST', body:{}}); await refreshDashboard(); }
     catch (e) { status.textContent = e.message; } finally { refresh.disabled = false; }
   });
+  if (document.documentElement.dataset.hostedUser === 'stock') {
+    const link = el('a', 'secondary-button', '所有持仓');
+    link.href = '/account/holdings';
+    tools.append(link);
+  }
   tools.append(refresh, create); header.append(heading, tools);
   const status = el('p', 'portfolio-book-status'); status.setAttribute('role', 'status');
   const list = el('div', 'portfolio-book-list'); list.id = 'portfolio-book-list';
@@ -36,7 +42,10 @@
     document.querySelector('.topbar').classList.toggle('portfolio-header', inPortfolio);
     pageHeading.classList.toggle('portfolio-heading', inDetail);
     back.hidden = !inDetail;
-    if (inPortfolio) document.getElementById('page-title').textContent = portfolioContext.detail ? heading.textContent : '持仓组合';
+    if (inPortfolio) {
+      const readOnly = inDetail && document.documentElement.dataset.bookPermission === 'view';
+      document.getElementById('page-title').textContent = inDetail ? heading.textContent + (readOnly ? ' · 只读' : '') : '持仓组合';
+    }
   }
   const formDialog = el('dialog', 'modal portfolio-book-dialog');
   formDialog.innerHTML = '<form><h3 id="book-dialog-title">新建组合</h3><label for="book-name">组合名称</label><input id="book-name" name="name" maxlength="60" required autocomplete="off"><p class="negative" role="alert"></p><div class="portfolio-book-actions"><button type="button" class="secondary-button" data-cancel>取消</button><button class="primary-button" type="submit">保存</button></div></form>';
@@ -68,7 +77,7 @@
     detail.hidden = !value || loading; list.hidden = value;
     back.hidden = !value; create.hidden = value;
     refresh.hidden = value;
-    heading.textContent = value ? books.find(b => b.id === portfolioContext.id)?.name || '正在读取组合' : '持仓组合';
+    heading.textContent = value ? (sharedBookId ? state.dashboard?.portfolio?.name : books.find(b => b.id === portfolioContext.id)?.name) || '正在读取组合' : '持仓组合';
     header.hidden = value;
     syncHeader();
   }
@@ -78,6 +87,13 @@
     if (window.PortfolioRecords?.canLeave() === false) return false;
     const dirty = document.getElementById('pr-account')?.dataset.dirty === '1' || state.portfolioPrincipalDirty;
     return !dirty || window.confirm('账户口径有未保存的修改，放弃修改并切换组合？');
+  }
+  function leaveShared(view) {
+    if (!canSwitch()) return;
+    queueMicrotask(() => {
+      saveStartupPreferences();
+      location.assign('/?view=' + encodeURIComponent(view));
+    });
   }
   function select(identifier) {
     portfolioContext.id = identifier; apiReadGeneration += 1; pendingGetRequests.clear();
@@ -100,8 +116,9 @@
     finally { loading = false; portfolioContext.switching = false; show(portfolioContext.detail); window.PortfolioWorkspace?.syncAnalysis(); }
   }
   function card(book) {
-    const row = el('article', 'portfolio-book'); row.dataset.portfolioId = book.id;
-    const openButton = el('button', 'portfolio-book-open'); openButton.type = 'button'; openButton.onclick = () => open(book.id);
+    const row = el('article', 'portfolio-book'); row.dataset.portfolioId = portfolioBookKey(book);
+    const openButton = book.role ? sharedPortfolioLink(book, 'portfolio-book-open') : el('button', 'portfolio-book-open');
+    if (!book.role) { openButton.type = 'button'; openButton.onclick = () => open(book.id); }
     const identity = el('span', 'portfolio-book-identity');
     const mark = el('span', 'portfolio-book-mark'); mark.append(uiIcon('wallet')); mark.setAttribute('aria-hidden', 'true');
     const name = el('span', 'portfolio-book-name'); name.append(el('h3'), el('span', 'portfolio-book-count'));
@@ -115,6 +132,12 @@
     const performance = el('span', 'portfolio-book-metric');
     performance.append(el('span', 'portfolio-book-label', '持仓盈亏'), el('strong', 'portfolio-book-pnl'), el('small', 'portfolio-book-valuation'));
     openButton.append(identity, balance, daily, performance, el('small', 'portfolio-book-time'));
+    if (book.role) {
+      row.append(openButton);
+      list.insertBefore(row, list.querySelector('.portfolio-book:not([data-shared])'));
+      row.dataset.shared = '';
+      return row;
+    }
     const actions = el('div', 'portfolio-book-actions');
     actions.append(button('重命名组合', 'notebook-pen', () => edit(book.id)));
     actions.append(button('删除空组合', 'trash', async () => {
@@ -130,19 +153,21 @@
   }
   function render(data) {
     books = data.portfolios || [{id:'default', name:'默认组合', base_currency:data.portfolio?.base_currency, summary:data.portfolio?.summary || {}}];
-    const ids = new Set(books.map(b => b.id));
+    const visible = [...(data.shared_portfolios || []), ...books];
+    const ids = new Set(visible.map(portfolioBookKey));
     for (const [id, row] of cards) if (!ids.has(id)) { row.remove(); cards.delete(id); }
-    books.forEach(book => {
-      let row = cards.get(book.id); if (!row) { row = card(book); cards.set(book.id, row); }
+    visible.forEach(book => {
+      const key = portfolioBookKey(book);
+      let row = cards.get(key); if (!row) { row = card(book); cards.set(key, row); }
       const s = book.summary, currency = book.base_currency || 'CNY';
       row.querySelector('h3').textContent = book.name;
       row.querySelector('.portfolio-book-open').setAttribute('aria-label', '打开组合 ' + book.name);
-      row.querySelector('.portfolio-book-count').textContent = `${s.position_count || 0} 项持仓 · ${currency}`;
+      row.querySelector('.portfolio-book-count').textContent = `${s.position_count || 0} 项持仓 · ${currency}` + (book.role ? ' · ' + sharedRoleLabel(book) : '');
       row.querySelector('.portfolio-book-value').textContent = formatPortfolioMoney(s.net_assets_base, currency, true);
       const daily = row.querySelector('.portfolio-book-daily');
       daily.textContent = formatPortfolioMoney(s.daily_pnl_base, currency, true);
       const dailyPct = row.querySelector('.portfolio-book-daily-pct');
-      dailyPct.textContent = signedPercent(s.daily_pnl_pct);
+      dailyPct.textContent = pnlPercent(s.daily_pnl_pct);
       for (const node of [daily, dailyPct]) {
         node.classList.toggle('positive', s.daily_pnl_base > 0);
         node.classList.toggle('negative', s.daily_pnl_base < 0);
@@ -154,7 +179,7 @@
       const confirmed = s.base_valuation_complete !== false && Number.isFinite(s.total_pnl_base);
       pnl.classList.toggle('positive', confirmed && s.total_pnl_base > 0);
       pnl.classList.toggle('negative', confirmed && s.total_pnl_base < 0);
-      row.querySelector('.portfolio-book-valuation').textContent = s.base_valuation_complete === false ? '估值不完整' : '';
+      row.querySelector('.portfolio-book-valuation').textContent = [s.base_valuation_complete === false ? '估值不完整' : '', portfolioRecordedValuationNote(s)].filter(Boolean).join(' · ');
       row.querySelector('.portfolio-book-time').textContent = book.updated_at ? '行情截至 ' + formatDate(book.updated_at, true) : '尚无行情快照';
     });
     show(portfolioContext.detail);
@@ -166,7 +191,8 @@
       if (status.textContent === '正在读取组合列表…') status.textContent = '';
     } catch (e) { status.textContent = e.message; }
   }
-  window.PortfolioBooks = {render, open, show, syncHeader, async recoverMissing() {
+  window.PortfolioBooks = {render, open, show, syncHeader, leaveShared, async recoverMissing() {
+    if (sharedBookId) { location.replace('/?view=portfolio'); return; }
     const data = await api('/api/portfolios');
     const next = data.portfolios?.[0];
     if (!next || next.id === portfolioContext.id) return;
@@ -175,8 +201,11 @@
   }};
   // Navigation always enters the list, independent of the research account selection.
   document.addEventListener('click', event => {
-    if (event.target.closest('[data-view-target="portfolio"]')) { show(false); refreshList(); }
+    if (event.target.closest('[data-view-target="portfolio"]')) {
+      if (sharedBookId) { leaveShared('portfolio'); return; }
+      show(false); refreshList();
+    }
   });
-  if (state.dashboard) render(state.dashboard); else show(false);
-  refreshList();
+  if (state.dashboard) render(state.dashboard); else show(portfolioContext.detail);
+  if (!sharedBookId) refreshList();
 })();

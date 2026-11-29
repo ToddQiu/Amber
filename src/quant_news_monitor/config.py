@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,6 +13,8 @@ class AnalysisConfig:
     mode: str
     model: str
     api_key: str | None = field(default=None, repr=False, compare=False)
+    provider: str = "openai"
+    base_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -51,14 +54,28 @@ def _resolve(base: Path, value: str) -> Path:
     return path if path.is_absolute() else (base / path).resolve()
 
 
+member_credentials = ContextVar("hosted_member_credentials", default=None)
+
+
+def credential_config_path(config_path):
+    scope = member_credentials.get()
+    return scope[1] if scope and Path(config_path) == scope[0] else config_path
+
+
 def analysis_config_from_raw(raw, config_path) -> AnalysisConfig:
-    from .ai_credentials import OpenAICredentials
+    from .ai_credentials import ModelCredentials
+    from .model_providers import model_settings
+    personal = credential_config_path(config_path)
+    if personal != config_path:
+        raw = json.loads(personal.read_text(encoding="utf-8"))
+        config_path = personal
     values = raw.get("analysis") or {}
     mode = str(values.get("mode", "auto")).lower()
     if mode not in {"auto", "rules", "openai"}:
         raise ValueError("analysis.mode 必须是 auto、rules 或 openai")
-    return AnalysisConfig(mode=mode, model=str(values.get("model", "gpt-5-mini")),
-                          api_key=OpenAICredentials(config_path).available_key())
+    settings = model_settings(values)
+    store = ModelCredentials(config_path, settings["provider"], settings["base_url"])
+    return AnalysisConfig(mode=mode, api_key=store.available_key(), **settings)
 
 
 def load_config(path: str | Path) -> AppConfig:

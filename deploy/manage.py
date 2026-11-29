@@ -114,7 +114,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def verify_site(domain, key, *, attempts=1):
     opener = build_opener(ProxyHandler({}), NoRedirect())
-    authorization = "Basic " + base64.b64encode(("stock:" + key).encode()).decode()
+    authorization = "Basic " + base64.b64encode(("admin:" + key).encode()).decode()
 
     def request(path, authenticated):
         headers = {"Authorization": authorization} if authenticated else {}
@@ -175,14 +175,16 @@ class Deployment:
         return json.loads(path.read_text()) if path.exists() else None
 
     def compose(self, state, *arguments, **kwargs):
+        key_path = str(self.root / ("admin-key.txt" if state.get("accounts") else "access-key.txt"))
         environment = dict(os.environ, STOCK_DOMAIN=state["domain"], STOCK_IMAGE=state["image"],
-                           STOCK_WORKSPACE_VOLUME=state["volume"], STOCK_KEY_FILE=str(self.root / "access-key.txt"))
+                           STOCK_WORKSPACE_VOLUME=state["volume"], STOCK_KEY_FILE=key_path, STOCK_ADMIN_KEY_FILE=key_path)
         return run(["docker", "compose", "-p", "stock", "-f",
                     str(self.root / "releases" / state["release"] / "deploy/compose.yaml"), *arguments],
                    env=environment, **kwargs)
 
-    def key(self):
-        value = (self.root / "access-key.txt").read_text().strip()
+    def key(self, state=None):
+        state = self.read_state() if state is None else state
+        value = (self.root / ("admin-key.txt" if (state or {}).get("accounts") else "access-key.txt")).read_text().strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
             raise ValueError("Invalid access key; restore it, never silently replace it")
         return value
@@ -215,7 +217,7 @@ class Deployment:
             self.compose(state, "run", "--rm", "--no-deps", "-T", "--entrypoint", "tar", "app",
                          "-C", "/var/lib/stock", "-xzf", "-", "--no-same-owner", stdin=source)
         self.compose(state, "up", "-d", "--wait", "--wait-timeout", "180")
-        verify_site(state["domain"], self.key(), attempts=24)
+        verify_site(state["domain"], self.key(state), attempts=24)
         save_json(self.root / "current.json", state)
         print("Previous release restored. Newer data volume retained for recovery.")
 
@@ -243,20 +245,19 @@ class Deployment:
         if shutil.disk_usage(self.root).free < 12 * 1024**3:
             raise ValueError("At least 12 GiB free disk required for build and backup")
         run(["bash", str(destination / "deploy/install-docker.sh")], stdin=subprocess.DEVNULL)
-        if not (self.root / "access-key.txt").exists():
-            if previous:
-                raise ValueError("Existing deployment lost its key; restore the key first")
-            with (self.root / "access-key.txt").open("x") as output:
+        if not (self.root / "admin-key.txt").exists():
+            if previous and previous.get("accounts"):
+                raise ValueError("Existing deployment lost its administrator key; restore it first")
+            with (self.root / "admin-key.txt").open("x") as output:
                 output.write(secrets.token_urlsafe(32) + "\n")
-            os.chmod(self.root / "access-key.txt", 0o444)
-        self.key()
-        state = {"domain": domain, "public_ip": public_ip, "release": checksum,
+            os.chmod(self.root / "admin-key.txt", 0o444)
+        state = {"domain": domain, "public_ip": public_ip, "release": checksum, "accounts": True,
                  "image": "stock-full:" + checksum[:16],
                  "volume": previous["volume"] if previous else (pending["volume"] if pending
                             else "stock_workspace_" + secrets.token_hex(8))}
         if previous and previous["release"] == checksum:
             self.compose(previous, "up", "-d", "--wait", "--wait-timeout", "180")
-            verify_site(domain, self.key(), attempts=24)
+            verify_site(domain, self.key(state), attempts=24)
             return
         self.compose(state, "config", "--quiet")
         self.compose(state, "build")
@@ -267,7 +268,7 @@ class Deployment:
         save_json(self.root / "pending.json", state)
         try:
             self.compose(state, "up", "-d", "--wait", "--wait-timeout", "180")
-            verify_site(domain, self.key(), attempts=24)
+            verify_site(domain, self.key(state), attempts=24)
         except Exception:
             try:
                 self.compose(state, "stop")
@@ -277,8 +278,8 @@ class Deployment:
             raise
         save_json(self.root / "current.json", state)
         (self.root / "pending.json").unlink(missing_ok=True)
-        print("Installed https://" + domain + "; login username: stock")
-        print("Read /opt/stock/access-key.txt privately on the server; never put it in a URL or a public log.")
+        print("Installed https://" + domain + "; login username: admin")
+        print("Read /opt/stock/admin-key.txt privately on the server. Invite members from the Account page.")
 
 
 def main(argv=None):

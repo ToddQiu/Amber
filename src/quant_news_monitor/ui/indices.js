@@ -90,14 +90,14 @@ function indexMetric(label, value) {
 function indexReference(definition, row) {
   const expected = {sox: ["SOXX", "ETF", "USD"], nasdaq: ["NQ.CFD", "CFD", "points"], nasdaq100: ["NQ.CFD", "CFD", "points"]}[definition.id];
   const reference = row?.reference;
-  return expected && reference?.active === true && reference.symbol === expected[0]
+  return expected && reference?.active === true && reference.status !== "delayed" && !(reference.delay_seconds > 0) && reference.symbol === expected[0]
     && reference.instrument_type === expected[1] && reference.unit === expected[2]
     && typeof reference.price === "number" && Number.isFinite(reference.price) && reference.price > 0
     && indexTime(reference.quote_time, "America/New_York") !== "--" ? reference : null;
 }
 
 function indexChartItem(definition, row) {
-  const reference = indexReference(definition, row);
+  const reference = indexReference(definition, row) || (definition.id === "sox" && indexReferenceUnavailable(definition, row) ? row.reference : null);
   if (!reference) return {...definition, instrument_type:"INDEX", unit:"points", chartBrief:"指数点位"};
   const name = reference.symbol === "SOXX" ? "SOXX 半导体 ETF" : "纳指 CFD";
   return {id:definition.id, market:"US", symbol:reference.symbol, name, short_name:reference.symbol === "SOXX" ? "SOXX ETF参考" : "纳指CFD参考",
@@ -113,6 +113,8 @@ function indexChartKey(definition, item) { return item.symbol === definition.sym
 
 function indexReferenceUnavailable(definition, row) {
   const reference = row?.reference, expected = {sox:[["SOXX","ETF"]],nasdaq:[["NQ=F","FUTURE"],["NQ.CFD","CFD"]],nasdaq100:[["NQ=F","FUTURE"],["NQ.CFD","CFD"]]}[definition.id];
+  if (definition.id === "sox" && reference?.symbol === "SOXX" && !reference.active && reference.market_session !== "closed" && ["closed","break"].includes(row.session_state))
+    return {label:"SOXX 实时源缺失", detail:"本时段尚未取得有效的 SOXX 报价。"};
   if (!expected || !reference || reference.active || !expected.some(([symbol,type]) => reference.symbol === symbol && reference.instrument_type === type)
       || !["closed","break"].includes(row.session_state) || !(reference.delay_seconds > 0)) return null;
   return {label:"盘外实时未取得", detail:`${reference.symbol === "SOXX" ? "SOXX ETF" : reference.instrument_type === "CFD" ? "纳指 CFD" : "纳指100期货"}来源延迟 ${reference.delay_seconds / 60} 分钟，未启用为主报价；保留指数末次报价。`};
@@ -124,6 +126,7 @@ function indexLink(label, value, definition, kind) {
     const symbol = encodeURIComponent(definition.symbol);
     const allowed = kind === "source"
       ? (url.hostname === "finance.yahoo.com" && url.pathname === `/quote/${symbol}/`)
+        || (url.hostname === "www.cnbc.com" && url.pathname === "/quotes/" + ({sox:".SOX", nasdaq:".IXIC", dow:".DJI", sp500:".SPX", nasdaq100:".NDX"}[definition.id]))
         || (definition.id === "kospi" && url.hostname === "m.stock.naver.com" && url.pathname === "/domestic/index/KOSPI/total")
         || (definition.id === "star50" && definition.symbol === "000688.SS" && url.hostname === "gu.qq.com" && url.pathname === "/sh000688")
         || (["nasdaq","nasdaq100"].includes(definition.id) && definition.symbol === "NQ.CFD" && url.hostname === "finance.sina.com.cn" && url.pathname === "/futures/quotes/NQ.shtml")
@@ -142,22 +145,23 @@ function indexCard(definition, row) {
   if (reference) row = {...reference, cached: reference.cached || indicesState.data?._startup_cache || Boolean(indicesState.error)};
   const card = el("article", "index-card");
   card.dataset.index = definition.id;
-  const heading = el("header", "index-card-heading"), title = el("h2", "", definition.name);
+  const soxx = definition.id === "sox" && (reference || unavailableReference);
+  const heading = el("header", "index-card-heading"), title = el("h2", "", soxx ? "SOXX 半导体 ETF" : definition.name);
   title.id = `index-heading-${definition.id}`;
   card.setAttribute("aria-labelledby", title.id);
-  heading.append(title, el("span", "index-symbol", definition.short_name));
+  heading.append(title, el("span", "index-symbol", soxx ? "SOXX" : definition.short_name));
   heading.append(minuteChartButton(chartItem));
-  const hasPrice = typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0;
   const status = row.restored_from_cache || row.cached ? "stale" : row.status || "waiting";
+  const hasPrice = !unavailableReference && (reference ? !row.cached : ["live","closed","break"].includes(status)) && typeof row.price === "number" && row.price > 0;
   const labels = {waiting: "等待报价", unavailable: "行情暂不可用", live: "实时", stale: "待更新",
     delayed: "延迟行情", available: "已取得报价", closed: "休市 · 末次报价", break: "午间休市 · 末次报价"};
   const price = el("p", "index-value");
-  price.append(el("span", "index-number", hasPrice ? indexNumber(row.price) : "--"), el("small", "index-unit", chartItem.unit === "USD" ? "美元" : "点"));
+  price.append(el("span", "index-number", hasPrice ? indexNumber(row.price) : "--"), el("small", "index-unit", soxx || chartItem.unit === "USD" ? "美元" : "点"));
   const hasChange = hasPrice && typeof row.change_pct === "number" && Number.isFinite(row.change_pct);
   const change = el("p", `index-change${hasChange ? row.change_pct > 0 ? " index-up" : row.change_pct < 0 ? " index-down" : "" : ""}`,
     hasChange ? `${indexNumber(row.change_pct, true)}%` : "--");
   change.append(el("span", "", reference ? row.baseline_label || "较参考标的前收盘" : "较前收盘"));
-  if (definition.id === "kospi" && hasPrice) {
+  if (definition.id === "kospi" && row.quote_time) {
     const quoteTime = indexTime(row.quote_time, "Asia/Shanghai");
     const liveTime = el("span", "index-quote-time", `${labels[status] || "待确认"} ${quoteTime === "--" ? "" : quoteTime.slice(11)}`);
     liveTime.title = `报价时间（东八区）${quoteTime}；每 10 秒检查更新`;
@@ -187,7 +191,7 @@ function indexCard(definition, row) {
   price.tabIndex = 0;
   price.setAttribute("aria-label", `${price.textContent}，${price.title}`);
   const links = el("footer", "index-links");
-  const sourceName = row.source === "Naver Finance" ? "Naver Finance" : definition.id === "star50" && row.source_url === "https://gu.qq.com/sh000688" ? "腾讯财经"
+  const sourceName = row.source === "CNBC" ? "CNBC" : row.source === "Naver Finance" ? "Naver Finance" : definition.id === "star50" && row.source_url === "https://gu.qq.com/sh000688" ? "腾讯财经"
     : reference?.symbol === "NQ.CFD" && row.source_url === "https://finance.sina.com.cn/futures/quotes/NQ.shtml" ? "新浪财经" : "Yahoo Finance";
   const source = indexLink(`${sourceName} 原始报价`, row.source_url, chartItem, "source");
   const news = original.news_kind === "external_search" ? indexLink("检索指数相关新闻", original.news_url, definition, "news") : null;
@@ -315,19 +319,19 @@ function renderOverviewIndices() {
   const buttons = selectedIndices().map(definition => {
     const original = quotes.find(item => item.id === definition.id && item.symbol === definition.symbol && item.instrument_type === "INDEX") || {};
     const reference = indexReference(definition, original), row = reference || original, item = indexChartItem(definition, original), unavailableReference = indexReferenceUnavailable(definition, original);
-    const priced = typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0;
-    const change = priced && typeof row.change_pct === "number" && Number.isFinite(row.change_pct) ? row.change_pct : null;
     const cached = snapshot?._startup_cache || indicesState.error || row.restored_from_cache || row.cached
       || (!reference && (snapshot?.restored_from_cache || original.restored_from_cache || original.cached));
-    const status = !priced ? "待获取" : cached || row.status === "stale" ? "上次报价" : unavailableReference?.label ||
+    const priced = !cached && !unavailableReference && (reference || ["live","closed","break"].includes(row.status)) && typeof row.price === "number" && row.price > 0;
+    const change = priced && Number.isFinite(row.change_pct) ? row.change_pct : null;
+    const status = !priced ? "实时源缺失" : reference ? "盘外报价" :
       ({closed:"休市",break:"午休",delayed:"延迟",available:"已报价",live:"实时"}[row.status] || "待确认");
     const time = indexTime(row.quote_time, "Asia/Shanghai");
     const button = el("button", "overview-index"); button.type = "button"; button.dataset.overviewIndex = definition.id;
-    const name = el("span", "overview-index-name", reference ? `${definition.id === "sox" ? "费半" : definition.id === "nasdaq100" ? "纳指100" : "纳指"}参考 · ${item.name}` : definition.name);
+    const name = el("span", "overview-index-name", definition.id === "sox" && (reference || unavailableReference) ? "SOXX 半导体 ETF" : reference ? `${definition.id === "nasdaq100" ? "纳指100" : "纳指"}参考 · ${item.name}` : definition.name);
     const values = el("span", "overview-index-values");
     values.append(el("strong", "", priced ? `${indexNumber(row.price)}${reference?.unit === "USD" ? " 美元" : ""}` : "--"),
       el("strong", change == null || change === 0 ? "neutral" : change > 0 ? "positive" : "negative", change == null ? "--" : `${indexNumber(change, true)}%`));
-    button.append(name, values, el("small", "overview-index-time", `${status} · ${time === "--" ? "时间未提供" : time.slice(5,16)}`));
+    button.append(name, values, el("small", "overview-index-time", priced && time !== "--" ? `${status} · ${time.slice(5,19)}` : status));
     const baseline = reference ? row.baseline_label || "较参考标的前收盘" : "较前收盘";
     button.title = `${definition.name} (${definition.symbol})${reference ? `\n${item.name} · 盘外参考\n指数末次 ${indexNumber(original.price)} 点 · ${indexTime(original.quote_time, "Asia/Shanghai")}` : ""}\n${status} · 报价时间（东八区）${time}\n涨跌幅${baseline}；打开指数监测${unavailableReference ? `\n${unavailableReference.detail}` : ""}`;
     button.setAttribute("aria-label", `${reference ? name.textContent : definition.name}，${priced ? indexNumber(row.price) + (item.unit === "USD" ? "美元" : "点") : "报价未取得"}，${baseline} ${change == null ? "涨跌幅未取得" : indexNumber(change, true) + "%"}，${status}，打开指数监测`);

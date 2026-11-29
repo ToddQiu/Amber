@@ -1,0 +1,90 @@
+<view class="workbench">
+  <view class="heading">
+    <view class="identity"><image class="logo" src="/static/logo.png" mode="aspectFit" aria-hidden="true"/><text class="title">{{title}}</text></view>
+    <button class="refresh share" size="mini" open-type="share" aria-label="分享当前页面"><image class="refresh-icon" src="/static/share-selected.png" aria-hidden="true"/></button>
+    <button class="refresh" size="mini" loading="{{loading}}" disabled="{{loading || (!connected && view !== 'portfolio')}}" bindtap="refresh" aria-label="刷新当前研究数据"><image wx:if="{{!loading}}" class="refresh-icon" src="/static/refresh-selected.png" aria-hidden="true"/>刷新</button>
+  </view>
+  <view wx:if="{{error}}" class="notice" role="alert">{{error}}<text wx:if="{{model.hasSnapshot}}"> · 保留上次公开结果</text></view>
+  <view wx:if="{{!connected && view !== 'portfolio'}}" class="notice">
+    <text>公开新闻与行情服务待配置；公司资料可离线查看。</text>
+    <button class="source" size="mini" bindtap="settings">连接状态</button>
+  </view>
+  <block>
+    <view wx:if="{{view !== 'portfolio'}}" class="timestamp">公开数据时间 {{model.asOf || '尚未取得'}} · 中国时间</view>
+    <view class="filters">
+      <input class="search" value="{{query}}" maxlength="100" placeholder="搜索公司、代码或事件" confirm-type="search" bindinput="queryChange" aria-label="搜索公司、代码或事件"/>
+      <picker wx:if="{{view === 'overview' || (view === 'research' && model.total !== '--' && model.total !== '0')}}" mode="selector" range="{{stances}}" value="{{stanceIndex}}" bindchange="stanceChange"><view class="picker">{{stances[stanceIndex]}}</view></picker>
+      <picker wx:if="{{view === 'portfolio'}}" mode="selector" range="{{sorts}}" value="{{sortIndex}}" bindchange="sortChange"><view class="picker">{{sorts[sortIndex]}}</view></picker>
+    </view>
+    <block wx:if="{{view === 'overview'}}">
+      <view class="stats"><view class="stat"><text class="muted">事件</text><text class="stat-number">{{model.stats.count || '--'}}</text></view><view class="stat"><text class="muted">看多</text><text class="stat-number">{{model.stats.bullish || '--'}}</text></view><view class="stat"><text class="muted">看空</text><text class="stat-number">{{model.stats.bearish || '--'}}</text></view></view>
+      <text class="timestamp">最近取得 {{model.newsTime || '时间未知'}}</text>
+      <view class="section"><text class="section-title">过去 24 小时 · 新闻线索</text><text class="brief">{{model.dailySummary.text}}</text><text class="timestamp">{{model.dailySummary.coverage}}</text></view>
+      <view class="section"><view class="line"><text class="section-title">标的情绪 · 新闻样本</text><button class="source" size="mini" data-tab="sentiment" bindtap="monitor">全部 / 排序</button></view>
+        <view wx:for="{{model.sentiments}}" wx:key="id" class="row"><text class="news-title" data-id="{{item.id}}" bindtap="sentiment">{{item.name}}</text><text class="brief">{{item.business}}</text><text class="status">{{item.count}} 条 · 偏多 {{item.bullish}} / 偏空 {{item.bearish}} / 混合 {{item.neutral}} / 待核验 {{item.unknown}}</text><text wx:if="{{item.earnings}}" class="timestamp">{{item.earnings}}</text><text class="timestamp">{{item.latest}} · 不是社交热度或上涨概率</text><button class="source" size="mini" data-id="{{item.id}}" bindtap="sentiment">查看归属证据</button></view>
+        <text wx:if="{{!model.sentiments.length}}" class="empty-copy">没有可归属的 24 小时新闻样本</text>
+      </view>
+      <view wx:if="{{model.movements.length}}" class="section"><text class="section-title">重点异动</text><view wx:for="{{model.movements}}" wx:key="symbol" class="row"><view class="line"><text>{{item.name || item.symbol}}</text><text class="{{item.tone}}">{{item.change}}</text></view><text class="brief">{{item.brief}}</text><text class="muted">{{item.symbol}} · {{item.reason || '原因待确认'}}</text></view></view>
+      <view class="section"><view class="line"><text class="section-title">AI 产业公司资料</text><text class="status">{{model.companyCount}} 家公司 / 机构</text></view><button class="source" size="mini" bindtap="research">查看公司资料</button></view>
+    </block>
+    <block wx:if="{{view === 'portfolio'}}">
+      <view class="section"><text class="section-title">关注列表 · {{model.favoriteCount}} 个</text>
+        <view wx:for="{{model.favorites}}" wx:key="key" class="row">
+          <view class="subject-line"><text class="company">{{item.name}}</text><button class="favorite" data-key="{{item.key}}" bindtap="favorite" aria-label="取消关注 {{item.name}}"><image class="favorite-icon" src="/static/favorite-selected.png" aria-hidden="true"/></button></view>
+          <text class="brief">{{item.brief}}</text><text class="muted">{{item.symbol}} · {{item.entity}}</text>
+          <text class="timestamp">资料核对 {{item.reviewedAt}}</text>
+          <button wx:if="{{item.url}}" class="source" size="mini" data-url="{{item.url}}" bindtap="copySource">复制资料来源</button>
+        </view>
+        <text wx:if="{{!model.favorites.length}}" class="empty-copy">{{model.favoriteCount ? '暂无匹配关注' : '尚未添加关注'}}</text>
+        <button class="source" size="mini" bindtap="research">浏览公司与标的</button>
+      </view>
+    </block>
+    <block wx:if="{{view === 'market'}}">
+      <view class="market-tools"><button class="source" size="mini" data-tab="feed" bindtap="monitor">事件中心</button><button class="source" size="mini" data-tab="korea" bindtap="monitor">三星 / 海力士</button><button class="source" size="mini" data-tab="watchlist" bindtap="monitor">股票池</button><button class="source" size="mini" data-tab="funds" bindtap="monitor">中国基金</button></view>
+      <view wx:for="{{model.assets}}" wx:key="key" class="section">
+        <view class="subject-line"><text class="section-title" data-key="{{item.key}}" bindtap="asset">{{item.name}}</text><button wx:if="{{item.favoriteKey}}" class="favorite" data-key="{{item.favoriteKey}}" bindtap="favorite" aria-label="{{item.favorite ? '取消关注' : '关注'}} {{item.name}}"><image class="favorite-icon" src="{{item.favorite ? '/static/favorite-selected.png' : '/static/favorite-default.png'}}" aria-hidden="true"/></button></view><text class="status">{{item.status}}</text>
+        <text class="brief">{{item.brief}}</text>
+        <view class="quote-line"><text class="quote">{{item.priceText}}</text><text class="muted">{{item.unit}}</text><text class="{{item.tone}}">{{item.changeLabel}} {{item.change}}</text></view>
+        <text class="timestamp">{{item.time}} · {{item.source || '来源未知'}}</text>
+        <text wx:if="{{item.quote_note}}" class="muted">{{item.quote_note}}</text>
+        <button class="source" size="mini" data-key="{{item.key}}" bindtap="asset">专题研究 / 关联新闻</button>
+      </view>
+      <text wx:if="{{!model.assets.length}}" class="empty-copy">专题报价暂不可用</text>
+    </block>
+    <block wx:if="{{view === 'research'}}">
+      <view class="section"><text class="section-title">研究资料与情景</text><text class="timestamp">当前 {{model.total || '--'}} 条 · 当前批次最多 50 条</text>
+        <view wx:for="{{model.cards}}" wx:key="id" class="research-item">
+          <button class="research-toggle" data-id="{{item.id}}" bindtap="expand" aria-expanded="{{item.expanded}}"><view class="line"><text class="company">{{item.name}}</text><text>{{item.stanceLabel}}</text></view><text class="brief">{{item.brief}}</text><text class="timestamp">{{item.target}} · {{item.data_as_of || '资料时间未知'}} · {{item.status}}</text></button>
+          <view wx:if="{{item.expanded}}" class="research-body">
+            <text class="detail subheading">事实</text><text class="detail">{{item.facts || '待补充'}}</text>
+            <text class="detail subheading">基本面与估值</text><text class="detail">{{item.fundamentals || '待补充'}}</text><text class="detail">{{item.valuation || '待补充'}}</text>
+            <text class="detail subheading">宏观传导</text><text class="detail">{{item.macro || '待补充'}}</text>
+            <view wx:for="{{item.scenariosList}}" wx:for-item="scenario" wx:key="label" class="scenario"><text class="detail subheading">{{scenario.label}}情景 · 推断</text><text class="detail">{{scenario.thesis || '待补充'}}</text><text class="detail muted">成立：{{scenario.conditions || '待补充'}}</text><text class="detail muted">失效：{{scenario.invalidation || '待补充'}}</text></view>
+            <text class="detail subheading">风险与复盘</text><text class="detail">{{item.risks || '待补充'}}</text><text class="detail">{{item.review || '尚未复盘'}}</text>
+            <text class="detail subheading">证据与反证</text><view wx:for="{{item.evidence}}" wx:for-item="evidence" wx:key="url" class="evidence"><text class="detail">{{evidence.role === 'counter' ? '反证' : (evidence.role === 'lead' ? '待核验线索' : '证据')}} · {{evidence.as_of || '时间未知'}}</text><text class="detail">{{evidence.excerpt}}</text><button wx:if="{{evidence.url}}" class="source" size="mini" data-url="{{evidence.url}}" bindtap="copySource">复制原文链接</button></view>
+          </view>
+        </view>
+        <text wx:if="{{!model.cards.length}}" class="empty-copy">暂无匹配研究记录</text>
+      </view>
+      <view class="section"><text class="section-title">AI 产业 · {{model.companyCount}} 家公司 / 机构</text>
+        <view wx:for="{{model.companies}}" wx:key="key" class="row">
+          <view class="subject-line"><text class="company">{{item.name}}</text><button class="favorite" data-key="{{item.key}}" bindtap="favorite" aria-label="{{item.favorite ? '取消关注' : '关注'}} {{item.name}}"><image class="favorite-icon" src="{{item.favorite ? '/static/favorite-selected.png' : '/static/favorite-default.png'}}" aria-hidden="true"/></button></view>
+          <text class="brief">{{item.brief}}</text><text class="muted">{{item.entity}} · {{item.symbol}}</text><text class="timestamp">资料核对 {{item.reviewedAt}}</text>
+          <button wx:if="{{item.url}}" class="source" size="mini" data-url="{{item.url}}" bindtap="copySource">复制资料来源</button>
+        </view><text wx:if="{{!model.companies.length}}" class="empty-copy">暂无匹配公司</text>
+      </view>
+      <view class="section"><text class="section-title">股票、基金与市场指标</text>
+        <view wx:for="{{model.instruments}}" wx:key="key" class="row">
+          <view class="subject-line"><text class="company">{{item.name}}</text><button class="favorite" data-key="{{item.key}}" bindtap="favorite" aria-label="{{item.favorite ? '取消关注' : '关注'}} {{item.name}}"><image class="favorite-icon" src="{{item.favorite ? '/static/favorite-selected.png' : '/static/favorite-default.png'}}" aria-hidden="true"/></button></view>
+          <text class="brief">{{item.brief}}</text><text class="muted">{{item.symbol}}</text><text class="timestamp">资料核对 {{item.reviewedAt}}</text>
+          <button wx:if="{{item.url}}" class="source" size="mini" data-url="{{item.url}}" bindtap="copySource">复制资料来源</button>
+        </view><text wx:if="{{!model.instruments.length}}" class="empty-copy">暂无匹配标的</text>
+      </view>
+    </block>
+    <view wx:if="{{view === 'overview' || view === 'market'}}" class="section"><text class="section-title">{{view === 'market' ? '专题新闻' : '最新事件'}}</text>
+      <view wx:for="{{model.news}}" wx:key="rowId" class="row"><button class="news-link" data-id="{{item.rowId}}" bindtap="news" aria-label="打开新闻：{{item.title}}"><view class="line"><text class="muted">{{item.asset || item.symbol || '事件'}}</text><text class="status">{{item.stanceLabel}}</text></view><text class="news-title">{{item.title}}</text><text class="brief">{{item.brief}}</text><text wx:if="{{item.earnings}}" class="timestamp">{{item.earnings}}</text><text>{{item.impact_reason || item.analysis_summary || '影响对象及方向待确认'}}</text><text class="timestamp">{{item.time}} · {{item.source || '来源未知'}}</text></button><button class="source" size="mini" data-id="{{item.rowId}}" bindtap="news">新闻详情</button><button wx:if="{{item.url}}" class="source" size="mini" data-url="{{item.url}}" bindtap="copySource">复制原文链接</button></view>
+      <text wx:if="{{!model.news.length}}" class="empty-copy">暂无匹配新闻</text>
+    </view>
+    <text class="footnote">有条件的研究判断，不是收益承诺或交易指令。</text>
+  </block>
+</view>

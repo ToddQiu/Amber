@@ -1,8 +1,8 @@
 {
   "name": "stock-desktop",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "private": true,
-  "description": "Native window for the local STock research application",
+  "description": "STock cloud desktop with the shared hosted workbench and accounts",
   "main": "main.cjs",
   "scripts": { "start": "electron .", "postinstall": "install-electron" },
   "devDependencies": { "electron": "44.7.2" }

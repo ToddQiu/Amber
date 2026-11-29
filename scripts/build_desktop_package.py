@@ -21,6 +21,7 @@ MODELS = (
     "Xenova/opus-mt-en-zh/onnx/encoder_model_quantized.onnx",
     "Xenova/opus-mt-en-zh/onnx/decoder_model_merged_quantized.onnx",
 )
+CLOUD_FILES = ('main.cjs', 'preload.cjs', 'window-policy.cjs', 'report-window.cjs', 'offline.html')
 
 
 def copy(source: Path, target: Path):
@@ -57,11 +58,16 @@ def prepare_manifest(folder: Path):
         else:
             assert path.suffix.lower() not in forbidden, f"Private/runtime file in package: {path}"
         assert not any(part in {".git", "desktop-profile", ".env", "__pycache__"} for part in path.parts)
-    config = json.loads((app / "default-config.json").read_text(encoding="utf-8"))
-    assert config["portfolio"] == {"positions": [], "principal_cny": 0}
-    assert config["analysis"]["mode"] == "rules"
-    assert not (app / "config.json").exists()
-    assert sorted(p.relative_to(app / "data").as_posix() for p in (app / "data").rglob("*") if p.is_file()) == sorted("translation-models/" + name for name in MODELS)
+    info = folder / 'build-info.json'
+    cloud = info.exists() and json.loads(info.read_text(encoding='utf-8')).get('mode') == 'cloud'
+    if cloud:
+        assert {p.name for p in app.iterdir()} == {*CLOUD_FILES, 'package.json', 'logo.ico'}
+    else:
+        config = json.loads((app / "default-config.json").read_text(encoding="utf-8"))
+        assert config["portfolio"] == {"positions": [], "principal_cny": 0}
+        assert config["analysis"]["mode"] == "rules"
+        assert not (app / "config.json").exists()
+        assert sorted(p.relative_to(app / "data").as_posix() for p in (app / "data").rglob("*") if p.is_file()) == sorted("translation-models/" + name for name in MODELS)
     manifest = {p.relative_to(folder).as_posix(): sha256(p) for p in files if p.name != "manifest-sha256.json"}
     (folder / "manifest-sha256.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
@@ -107,6 +113,27 @@ def installer(folder: Path, compiler: Path):
     print(json.dumps({"installer": str(target), "bytes": target.stat().st_size,
                       "sha256": digest, "payload_files": len(names)}, indent=2), flush=True)
     return target
+
+
+def build_cloud():
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    folder = ROOT / 'dist' / ('STock-Cloud-Windows-x64-' + stamp)
+    shutil.copytree(ROOT / 'desktop/node_modules/electron/dist', folder)
+    (folder / 'electron.exe').rename(folder / 'STock.exe')
+    (folder / 'resources/default_app.asar').unlink(missing_ok=True)
+    app = folder / 'resources/app'
+    for name in CLOUD_FILES:
+        copy(ROOT / 'desktop' / name, app / name)
+    package = json.loads((ROOT / 'desktop/package.json').read_text(encoding='utf-8'))
+    (app / 'package.json').write_text(json.dumps({k: package[k] for k in ('name', 'version', 'main', 'private')}), encoding='utf-8')
+    copy(ROOT / 'src/quant_news_monitor/ui/logo.ico', app / 'logo.ico')
+    copy(ROOT / 'desktop/CLOUD_README.txt', folder / 'READ-ME.txt')
+    (folder / 'build-info.json').write_text(json.dumps({'mode':'cloud', 'built_at':stamp,
+        'origin':'https://stockfortodd.kdns.fr', 'personal_data_included':False,
+        'electron':json.loads((ROOT / 'desktop/node_modules/electron/package.json').read_text())['version']}, indent=2), encoding='utf-8')
+    prepare_manifest(folder)
+    print(json.dumps({'folder':str(folder)}, indent=2), flush=True)
+    return folder
 
 
 def build(node: Path):
@@ -184,6 +211,7 @@ def build(node: Path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--node", type=Path)
+    parser.add_argument('--cloud', action='store_true', help='Build the cloud desktop without local databases or services')
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--installer", type=Path, help="Path to the NSIS compiler")
     parser.add_argument("--folder", type=Path, help="Use an already built payload for the installer")
@@ -195,6 +223,9 @@ if __name__ == "__main__":
             if not args.installer:
                 parser.error("--folder requires --installer")
             folder = args.folder.resolve()
+        elif args.cloud:
+            folder = build_cloud()
+            archive(folder)
         elif not args.node or not args.node.is_file():
             parser.error("--node must point to the bundled Windows x64 node.exe")
         else:

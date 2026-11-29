@@ -25,6 +25,23 @@ function setup() {
   return {run,context,nodes,buttons,storage};
 }
 
+test('profit percentages use full-width brackets without changing missing values or quote formatting',()=>{
+  const {run}=setup();
+  for (const [value,expected] of [['-15','（-15.00%）'],['15','（+15.00%）'],['0','（+0.00%）'],['null','--'],['NaN','--']])
+    assert.equal(run(`pnlPercent(${value})`),expected);
+  assert.equal(run('signedPercent(-15)'),'-15.00%');
+});
+
+test('admin portfolio links keep identical book IDs in different accounts separate',()=>{
+  const {run}=setup();
+  const todd={id:'default',role:'edit',owner_workspace:'member:todd',owner_name:'Todd'};
+  const guest={...todd,owner_workspace:'member:guest',owner_name:'Guest05'};
+  assert.notEqual(run(`portfolioBookKey(${JSON.stringify(todd)})`),run(`portfolioBookKey(${JSON.stringify(guest)})`));
+  assert.equal(run(`sharedPortfolioLink(${JSON.stringify(todd)},'').href`),'/account/shared?book=default&workspace=member%3Atodd');
+  assert.equal(run(`sharedRoleLabel(${JSON.stringify(todd)})`),'Todd · 管理员可编辑');
+  assert.equal(run(`sharedPortfolioLink({id:'mh',role:'edit'},'').href`),'/account/shared?book=mh');
+});
+
 test('movement sorting uses signed values, stable ties and missing-last in both directions',()=>{
   const {run,context}=setup();
   context.sample=[{symbol:'up',market:'US',change_pct:'10.5'},{symbol:'down',market:'US',change_pct:-4},
@@ -148,42 +165,60 @@ test('source diagnostics summarize repeated failures without exposing raw except
   assert.equal(run("diagnosticMessages('news',['<img onerror=alert(1)>'])[0]"),'新闻更新：更新未完成');
 });
 
-test('sidebar preserves runtime states after removing duplicate compass status',()=>{
+test('header status dot preserves runtime states without sidebar text',()=>{
   const {run,context,nodes}=setup();
-  run(`document.getElementById('sidebar-status-dot').classList.add=()=>{};
+  run(`headerStatus.cached=false;
     updateScanButton=value=>globalThis.scanRunning=value;
     updateMovementButton=value=>globalThis.movementRunning=value;`);
   for(const [data,title] of [
-    [{_startup_cache:true,runtime:{}},'已恢复快照'],
-    [{runtime:{scan_in_progress:true}},'检测进行中'],
-    [{runtime:{movement_scan_in_progress:true}},'检测进行中'],
-    [{runtime:{last_run:{errors:['source unavailable']}}},'数据源警告'],
-    [{runtime:{last_movement_run:{errors:['source unavailable']}}},'数据源警告'],
-    [{runtime:{last_run:{finished_at:'2026-10-26T10:00:00+08:00'}}},'系统正常'],
-    [{runtime:{}},'系统就绪']
+    [{_startup_cache:true,runtime:{}},'数据未同步'],
+    [{runtime:{scan_in_progress:true}},'正常运行，检测进行中'],
+    [{runtime:{movement_scan_in_progress:true}},'正常运行，检测进行中'],
+    [{runtime:{last_run:{errors:['source unavailable']}}},'数据源有问题'],
+    [{runtime:{last_movement_run:{errors:['source unavailable']}}},'数据源有问题'],
+    [{runtime:{last_run:{finished_at:'2026-10-26T10:00:00+08:00'}}},'正常运行'],
+    [{runtime:{}},'正常运行']
   ]){
     context.data=data;
-    run('renderRuntime(data)');
-    assert.equal(nodes.get('sidebar-status').textContent,title);
+    run('headerStatus.cached=false;renderRuntime(data)');
+    assert.ok(nodes.get('sidebar-status-dot').title.startsWith(title));
     assert.equal(run('scanRunning'),Boolean(data.runtime.scan_in_progress));
     assert.equal(run('movementRunning'),Boolean(data.runtime.movement_scan_in_progress));
   }
   assert.equal(nodes.has('runtime-copy'),false);
 });
 
-test('header connection status retains complete text and retry state',()=>{
+test('one status dot distinguishes sync failures, source errors and recovery without a banner',()=>{
   const {run,nodes}=setup();
+  run('updateScanButton=()=>{};updateMovementButton=()=>{}');
   run('startupMemory.previewAt=null;startupMemory.storageError="";renderConnection()');
-  assert.match(nodes.get('connection-message').textContent,/本地服务已连接/);
-  assert.equal(nodes.get('connection-retry').hidden,true);
+  const dot=nodes.get('sidebar-status-dot');
+  assert.equal(dot.className,'status-dot');
   run('renderConnection(new Error("connection unavailable"))');
-  assert.equal(nodes.get('connection-strip').className,'connection-strip connection-error');
-  assert.match(nodes.get('connection-message').textContent,/总览同步失败/);
-  assert.equal(nodes.get('connection-message').title,nodes.get('connection-message').textContent);
-  assert.equal(nodes.get('connection-retry').hidden,false);
+  assert.equal(dot.className,'status-dot warning');
+  assert.match(dot.title,/数据未同步.*connection unavailable/);
+  run('renderRuntime({runtime:{scan_in_progress:true}})');
+  assert.equal(dot.className,'status-dot warning');
+  run('renderRuntime({runtime:{scan_in_progress:true,last_run:{errors:["source unavailable"]}}})');
+  assert.equal(dot.className,'status-dot warning');
   run('renderConnection()');
-  assert.equal(nodes.get('connection-strip').className,'connection-strip');
-  assert.equal(nodes.get('connection-retry').hidden,true);
+  assert.equal(dot.className,'status-dot error');
+  assert.match(dot.title,/数据源有问题.*source unavailable/);
+  run('renderRuntime({runtime:{scan_in_progress:true}})');
+  assert.equal(dot.className,'status-dot running');
+  run('renderRuntime({runtime:{},portfolio:{runtime:{errors:["quote unavailable"]}}})');
+  assert.equal(dot.className,'status-dot error');
+  run('renderRuntime({runtime:{},portfolio:{runtime:{errors:[]}}})');
+  assert.equal(dot.className,'status-dot');
+  run('startupMemory.previewAt="2026-11-26T10:00:00Z";renderConnection();renderRuntime({runtime:{}})');
+  assert.equal(dot.className,'status-dot warning');
+  run('startupMemory.previewAt=null');
+  run('renderConnection()');
+  assert.equal(dot.className,'status-dot');
+  assert.equal(dot.title,dot['aria-label']);
+  assert.equal(nodes.has('connection-strip'),false);
+  const html=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/index.html'),'utf8');
+  assert.ok(!html.includes('id="connection-strip"'));
 });
 
 test('fresh news status wins over stale errors from an older response or startup cache',()=>{
@@ -240,10 +275,10 @@ test('cross-asset headers expose intraday charts without repeated descriptions o
     assert.equal(all.filter(n=>n.className==='asset-sparkline').length,1);
     if(key==='US5Y'){
       assert.match(run('openedChart.item.chartBrief'),/不是债券价格/);
-      assert.ok(all.some(n=>n.textContent==='+3.70 bp'));
-      assert.ok(all.some(n=>n.textContent==='报价时间 · 休市'));
+      assert.ok(!all.some(n=>n.textContent==='+3.70 bp'));
+      assert.ok(all.some(n=>n.textContent==='报价时间 · 实时源缺失'));
     }
-    if(key==='OIL')assert.ok(all.some(n=>n.textContent==='报价时间 · 上次报价'));
+    if(key==='OIL')assert.ok(all.some(n=>n.textContent==='报价时间 · 实时源缺失'));
     if(key==='GOLD')assert.match(run('openedChart.item.chartBrief'),/不是上方的 XAU\/USD/);
   }
 });
@@ -253,18 +288,20 @@ test('overview quotes merge percent moves and yield basis points without inventi
   run('renderDataDiagnostics=()=>{};state.dashboard={};state.assets={assets:[]}');
   const changes=()=>{
     run('renderFreshnessStatus()');
-    return nodes.get('overview-freshness').children[1].children[1].children.map(row=>row.children[1]);
+    return nodes.get('overview-freshness').children[1].children[0].children.map(row=>row.children[1]);
   };
   assert.deepEqual(changes().map(n=>n.textContent),['--','--','--','--']);
   run('state.assets.assets=[{key:"GOLD",change_24h:-2.32},{key:"BTC",change_24h:0},{key:"OIL",change_24h:1.85},{key:"US5Y",change_24h:99,change_bps:-20.4}]');
+  assert.deepEqual(changes().map(n=>n.textContent),['--','--','--','--']);
+  run('state.assets.current_quotes=Object.fromEntries(state.assets.assets.map(q=>[q.key,{...q,price_time:new Date().toISOString()}]))');
   assert.deepEqual(changes().map(n=>n.textContent),['-2.32%','+0.00%','+1.85%','-20.40 bp']);
   assert.match(changes()[1].className,/neutral/);
   assert.match(changes()[3]['aria-label'],/收益率变化/);
   for(const value of [undefined,null,'',' ',true,NaN,Infinity,'invalid']){
-    context.invalid=value;run('state.assets.assets=[{key:"US5Y",change_bps:invalid}]');
+    context.invalid=value;run('state.assets.current_quotes={US5Y:{change_bps:invalid,price_time:new Date().toISOString()}}');
     assert.equal(changes()[3].textContent,'--');
   }
-  run('state.assets.assets=[{key:"US5Y",change_bps:"4.2"}]');
+  run('state.assets.current_quotes={US5Y:{change_bps:"4.2",price_time:new Date().toISOString()}}');
   assert.equal(changes()[3].textContent,'+4.20 bp');
 });
 
@@ -305,6 +342,21 @@ test('holding interpretation renders outside the compass and retains empty-state
   assert.match(nodes.get('holdings-events').children[0].children[0].textContent,/尚未录入/);
   run('state.dashboard.portfolio.positions=[{market:"US",symbol:"MU"}];renderHoldingFocus([])');
   assert.match(nodes.get('holdings-events').children[0].children[0].textContent,/暂无匹配/);
+});
+
+test('overview hides Todd locally and in shared books without changing portfolio data',()=>{
+  const {run,context,nodes}=setup();
+  context.data={portfolios:[{id:'cd',name:'成都持仓'},{id:'wz',name:'温州持仓'},{id:'t',name:'Todd'}],
+    shared_portfolios:[{id:'shared-t',name:'Todd持仓',role:'read'}],
+    portfolio:{id:'t',name:'Todd',positions:[{market:'US',symbol:'GS'}]}};
+  const before=JSON.stringify(context.data);
+  assert.deepEqual(Array.from(run('overviewPortfolioBooks(data).map(b=>b.id)')),['cd','wz']);
+  assert.equal(run('overviewPortfolioBooks({portfolio:data.portfolio}).length'),0);
+  assert.equal(run('overviewPortfolioVisible({name:" todd "})'),false);
+  assert.equal(run('overviewPortfolioVisible({name:"Todd Growth"})'),true);
+  run('state.dashboard=data;renderHoldingFocus([{market:"US",symbol:"GS"}])');
+  assert.equal(nodes.get('holdings-events').children[0].children[0].textContent,'当前组合未在总览展示');
+  assert.equal(JSON.stringify(context.data),before);
 });
 
 test('holding explanations retain supported directions but guard missing, conflicting and legacy evidence',()=>{
@@ -354,7 +406,7 @@ test('overview reads the whole portfolio directory even when the selected accoun
   const {run,context}=setup();
   context.data={portfolio:{id:'default',positions:[],summary:{position_count:0}},portfolios:[
     {id:'default',name:'默认组合',summary:{position_count:0}},
-    {id:'team',name:'示例组合甲',summary:{position_count:8}}
+    {id:'team',name:'成都持仓',summary:{position_count:8}}
   ]};
   assert.deepEqual(Array.from(run('overviewPortfolioBooks(data).map(b=>b.summary.position_count)')),[0,8]);
   assert.equal(run('overviewPortfolioBooks({}).length'),0);
@@ -416,7 +468,7 @@ test('cached, partial and missing portfolio data never become current returns or
 
 test('overview removes footer notes but retains valuation context and metric definitions on hover',()=>{
   const {run,context}=setup();
-  context.data={_startup_cache:true,portfolios:[{id:'team',name:'示例组合甲',updated_at:'2026-10-26T00:06:00+08:00',
+  context.data={_startup_cache:true,portfolios:[{id:'team',name:'成都持仓',updated_at:'2026-10-26T00:06:00+08:00',
     summary:{position_count:8,base_valuation_complete:true,net_assets_base:825304.5,principal_base:800000}}]};
   const flatten=node=>[node,...node.children.flatMap(flatten)];
   const nodes=flatten(run('renderPortfolioOverview(data)'));
@@ -437,20 +489,26 @@ test('overview removes footer notes but retains valuation context and metric def
   assert.match(source,/changeNode.title=key === "US5Y" \? "较前收的收益率变化/);
 });
 
-test('portfolio diagnostics move into the title row without losing their action',()=>{
+test('shared portfolios precede personal portfolios and open their own shared book',()=>{
+  const {run,context}=setup();
+  context.data={shared_portfolios:[{id:'default',name:'成都持仓',role:'edit',summary:{position_count:6}}],
+    portfolios:[{id:'default',name:'默认组合',summary:{position_count:0}}]};
+  const flatten=node=>[node,...node.children.flatMap(flatten)];
+  const nodes=flatten(run('renderPortfolioOverview(data)'));
+  const links=nodes.filter(n=>n.dataset.overviewPortfolio);
+  assert.deepEqual(links.map(n=>n.dataset.overviewPortfolio),['shared-default','default']);
+  assert.equal(links[0].href,'/account/shared?book=default');
+  assert.ok(nodes.some(n=>n.textContent==='6 项 · 共享 · 可编辑'));
+  assert.equal(run('startupSafePayload(data).shared_portfolios'),undefined);
+});
+
+test('portfolio warnings do not add an extra heading above overview holdings',()=>{
   const {run,context}=setup();
   context.data={portfolio:{runtime:{errors:['connection failed']}},portfolios:[{id:'default',name:'默认组合',summary:{position_count:0}}]};
-  run('uiIcon=name=>el("span",name);setView=view=>globalThis.openView=view;openSettingsDiagnostics=key=>globalThis.openDiagnostic=key');
   const cell=run('renderPortfolioOverview(data)');
-  assert.equal(cell.children.length,2,'no separate footer row');
-  assert.equal(cell.children[0].className,'overview-summary-heading');
-  const button=cell.children[0].children[1].children[0];
-  assert.match(button.className,/overview-diagnostic/);
-  assert.equal(button.children[0].className,'activity');
-  assert.match(button['aria-label'],/持仓行情/);
-  button.click();
-  assert.equal(run('openView'),'settings');
-  assert.equal(run('openDiagnostic'),'portfolio');
+  assert.equal(cell.children.length,1);
+  assert.equal(cell.children[0].className,'overview-portfolios');
+  assert.deepEqual(context.data.portfolio.runtime.errors,['connection failed']);
 });
 
 

@@ -35,6 +35,37 @@ def amount(value):
         return None
 
 
+def recorded_assets(account, convert):
+    """Explicitly opted-in statement values, separate from market quote positions."""
+    rows = []
+    stamp = (account.get("source_import", {}).get("screenshot") or {}).get("as_of")
+    remaining_receivable = amount(account.get("receivable_balances", {}).get("CNY")) or 0
+    for kind, source in (("receivable", account.get("receivable_positions") or []),
+                         ("unresolved", account.get("unresolved_positions") or [])):
+        for index, item in enumerate(source):
+            value, quantity, cost = (amount(item.get(key)) for key in ("market_value_cny", "quantity", "displayed_cost"))
+            date = item.get("as_of") or stamp
+            included = bool(item.get("include_in_market_value") is True and date
+                            and value is not None and value >= 0 and convert(value) is not None)
+            if kind == "receivable":
+                included = included and value <= remaining_receivable
+                if included:
+                    remaining_receivable -= value
+            cost_value = quantity * cost if quantity is not None and quantity >= 0 and cost is not None and cost >= 0 else None
+            pnl = value - cost_value if included and cost_value is not None else None
+            rows.append({
+                "id": f"{kind}:{index}", "record_type": kind, "name": item.get("name", ""),
+                "symbol": item.get("symbol") if kind == "receivable" else None,
+                "broker_code": item.get("broker_code", ""), "market": item.get("market", ""),
+                "quantity": quantity, "average_cost": cost, "reference_value": value, "currency": "CNY", "as_of": date,
+                "included_in_market_value": included, "valuation_current": False,
+                "market_value_base": convert(value) if included else None,
+                "cost_value_base": convert(cost_value) if included else None,
+                "pnl_base": convert(pnl), "cost_value_cny": cost_value if included else None, "pnl_cny": pnl,
+            })
+    return rows
+
+
 def apply_account(result, snapshot, account, *, now=None):
     """Add display-unit amounts without reinterpreting stored costs or legacy CNY fields."""
     rates = {**(snapshot.get("fx_rates") or {}), "CNY": 1}
@@ -139,6 +170,20 @@ def apply_account(result, snapshot, account, *, now=None):
         summary[key + "_base"] = sum(values) if values or not result["positions"] else None
     daily_cny = [r["daily_pnl_cny"] for r in result["positions"] if r["daily_pnl_cny"] is not None]
     summary["daily_pnl_cny"] = sum(daily_cny) if daily_cny or not result["positions"] else None
+    result["recorded_assets"] = recorded_assets(account, convert)
+    included = [r for r in result["recorded_assets"] if r["included_in_market_value"]]
+    for total_key, row_key in (("total_market_value", "market_value"), ("total_cost", "cost_value"), ("total_pnl", "pnl")):
+        for currency in ("base", "cny"):
+            values = [r["reference_value"] if row_key == "market_value" and currency == "cny" else r[row_key + "_" + currency]
+                      for r in included]
+            values = [v for v in values if v is not None]
+            if values:
+                key = total_key + "_" + currency
+                summary[key] = (summary.get(key) or 0) + sum(values)
+    included_receivable = sum(r["market_value_base"] for r in included if r["record_type"] == "receivable")
+    summary.update(recorded_market_value_base=sum(r["market_value_base"] for r in included),
+                   recorded_valued_count=len(included), receivable_in_market_value_base=included_receivable,
+                   recorded_valuation_dates=sorted({str(r["as_of"]) for r in included}))
     principal = account.get("principal", account.get("principal_cny"))
     principal_currency = account.get("principal_currency", "CNY") if "principal" in account else "CNY"
     cash_currency = account.get("cash_currency", "CNY")
@@ -166,24 +211,28 @@ def apply_account(result, snapshot, account, *, now=None):
             cash = principal_base - summary["total_cost_base"] + realized + received
     cash_status = "unavailable" if cash is None else "estimated" if cash_mode == "auto" else "manual"
     total = summary["total_market_value_base"]
-    positions_complete = all(r["market_value_base"] is not None for r in result["positions"])
+    unresolved = account.get("unresolved_positions") or []
+    unresolved_valued = sum(r["record_type"] == "unresolved" for r in included)
+    positions_complete = len(unresolved) == unresolved_valued and all(r["market_value_base"] is not None for r in result["positions"])
     complete = positions_complete and total is not None and cash is not None and receivable is not None and payable is not None
-    current = complete and source_current and all(row["valuation_current"] for row in result["positions"])
+    current = complete and not included and source_current and all(row["valuation_current"] for row in result["positions"])
     current = bool(current and (cash_mode == "auto" or all(
         not value or conversion_current(snapshot, currency, base, now) for currency, value in cash_balances.items())))
     current = bool(current and all(not v or conversion_current(snapshot, c, base, now) for c, v in receivable_balances.items()))
     current = bool(current and all(not v or conversion_current(snapshot, c, base, now) for c, v in payable_balances.items()))
-    net_assets = total + cash + receivable - payable if complete else None
+    other_receivable = receivable - included_receivable if receivable is not None else None
+    net_assets = total + cash + other_receivable - payable if complete else None
     summary.update(payable_base=payable, payable_details=payable_details)
-    summary.update(receivable_base=receivable, receivable_details=receivable_details)
+    summary.update(receivable_base=receivable, receivable_details=receivable_details, receivable_outside_market_value_base=other_receivable)
     summary.update(principal_base=principal_base, cash_base=cash, cash_status=cash_status, cash_details=cash_details, net_assets_base=net_assets,
                    valuation_current=current, positions_valuation_complete=positions_complete,
                    base_valuation_complete=positions_complete, base_valued_count=sum(r["market_value_base"] is not None for r in result["positions"]))
     summary["stale_valued_count"] = sum(r["market_value_base"] is not None and not r["valuation_current"] for r in result["positions"])
     summary["valuation_complete"] = positions_complete
+    summary["unresolved_position_count"] = len(unresolved)
     summary["valued_count"] = summary["base_valued_count"]
     summary["daily_pnl_count"] = sum(r["daily_pnl_base"] is not None for r in result["positions"])
-    summary["daily_pnl_complete"] = summary["daily_pnl_count"] == len(result["positions"])
+    summary["daily_pnl_complete"] = not unresolved and summary["daily_pnl_count"] == len(result["positions"])
     daily_rows = [r for r in result["positions"] if r["daily_pnl_base"] is not None]
     daily_basis = [r["daily_previous_value_base"] for r in daily_rows if r["daily_previous_value_base"] is not None]
     previous_value = sum(daily_basis) if len(daily_basis) == len(daily_rows) and all(v > 0 for v in daily_basis) else 0
@@ -194,6 +243,7 @@ def apply_account(result, snapshot, account, *, now=None):
     summary["daily_pnl_periods"] = list(daily_periods.values())
     summary["daily_pnl_fx_reference_count"] = fx_reference_count
     priced_cost = sum(r["cost_value_base"] for r in result["positions"] if r["pnl_base"] is not None and r["cost_value_base"] is not None)
+    priced_cost += sum(r["cost_value_base"] for r in included if r["pnl_base"] is not None and r["cost_value_base"] is not None)
     summary["total_pnl_pct"] = summary["total_pnl_base"] / priced_cost * 100 if priced_cost > 0 and summary["total_pnl_base"] is not None else None
     if principal is not None or cash_balances:
         valid = (current and principal_base and principal_base > 0
@@ -219,4 +269,5 @@ def apply_account(result, snapshot, account, *, now=None):
         row["dividends"] = summarize([r for r in records if
             (r["market"], r["symbol"]) == (row["market"], row["symbol"])], convert)
     result["trades"] = trades
+    result["trades"]["initial_positions"] = account.get("position_imports", [])
     return result

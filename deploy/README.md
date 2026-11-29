@@ -1,5 +1,7 @@
 # STock 完整网站部署
 
+**当前生产站（2026-11-27）已迁到雨云香港 `154.64.254.223`，使用 systemd + 宝塔 Nginx。维护现有网站请先阅读 [当前生产环境](CURRENT-PRODUCTION.md)。下文阿里云采购和 Docker 上线流程是历史／新实例方案，不代表当前线上部署。**
+
 这套部署运行现有桌面版的全部网页、Python API、采集器和 SQLite，不是 GitHub Pages 的 25 公司研究页。
 
 ## 当前边界
@@ -9,7 +11,7 @@
 - 模块存在不代表来源总能返回数据。免费源可能限流、延迟或不可达；缺少授权的社交源和模型 API 保留明确状态，不制造数据。
 - 英译中运行时及模型在镜像构建时从公开来源下载并核对 SHA256，不上传本机翻译历史。
 - Windows 系统弹窗、窗口最小化和桌面快捷方式不属于网页能力。网站内保留事件中心；不会让访客触发服务器的桌面弹窗。
-- **这是受邀共享工作区，不是多用户 SaaS。拿到同一访问密码的朋友可以查看、修改、导出同一个工作区。不要往共享实例填私人持仓或私人研究。** 每个人需要私人资产时，部署独立域名、独立 Compose project 和数据卷，不能共用密码冒充账号隔离。
+- 管理员在「我的账号」邀请成员。邀请码就是账号 ID，成员用 ID 和登录密码直接登录。各自管理持仓、研究、报表、Skill 和模型 API Key。管理员可逐组合授权成员查看持仓或登记交易，随时撤销授权或停用账号。
 - 新实例从空持仓、零本金开始，不读取原桌面 config.json、数据库、密钥或研究笔记。
 
 ## 部署条件
@@ -34,7 +36,7 @@
 
 `Launch-STock.ps1 -CheckOnly` 完全离线。实际部署会验证 SSH 指纹、DNS 与指定 IP、包校验和，安装官方 Docker，构建原后台和本地翻译模型，启动 HTTPS，验证认证及完整页面/API。升级前备份，失败尝试回退到旧镜像与升级前快照；恢复使用新卷，不删除新版本的数据。
 
-部署状态、密码和备份位于服务器 `/opt/stock`，主目录权限 0700。默认使用固定 Compose 项目名 `stock`，仅用于专用服务器上的一个受邀共享工作区。已有业务机器、多实例或需要每人私有账户的场景不能直接套用该入口。
+部署状态、密码和备份位于服务器 `/opt/stock`，主目录权限 0700。默认使用固定 Compose 项目名 `stock`，用于一台专用服务器上的邀请制网站。
 
 ## 手动启动（可选）
 
@@ -51,10 +53,10 @@ docker compose -f deploy/compose.yaml build
 ```bash
 set -euC
 install -d -m 700 deploy/secrets
-test ! -e deploy/secrets/access-key.txt
+test ! -e deploy/secrets/admin-key.txt
 docker run --rm --entrypoint python stock-full:local \
-  -c "import secrets; print(secrets.token_urlsafe(32))" > deploy/secrets/access-key.txt
-chmod 444 deploy/secrets/access-key.txt
+  -c "import secrets; print(secrets.token_urlsafe(32))" > deploy/secrets/admin-key.txt
+chmod 444 deploy/secrets/admin-key.txt
 ```
 
 若密码文件已存在，保留原文件，跳过生成步骤；不要重定向覆盖它。
@@ -66,7 +68,9 @@ docker compose -f deploy/compose.yaml up -d
 docker compose -f deploy/compose.yaml ps
 ```
 
-访问 `https://` 加你的真实域名。浏览器要求用户名 `stock`，密码从服务器上的 `deploy/secrets/access-key.txt` 读取。分享网址时私下另发密码；不要把密码放在 URL 中。Basic 登录由浏览器保存，没有账号注册或忘记密码流程；共享设备请使用独立浏览器配置并关闭会话。
+管理员使用账号 `stock` 和服务器私有的 `admin-key.txt` 登录。在「我的账号 → 邀请成员」填写账号 ID 和群组，将统一登录网址、账号和生成的密码私发给本人。首次登录须在 72 小时内完成。成员可在「我的账号」修改密码。停用账号会注销已有会话。升级旧共享站时，自动部署程序为管理员生成全新密钥，原工作区归管理员。
+
+每位成员在「设置 → 分析与来源」选择服务商并保存自己的 API Key。网页版按账号加密存储，备份工作区时应同时保留服务端的 `.model-keyring` 和各账号的 `.credentials` 目录。直接从源码运行网站时安装 `.[hosted]` 依赖。
 
 ## 验收
 
@@ -74,12 +78,12 @@ docker compose -f deploy/compose.yaml ps
 - 登录后：首页必须是完整 STock，总览、我的资产、市场监测、研究复盘、设置均可到达。
 - 新增一条测试持仓，调整本金，查看盈亏，再删除；重启后确认配置和研究记录仍保留。
 - 各数据页面检查来源及时间。等首次采集完成后验证新闻、行情、财报和图表，不以有菜单代替数据验证。
-- 用另一个浏览器验证同一密码是共享工作区；不同私有实例之间应完全隔离。
+- 用两个受邀账号分别创建模拟持仓，确认登录、持仓、研究与 PDF 按账号隔离。验证只读授权、编辑授权和撤销权限。
 - 核查域名 HTTPS 证书、手机实际网络和反向代理，不只检查本机端口。
 
 ## 数据与回退
 
-SQLite、快照、配置和研究记录保存在 `workspace` 命名卷。升级先停止服务并备份整个卷，避免运行中直接复制 SQLite。密码和 HTTPS 证书另行安全备份。
+账号及邀请存入 `accounts.sqlite3`，成员数据位于 `members/<内部编号>/`。SQLite、快照、配置和研究记录保存在 `workspace` 命名卷。升级先停止服务并备份整个卷，避免运行中直接复制 SQLite。密码和 HTTPS 证书另行安全备份。
 
 `docker compose -f deploy/compose.yaml down` 停止服务但保留数据；**不要附加 `-v`，那会删除数据卷**。回退到先前 Git 提交、重建镜像并重新启动。未验证数据库向后兼容时，应恢复对应版本的完整备份。
 

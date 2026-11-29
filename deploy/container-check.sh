@@ -3,10 +3,10 @@ set -euo pipefail
 test "${GITHUB_ACTIONS:-}" = true || { echo 'Disposable GitHub CI only; never run on a production host.'; exit 1; }
 [[ "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ ]] || exit 1
 export STOCK_DOMAIN=stock.test STOCK_WORKSPACE_VOLUME="stock_ci_${GITHUB_RUN_ID}"
-export STOCK_KEY_FILE="$PWD/deploy/secrets/access-key.txt"
+export STOCK_ADMIN_KEY_FILE="$PWD/deploy/secrets/admin-key.txt"
 mkdir -p deploy/secrets
-python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$STOCK_KEY_FILE"
-chmod 444 "$STOCK_KEY_FILE"
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$STOCK_ADMIN_KEY_FILE"
+chmod 444 "$STOCK_ADMIN_KEY_FILE"
 cat > deploy/Caddyfile.ci <<'EOF'
 stock.test {
     tls internal
@@ -46,6 +46,6 @@ echo 'Backup restored into a fresh Docker volume with persisted principal intact
 test "$(curl --silent --show-error --cacert deploy/ci-ca.crt --resolve stock.test:8443:127.0.0.1 \
   -H 'Host: stock.test' -o /dev/null -w '%{http_code}' https://stock.test:8443/api/health)" = 401
 test "$(curl --silent --show-error --cacert deploy/ci-ca.crt --resolve stock.test:8443:127.0.0.1 \
-  -H 'Host: stock.test' -u "stock:$(cat "$STOCK_KEY_FILE")" -o /dev/null -w '%{http_code}' \
+  -H 'Host: stock.test' -u "admin:$(cat "$STOCK_ADMIN_KEY_FILE")" -o /dev/null -w '%{http_code}' \
   https://stock.test:8443/api/health)" = 200
 echo 'Caddy HTTPS with a trusted CI CA, unauthenticated denial and authenticated proxy passed.'

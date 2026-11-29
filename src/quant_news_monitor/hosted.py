@@ -12,12 +12,50 @@ import re
 import secrets
 import signal
 import threading
+from http.cookies import SimpleCookie, CookieError
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
+from functools import partial
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from .webapp import AppState, DashboardHandler
+from .webapp import AppState, DashboardHandler, UI_DIR
+from .hosted_accounts import HostedAccounts
+from .config import member_credentials
+from .config_store import ConfigStore
+from . import hosted_views as views
+from .portfolio_book import get_portfolio, portfolios
+from .hosted_portfolio import SharedPortfolioState
+
+
+RELEASE_NOTICE = {
+    "id": "2026-11-22-daily-sentiment",
+    "title": "STock 更新简讯",
+    "date": "2026年11月22日",
+    "items": [
+        {"title": "新增日频情绪曲线", "text": "在「市场监测 → SentimenTrader」查看 Smart Money、Dumb Money 与标普 500 曲线及每日明细。公开数据每日采集，注明来源日期，无需配置 API。"},
+        {"title": "早晚报记录情绪快照", "text": "新生成的早晚报与导出 PDF 包含顶部情绪评分、CNN 恐惧与贪婪指数，以及生成时间和数据时间。后续导出保留本期读数，正文使用楷体。"},
+        {"title": "总览展示更紧凑", "text": "精简报价、持仓区域的标题与采集状态行，增加正文空间。CNN 仪表盘位于左侧栏底部，运行状态点移至右上角。"},
+    ],
+}
+
+
+# Only routes that operate on a single portfolio may enter a shared book.
+SHARED_GET = frozenset({
+    "/api/dashboard", "/api/runtime", "/api/investment", "/api/investment/export", "/api/news/instrument", "/api/research/cards",
+    *("/api/portfolio/"+p for p in (
+        "snapshot", "details", "records", "chart", "backtests", "research", "export.xlsx",
+        "instrument-analysis", "instrument-analysis.pdf", "instrument-analysis/portfolio.pdf")),
+})
+SHARED_REPORTS = frozenset({
+    "/api/investment/preview", "/api/portfolio/analysis.xlsx", "/api/portfolio/analysis.pdf",
+})
+SHARED_POST = SHARED_REPORTS | {
+    "/api/investment/save", "/api/investment/import", "/api/research/cards",
+    "/api/portfolio/instrument-analysis", "/api/portfolio/instrument-analysis.pdf", "/api/portfolio/instrument-analysis/portfolio.pdf",
+    *("/api/portfolio/"+p for p in ("account", "adjust", "dividends", "identity", "pending",
+       "plan", "positions", "principal", "records", "refresh", "research", "risk", "trades")),
+}
 
 
 def validate_origin(value: str) -> str:
@@ -63,13 +101,45 @@ def create_access_key(path: Path) -> None:
 
 def read_access_key(path: Path) -> str:
     key = path.read_text(encoding="ascii").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", key):
-        raise ValueError("Generate the access key with --create-key; no default password is allowed")
+    if not 12 <= len(key) <= 256 or not key.isprintable():
+        raise ValueError("Administrator password must contain 12 to 256 printable characters")
     return key
 
 
 class HostedState(AppState):
+    assistant_enabled = False
     portfolio_desktop_notifications = False
+
+    def __init__(self, config_path, *, start_asset_monitor=True, shared_directory=None, report_books=None, public_sentiment_provider=None):
+        self.shared_directory = shared_directory
+        self.report_books = report_books
+        self.public_sentiment_provider = public_sentiment_provider
+        super().__init__(config_path, start_asset_monitor=start_asset_monitor)
+
+    def briefing_config(self):
+        raw = super().briefing_config()
+        if self.report_books:
+            books, _ = self.report_books()
+            raw["portfolios"] = [*raw.get("portfolios", []), *books]
+        return raw
+
+    def briefing_portfolio_snapshot(self):
+        snapshot = super().briefing_portfolio_snapshot()
+        if self.report_books:
+            books, monitor = self.report_books()
+            targets = {(p["market"], p["symbol"]) for book in books for p in book.get("positions", [])}
+            if targets:
+                shared = monitor.snapshot()
+                snapshot["quotes"].extend(q for q in shared["quotes"] if (q.get("market"), q.get("symbol")) in targets)
+                for field in ("fx_rates", "fx_details"):
+                    snapshot[field] = {**shared.get(field, {}), **snapshot.get(field, {})}
+        return snapshot
+
+    def portfolio_directory(self, raw=None, current=None, *, book_ids=None):
+        result = super().portfolio_directory(raw, current, book_ids=book_ids)
+        if self.shared_directory is not None and book_ids is None:
+            result["shared_portfolios"] = self.shared_directory()
+        return result
 
     def set_asset_system_notifications(self, enabled: bool) -> bool:
         return super().set_asset_system_notifications(False)
@@ -89,13 +159,155 @@ class HostedServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 32
 
-    def __init__(self, address, state: AppState, origin: str, key: str):
+    def __init__(self, address, state: AppState, origin: str, key: str, *, template=None):
         self.public_origin = validate_origin(origin)
         self.public_host = urlsplit(self.public_origin).netloc
-        self.app_state = state
-        self.credential_digest = hashlib.sha256(("stock:" + key).encode("ascii")).digest()
+        self.owner_state = state
+        self.accounts = HostedAccounts(state.config_path.parent / "accounts.sqlite3")
+        self.template = template
+        self._member_states = {}
+        self._group_states = {}
+        self._shared_states = {}
+        self._state_lock = threading.Lock()
+        self._request = threading.local()
+        self.credential_digest = hashlib.sha256(("admin:" + key).encode("ascii")).digest()
         self._slots = threading.BoundedSemaphore(32)
         super().__init__(address, HostedHandler)
+        from .daily_sentiment import DailySentiment
+        self.daily_sentiment = DailySentiment(state.config_path.parent / "data" / "daily_sentiment.db",
+                                              enabled=state._analysis_auto_enabled)
+        from .market_mood import public_snapshot
+        self.sentiment_snapshot = partial(public_snapshot, self.daily_sentiment, state.config_path.parent / "data" / "market_mood.db")
+        state.briefing_monitor.sentiment_snapshot_provider = self.sentiment_snapshot
+        state.shared_directory = self.admin_directory
+
+    def service_actions(self):
+        self.daily_sentiment.schedule()
+
+    @property
+    def app_state(self):
+        return getattr(self._request, "state", self.owner_state)
+
+    def shared_directory(self, user=None, *, group=None):
+        if group is not None:
+            user = getattr(self._request, "user", None)
+        grants = self.accounts.grants(user) if user else self.accounts.group_books(group)
+        if not grants:
+            return []
+        rows = self.owner_state.portfolio_directory(book_ids=grants)["portfolios"]
+        metrics = ("position_count", "principal_base", "principal_status", "net_assets_base",
+                   "base_valuation_complete", "valuation_current", "stale_valued_count",
+                   "total_market_value_base", "total_pnl_base", "total_pnl_pct", "daily_pnl_base",
+                   "daily_pnl_pct", "daily_pnl_count", "daily_pnl_complete", "daily_pnl_quote_time",
+                   "daily_pnl_delayed_count", "daily_pnl_prior_session_count", "daily_pnl_fx_reference_count",
+                   "daily_pnl_periods", "recorded_valued_count", "recorded_valuation_dates")
+        return [{"id": row["id"], "name": row["name"], "role": grants[row["id"]],
+                 "base_currency": row["base_currency"], "updated_at": row["updated_at"],
+                 "summary": {key: row["summary"].get(key) for key in metrics},
+                 "runtime": {key: row["runtime"].get(key) for key in ("status", "restored_from_cache")}}
+                for row in rows]
+
+    def group_report_books(self, group):
+        grants = self.accounts.group_books(group)
+        books = portfolios(self.owner_state.config_store.read())
+        return [book for book in books if book["id"] in grants], self.owner_state.portfolio_monitor
+
+    def active_workspaces(self):
+        """One entry per business workspace; MH personal archives are not live books."""
+        root = self.owner_state.config_path.parent
+        groups = {g['id']: g['name'] for g in self.accounts.groups()}
+        for group, name in groups.items():
+            path = root / 'groups' / str(group) / 'config.json'
+            if name == 'MH' and path.is_file():
+                yield 'group:' + str(group), name, path
+        for member in self.accounts.members():
+            if groups.get(member['group_id']) != 'MH':
+                path = root / 'members' / member['id'] / 'config.json'
+                if path.is_file():
+                    yield 'member:' + member['id'], member['display_name'], path
+
+    def admin_workspace(self, selector):
+        if not any(key == selector for key, _, _ in self.active_workspaces()):
+            raise PermissionError('工作空间不存在或已归档')
+        kind, identity = selector.split(':', 1)
+        if kind == 'member':
+            return self.member_state(identity, include_disabled=True)
+        with self._state_lock:
+            return self.group_state(int(identity))
+
+    def admin_directory(self):
+        rows = []
+        for selector, name, _ in self.active_workspaces():
+            state = self.admin_workspace(selector)
+            # Call the base method to avoid recursively including that member's grants.
+            directory = AppState.portfolio_directory(state)
+            rows.extend(dict(book, owner_workspace=selector, owner_name=name, role='edit')
+                        for book in directory['portfolios'])
+        return rows
+
+    def group_state(self, group):
+        # Caller holds _state_lock.
+        if group not in self._group_states:
+            root = self.owner_state.config_path.parent
+            config = initialize_workspace(root / 'groups' / str(group), self.template)
+            self._group_states[group] = HostedState(config, start_asset_monitor=self.owner_state._analysis_auto_enabled,
+                shared_directory=partial(self.shared_directory, group=group),
+                report_books=partial(self.group_report_books, group), public_sentiment_provider=self.sentiment_snapshot)
+        return self._group_states[group]
+
+    def member_state(self, user, *, include_disabled=False):
+        with self._state_lock:
+            group = self.accounts.shared_workspace_group(user)
+            if group is not None:
+                root = self.owner_state.config_path.parent
+                initialize_workspace(root / "members" / user, self.template)
+                private = self._member_states.pop(user, None)
+                if private:
+                    for key in [k for k in self._shared_states if k[0] == user and k[2] == private.config_path]:
+                        self._shared_states.pop(key).shutdown()
+                    private.shutdown()
+                return self.group_state(group)
+            if user not in self._member_states:
+                if not any(row["id"]==user and (row["enabled"] or include_disabled) for row in self.accounts.members()):
+                    raise PermissionError("账号已停用")
+                root = self.owner_state.config_path.parent / "members" / user
+                config = initialize_workspace(root, self.template)
+                self._member_states[user] = HostedState(config, start_asset_monitor=self.owner_state._analysis_auto_enabled,
+                                                        shared_directory=partial(self.shared_directory, user), public_sentiment_provider=self.sentiment_snapshot)
+            return self._member_states[user]
+
+    def restore_members(self):
+        for member in self.accounts.members():
+            if member["enabled"]:
+                self.member_state(member["id"])
+
+    def shared_state(self, user, member_state, book, *, owner=None):
+        owner = owner or self.owner_state
+        with self._state_lock:
+            key = (user, book, member_state.config_path, owner.config_path)
+            if key not in self._shared_states:
+                self._shared_states[key] = SharedPortfolioState(member_state, owner, book,
+                    native_ledger=owner is not self.owner_state)
+            return self._shared_states[key]
+
+    def set_member_enabled(self, user, enabled):
+        self.accounts.enable(user, enabled)
+        if enabled:
+            self.member_state(user)
+        else:
+            with self._state_lock:
+                for key in [k for k in self._shared_states if k[0] == user]:
+                    self._shared_states.pop(key).shutdown()
+                state = self._member_states.pop(user, None)
+                if state:
+                    state.shutdown()
+
+    def server_close(self):
+        super().server_close()
+        for state in self._shared_states.values():
+            state.shutdown()
+        for state in (*self._member_states.values(), *self._group_states.values()):
+            state.shutdown()
 
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
@@ -123,22 +335,62 @@ class HostedHandler(DashboardHandler):
         self.request.settimeout(20)
         super().setup()
 
+    def handle_one_request(self):
+        token = member_credentials.set(None)
+        try:
+            return super().handle_one_request()
+        finally:
+            member_credentials.reset(token)
+
     def end_headers(self):
+        if getattr(self, "_shared_revoked", False):
+            self.send_header("X-STock-Shared-Revoked", "1")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
+        # Native form POSTs need their Origin for the same-origin check.
+        self.send_header("Referrer-Policy", "same-origin")
         self.send_header("X-Robots-Tag", "noindex, nofollow")
         super().end_headers()
 
-    def _trusted_request(self) -> bool:
+    def _origin_ok(self) -> bool:
         # Do not trust forwarded host/origin headers. Only the configured HTTPS site is allowed.
         hosts = self.headers.get_all("Host", [])
         origins = self.headers.get_all("Origin", [])
         if (hosts != [self.server.public_host] or len(origins) > 1
                 or (origins and origins != [self.server.public_origin])
-                or self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none")
+                or (self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none")
+                    and not (self.command == "GET" and urlsplit(self.path).path in {"/","/account/login","/account/activate"}))
                 or (self.command != "GET" and origins != [self.server.public_origin])):
             self._send_json({"error": "请求来源与网站地址不一致"}, status=HTTPStatus.FORBIDDEN)
             return False
+        return True
+
+    def _cookie(self):
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        item = cookie.get("__Host-stock_session")
+        return item.value if item else ""
+
+    def _index_html(self, payload):
+        user = self.server._request.user
+        group = self.server.accounts.shared_workspace_group(user)
+        context = f' data-hosted-user="{views.e(user)}" data-workspace-group="{group or "personal"}"'
+        if getattr(self, "_shared_book", None):
+            context += f' data-shared-book="{views.e(self._shared_book)}" data-book-permission="{views.e(self._shared_role)}"'
+            context += f' data-book-workspace="{views.e(getattr(self, "_book_workspace", ""))}"'
+        return payload.replace(b'<html lang="zh-CN">',f'<html lang="zh-CN"{context}>'.encode(),1).replace(
+            b"<head>", b'<head><script src="/account/session.js"></script><link rel="stylesheet" href="/account/desktop.css">',1).replace(
+            b'</nav>', ('</nav>' + views.desktop_download(sidebar=True)).encode(), 1).replace(
+            b'<div class="topbar-actions">','<div class="topbar-actions"><a class="secondary-button" href="/account">我的账号</a>'.encode(),1).replace(
+            b'<div class="overview-workspace">', (
+                '<label class="hosted-overview-picker" hidden>总览分区<select id="hosted-overview-section">'
+                '<option value="market">市场速览</option><option value="briefing">早报 / 晚报</option>'
+                '<option value="analysis">市场分析</option></select></label><div class="overview-workspace">'
+            ).encode(),1)
+
+    def _user(self):
         authorizations = self.headers.get_all("Authorization", [])
         credentials = b""
         if len(authorizations) == 1 and authorizations[0].startswith("Basic "):
@@ -146,14 +398,335 @@ class HostedHandler(DashboardHandler):
                 credentials = base64.b64decode(authorizations[0][6:], validate=True)
             except (ValueError, binascii.Error):
                 pass
-        if not hmac.compare_digest(hashlib.sha256(credentials).digest(), self.server.credential_digest):
-            self.send_response(401)
-            self.send_header("WWW-Authenticate", 'Basic realm="STock invited workspace", charset="UTF-8"')
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+        if hmac.compare_digest(hashlib.sha256(credentials).digest(), self.server.credential_digest):
+            return "stock"
+        return self.server.accounts.identify(self._cookie())
+
+    def _trusted_request(self):
+        self._shared_book = None
+        self._book_workspace = ''
+        self._shared_revoked = False
+        if not self._origin_ok():
             return False
-        return True
+        user = self._user()
+        if user:
+            if self.headers.get("X-STock-Workspace", user) != user:
+                self._send_json({"error":"已切换账号，请重新载入工作台"},status=HTTPStatus.UNAUTHORIZED)
+                return False
+            try:
+                state = self.server.owner_state if user == "stock" else self.server.member_state(user)
+                group = state.config_path.parent.name if isinstance(state, HostedState) and state.report_books else None
+                if self.headers.get("X-STock-Group", group or "personal") != (group or "personal"):
+                    self._send_json({"error": "工作组已变更，请重新载入工作台", "workspace_changed": True}, status=HTTPStatus.CONFLICT)
+                    return False
+                if group:
+                    personal = self.server.owner_state.config_path.parent / "members" / user / "config.json"
+                    member_credentials.set((state.config_path, personal))
+                parsed = urlsplit(self.path)
+                query = parse_qs(parsed.query, keep_blank_values=True)
+                headers = self.headers.get_all("X-STock-Shared-Book", [])
+                scoped = query.get("shared_book", [])
+                workspace_headers = self.headers.get_all('X-STock-Book-Workspace', [])
+                workspace_query = query.get('book_workspace', [])
+                if (len(workspace_headers) > 1 or len(workspace_query) > 1
+                        or (workspace_headers and workspace_query and workspace_headers != workspace_query)):
+                    raise ValueError('工作空间编号不一致')
+                workspace_values = workspace_headers or workspace_query
+                if workspace_values and not (headers or scoped):
+                    raise ValueError('工作空间请求必须指定组合')
+                if headers or scoped:
+                    if len(headers)>1 or len(scoped)>1 or (headers and scoped and headers != scoped):
+                        raise ValueError("共享组合编号不一致")
+                    book = (headers or scoped)[0]
+                    owner = self.server.owner_state
+                    if workspace_values:
+                        if user != 'stock':
+                            raise PermissionError('仅管理员可以跨工作空间管理持仓')
+                        owner = self.server.admin_workspace(workspace_values[0])
+                        self._book_workspace = workspace_values[0]
+                    role = 'edit' if user == 'stock' else self.server.accounts.grants(user).get(book)
+                    if not role:
+                        self._shared_revoked = True
+                        raise PermissionError("没有此共享组合的权限")
+                    get_portfolio(owner.config_store.read(), book)
+                    if query.get("portfolio_id", [book]) != [book]:
+                        raise ValueError("所选组合与请求不一致")
+                    route = parsed.path
+                    if self.command == "GET":
+                        allowed = route in SHARED_GET or (route == "/api/research/inputs" and query.get("kind") == ["etf_holdings"])
+                    elif self.command == "POST":
+                        allowed = route in SHARED_POST and (role == "edit" or route in SHARED_REPORTS or route == "/api/portfolio/research")
+                    else:
+                        allowed = self.command == "DELETE" and role == "edit" and re.fullmatch(
+                            r"/api/portfolio/(?:positions(?:/[^/]+/[^/]+)?|dividends/[^/]+)", route)
+                    if not allowed:
+                        raise PermissionError("此操作超出共享组合权限")
+                    query["portfolio_id"] = [book]
+                    self.path = parsed._replace(query=urlencode(query,doseq=True)).geturl()
+                    self._shared_book, self._shared_role = book, role
+                    state = self.server.shared_state(user,state,book,owner=owner)
+                self.server._request.state = state
+            except (PermissionError, ValueError) as exc:
+                self._send_json({"error":str(exc)},status=HTTPStatus.FORBIDDEN if isinstance(exc,PermissionError) else HTTPStatus.BAD_REQUEST)
+                return False
+            self.server._request.user = user
+            return True
+        if self.command == "GET" and urlsplit(self.path).path in {"/", "/index.html"}:
+            self._html(views.signin(), 401)
+        else:
+            self._send_json({"error":"请登录 STock"}, status=HTTPStatus.UNAUTHORIZED)
+        return False
+
+    def _account_analysis_allowed(self):
+        return bool(self.server._request.user)
+
+    def _read_json(self, *, max_length=64_000):
+        payload = super()._read_json(max_length=max_length)
+        if self._shared_book:
+            if payload.get("portfolio_id", self._shared_book) != self._shared_book:
+                raise ValueError("提交的组合与当前共享组合不一致")
+            if (self._shared_role == "view" and urlsplit(self.path).path == "/api/portfolio/research"
+                    and payload.get("action") != "prepare_analysis_export"):
+                raise ValueError("只读成员不能修改组合研究")
+            payload["portfolio_id"] = self._shared_book
+        return payload
+
+    def _html(self, html, status=200, mime="text/html; charset=utf-8"):
+        data = html.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control","no-store")
+        csp = "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        if urlsplit(self.path).path == "/account/activate":
+            csp += "; script-src 'self'"
+        self.send_header("Content-Security-Policy", csp)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _redirect(self, target, cookie=None):
+        self.send_response(303)
+        if cookie is not None:
+            self.send_header("Set-Cookie", f"__Host-stock_session={cookie}; Max-Age={604800 if cookie else 0}; Path=/; Secure; HttpOnly; SameSite=Lax")
+            self.send_header("Clear-Site-Data", '"cache", "storage"')
+        self.send_header("Location", target)
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Length","0")
+        self.end_headers()
+
+    def _form(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if not 0 <= length <= 4096 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
+            raise ValueError("无效表单")
+        values = parse_qs(self.rfile.read(length).decode(), max_num_fields=12)
+        if any(len(v)!=1 for v in values.values()):
+            raise ValueError("表单字段重复")
+        return {k:v[0] for k,v in values.items()}
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/api/release-notice":
+            self._release_notice()
+        elif path == "/api/options/workspace":
+            self._options_workspace()
+        elif path.split("/")[1] == "account":
+            self._account()
+        else:
+            super().do_GET()
+
+    def do_POST(self):
+        path = urlsplit(self.path).path
+        if path == "/api/release-notice":
+            self._release_notice()
+        elif path == "/api/options/workspace":
+            self._options_workspace()
+        elif path.split("/")[1] == "account":
+            self._account()
+        else:
+            super().do_POST()
+
+    def _release_notice(self):
+        if not self._trusted_request():
+            return
+        accounts, user = self.server.accounts, self.server._request.user
+        if self.command == "GET":
+            self._send_json({"notice": None if accounts.release_read(user, RELEASE_NOTICE["id"]) else RELEASE_NOTICE})
+            return
+        try:
+            if self._read_json(max_length=512) != {"id": RELEASE_NOTICE["id"]}:
+                raise ValueError("更新简讯版本无效，请刷新页面")
+            accounts.mark_release_read(user, RELEASE_NOTICE["id"])
+            self._send_json({"ok": True})
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+    def _options_workspace(self):
+        if not self._trusted_request():
+            return
+        state = self.server.app_state
+        if not isinstance(state, HostedState):
+            self._send_json({"error": "请登录云端工作台"}, status=HTTPStatus.FORBIDDEN)
+            return
+        ledger = state.research_ledger
+        if self.command == "GET":
+            saved = ledger.inputs("options_practice", limit=1)["items"]
+            lessons = ledger.inputs("options_lesson", limit=20)["items"]
+            self._send_json({"completed": [r["identity"] for r in lessons],
+                             "revision": saved[0]["version"] if saved else 0,
+                             "exercise": saved[0]["payload"] if saved else None})
+            return
+        try:
+            data = self._read_json(max_length=500_000)
+            if "lesson" in data:
+                lesson = data["lesson"]
+                if lesson not in ("contract", "pricing", "cash", "roll", "risk", "soxl"):
+                    raise ValueError("无法识别的课程")
+                ledger.observe("options_lesson", lesson, {"completed": True})
+                self._send_json({"ok": True})
+                return
+            record, revision = data.get("exercise"), data.get("revision")
+            if (type(revision) is not int or revision < 0 or not isinstance(record, dict)
+                    or set(record) != {"version", "capital", "case", "actions"} or record["version"] != 1
+                    or type(record["capital"]) not in (int, float) or not 0 < record["capital"] <= 1e10
+                    or record["case"] not in ("standard", "soxl") or not isinstance(record["actions"], list)
+                    or len(record["actions"]) > 500 or any(not isinstance(a, dict) or a.get("type") not in
+                        ("open","advance","close","settle","roll","sell-shares") for a in record["actions"])):
+                raise ValueError("练习记录格式无效")
+            row = ledger.observe("options_practice", "workspace", record, expected_version=revision)
+            self._send_json({"revision": row["version"]})
+        except (TypeError, ValueError) as exc:
+            self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+    def _account(self):
+        if not self._origin_ok():
+            return
+        parsed = urlsplit(self.path)
+        route = parsed.path
+        post = self.command == "POST"
+        accounts = self.server.accounts
+        if not post and route == "/account/style.css":
+            self._html((UI_DIR/"hosted_accounts.css").read_text(encoding="utf-8"),mime="text/css; charset=utf-8")
+            return
+        if not post and route == "/account/desktop.css":
+            self._html((UI_DIR/"hosted_desktop.css").read_text(encoding="utf-8"),mime="text/css; charset=utf-8")
+            return
+        if not post and route == "/account/session.js":
+            self._html((UI_DIR/"hosted_session.js").read_text(encoding="utf-8"),mime="text/javascript; charset=utf-8")
+            return
+        if not post and route == "/account/activate.js":
+            self._html((UI_DIR/"hosted_activate.js").read_text(encoding="utf-8"),mime="text/javascript; charset=utf-8")
+            return
+        if not post and route in {"/account/login","/account/activate"}:
+            code = parse_qs(parsed.query).get("code", [""])[0][:80]
+            self._html(views.signin(route.endswith("activate") and bool(code), code=code))
+            return
+        fields = {}
+        try:
+            fields = self._form() if post else {}
+            if post and route in {"/account/login","/account/activate"}:
+                password = fields.get("password","")
+                if not 1 <= len(password) <= 256:
+                    raise ValueError("请检查账号和密码")
+                if route.endswith("activate"):
+                    user = accounts.activate(fields.get("code","").strip(),password,ticket=fields.get("ticket",""))
+                elif fields.get("name","").strip().casefold() == "admin":
+                    verifier = hashlib.sha256(("admin:"+password).encode()).digest()
+                    user = "stock" if hmac.compare_digest(verifier,self.server.credential_digest) else None
+                else:
+                    user = accounts.authenticate(fields.get("name",""),password)
+                if not user:
+                    raise ValueError("账号或密码错误，或账号已停用")
+                accounts.logout(self._cookie())
+                self._redirect("/",accounts.session(user))
+                return
+            user = self._user()
+            if not user:
+                self._html(views.signin(),401)
+                return
+            if post and route == "/account/logout":
+                accounts.logout(self._cookie())
+                self._redirect("/account/login","")
+                return
+            if post and route == "/account/password" and user != "stock":
+                accounts.change_password(user, fields.get("current",""), fields.get("new",""))
+                self._redirect("/account", accounts.session(user))
+                return
+            owner = self.server.owner_state
+            books = portfolios(owner.config_store.read())
+            if not post and route == "/account":
+                self._html(views.account_page(accounts,books,user))
+                return
+            if (not post and route == "/account/shared") or (post and route in {"/account/position","/account/trade"}):
+                query = parse_qs(parsed.query, keep_blank_values=True)
+                if any(len(values) != 1 for values in query.values()):
+                    raise ValueError('组合参数重复')
+                book = fields.get("book") if post else query.get("book",[""])[0]
+                workspace = fields.get('workspace', '') if post else query.get('workspace', [''])[0]
+                if workspace:
+                    if user != 'stock':
+                        self._html(views.page('仅管理员可操作', '<a href="/account">返回我的账号</a>'), 403)
+                        return
+                    owner = self.server.admin_workspace(workspace)
+                role = 'edit' if user == 'stock' else accounts.grants(user).get(book)
+                if not role or (post and role != "edit"):
+                    self._html(views.page("没有组合权限",'<a href="/account">返回我的账号</a>'),403)
+                    return
+                get_portfolio(owner.config_store.read(),book)
+                if post:
+                    if route.endswith("trade"):
+                        market,symbol = fields.get("target","").split(":",1)
+                        owner.adjust_position({k:fields[k] for k in ("quantity","execution_price","action","request_id")} |
+                                              {"market":market,"symbol":symbol,"portfolio_id":book})
+                    else:
+                        owner.add_position({k:fields[k] for k in ("name","symbol","market","quantity","average_cost")} | {"portfolio_id":book})
+                    self._redirect("/account/shared?"+urlencode({"book":book, "workspace":workspace}))
+                else:
+                    self.server._request.user = user
+                    self._shared_book, self._shared_role = book, role
+                    self._book_workspace = workspace
+                    self._serve_static("/")
+                return
+            if user != "stock":
+                self._html(views.page("仅管理员可操作",'<a href="/account">返回我的账号</a>'),403)
+                return
+            if not post and route == "/account/holdings":
+                workspaces = [("admin / MH 授权组合", books, '')]
+                for selector, name, path in self.server.active_workspaces():
+                    workspaces.append((name, portfolios(ConfigStore(path).read()), selector))
+                self._html(views.all_holdings(workspaces))
+                return
+            if post and route == "/account/invite":
+                name = fields.get("name","").strip()
+                ticket = accounts.invite(name, fields.get("group"))
+                self._html(views.account_page(accounts,books,user,initial_password=ticket,invited_name=name))
+                return
+            if post and route == "/account/revoke":
+                accounts.revoke_invite(fields.get("name",""))
+            elif post and route == "/account/group/create":
+                accounts.create_group(fields["name"])
+            elif post and route == "/account/group/remove":
+                accounts.remove_group(fields["group"])
+            elif post and route == "/account/group/member":
+                accounts.set_group(fields["name"], fields.get("group"))
+            elif post and route in {"/account/group/share","/account/group/unshare"}:
+                get_portfolio(owner.config_store.read(), fields["book"])
+                accounts.share_book(fields["group"], fields["book"], route.endswith("/share"), fields.get("role","view"))
+            elif post and route == "/account/enable":
+                self.server.set_member_enabled(fields["member"],fields["enabled"]=="1")
+            elif post and route == "/account/grant":
+                get_portfolio(owner.config_store.read(),fields["book"])
+                accounts.grant(fields["member"],fields["book"],fields["role"])
+            else:
+                self.send_error(404)
+                return
+            self._redirect("/account")
+        except (ValueError, KeyError, PermissionError) as exc:
+            if route in {"/account/login","/account/activate"}:
+                self._html(views.signin(route.endswith("activate"),str(exc),code=fields.get("code",""),
+                                        ticket=fields.get("ticket","")),400)
+            else:
+                self._html(views.page("操作未完成",'<a href="/account">返回账号管理</a>',message=str(exc)),
+                           403 if isinstance(exc, PermissionError) else 400)
 
 
 def main(argv=None) -> int:
@@ -161,25 +734,26 @@ def main(argv=None) -> int:
     parser.add_argument("--workspace", type=Path, default=Path("/var/lib/stock"))
     parser.add_argument("--template", type=Path, default=Path("/app/config.example.json"))
     parser.add_argument("--origin", default=os.environ.get("STOCK_PUBLIC_ORIGIN", ""))
-    parser.add_argument("--key-file", type=Path, default=Path("/run/secrets/access_key"))
+    parser.add_argument("--key-file", type=Path, default=Path("/run/secrets/admin_key"))
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--create-key", action="store_true")
     args = parser.parse_args(argv)
     if args.create_key:
         create_access_key(args.key_file)
-        print("Access key created. Keep it private; the login username is stock.")
+        print("Access key created. Keep it private; the login username is admin.")
         return 0
     origin = validate_origin(args.origin)
     key = read_access_key(args.key_file)
     config = initialize_workspace(args.workspace, args.template)
     state = HostedState(config)
     try:
-        server = HostedServer((args.host, args.port), state, origin, key)
+        server = HostedServer((args.host, args.port), state, origin, key, template=args.template)
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
         print(f"STock full application ready behind HTTPS proxy: {origin}", flush=True)
         try:
+            server.restore_members()
             server.serve_forever(poll_interval=0.5)
         finally:
             server.server_close()

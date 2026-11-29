@@ -298,6 +298,7 @@ const state = {
   portfolioSortDirection: "desc",
   portfolioTypeFilter: "all",
   portfolioSearch: "",
+  portfolioGroupModes: {},
   portfolioChartItem: null,
   portfolioChartMode: "daily",
   portfolioChartCandleInterval: "1m",
@@ -372,11 +373,23 @@ const assetEventLabels = {
 
 const marketLabels = { CN: "A股", HK: "港股", KR: "韩国", US: "美股", FUND: "中国基金" };
 const pendingGetRequests = new Map();
-const portfolioContext = {id: "default", detail: false, writes: 0, switching: false};
-try { portfolioContext.id = localStorage.getItem("stock.portfolio.selected") || "default"; } catch {}
+const sharedBookId = document.documentElement?.dataset?.sharedBook || "";
+const portfolioContext = {id: sharedBookId || "default", detail: Boolean(sharedBookId), writes: 0, switching: false};
+if (!sharedBookId) {
+  try { portfolioContext.id = localStorage.getItem("stock.portfolio.selected") || "default"; } catch {}
+}
 function portfolioRequestPath(path) {
-  if (portfolioContext.id === "default" || !/^\/api\/(?:(?:dashboard|runtime)(?:\?|$)|portfolio\/(?!chart)|investment(?:\/|\?|$))/.test(path)) return path;
-  return path + (path.includes("?") ? "&" : "?") + "portfolio_id=" + encodeURIComponent(portfolioContext.id);
+  if (!/^\/api\/(?:(?:dashboard|runtime)(?:\?|$)|portfolio\/(?!chart)|investment(?:\/|\?|$))/.test(path)) return path;
+  if ((sharedBookId || portfolioContext.id !== "default") && !/[?&]portfolio_id=/.test(path)) {
+    path += (path.includes("?") ? "&" : "?") + "portfolio_id=" + encodeURIComponent(portfolioContext.id);
+  }
+  // The investment file link navigates directly and cannot carry fetch headers.
+  if (sharedBookId && path.startsWith("/api/investment/export?")) {
+    path += "&shared_book=" + encodeURIComponent(sharedBookId);
+    const workspace = document.documentElement.dataset.bookWorkspace;
+    if (workspace) path += "&book_workspace=" + encodeURIComponent(workspace);
+  }
+  return path;
 }
 let apiReadGeneration = 0;
 
@@ -494,6 +507,11 @@ function signedPercent(value, digits = 2) {
   const number = Number(value);
   if (!Number.isFinite(number)) return "--";
   return `${number >= 0 ? "+" : ""}${number.toFixed(digits)}%`;
+}
+
+function pnlPercent(value) {
+  const text = signedPercent(value);
+  return text === "--" ? text : `（${text}）`;
 }
 
 function intervalLabel(value, fallback = 60) {
@@ -943,6 +961,11 @@ function portfolioReferenceValuation(portfolio, cached = false) {
     && (s.base_valuation_complete ?? s.valuation_complete) === true;
 }
 
+function portfolioRecordedValuationNote(summary) {
+  return summary.recorded_valued_count
+    ? `含 ${summary.recorded_valued_count} 项登记估值（${(summary.recorded_valuation_dates || []).join('、')}），非全部实时` : '';
+}
+
 function portfolioCapitalMetrics(portfolio, cached = false) {
   const s = portfolio.summary || {}, runtime = portfolio.runtime || {};
   const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -958,7 +981,8 @@ function portfolioCapitalMetrics(portfolio, cached = false) {
     : reference ? '参考值：按已有持仓报价、已记录现金及汇率计算；行情或汇率尚待确认。'
     : blocked ? '上次估值，等待行情确认'
     : ({unset:'请先填写并保存实际本金',empty:'暂无持仓，不计算盈亏率',incomplete:'缺少行情或汇率，暂不计算',unavailable:'行情或汇率不可用，暂不计算',available:'按有效持仓估值计算'})[s.principal_status] || '请先填写并保存实际本金';
-  return {rate, reference: reference || (estimated && rate != null), estimated, note};
+  return {rate, reference: reference || (estimated && rate != null), estimated,
+    note: [note, portfolioRecordedValuationNote(s)].filter(Boolean).join('；')};
 }
 
 function portfolioPrincipalValue(value) {
@@ -972,12 +996,98 @@ function formatPortfolioPrincipal(value) {
   return Number(value).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
 }
 
+function portfolioClassification(item) {
+  const plan = item.plan || {}, profile = item.whitelist_source?.profile || {};
+  const strategies = [...new Set(String(plan.strategy || '').split(/[；;]/).map(s => s.trim()).filter(Boolean))];
+  const strategy = strategies.length && strategies.some(s => s !== '实盘持仓')
+    ? strategies.filter(s => s !== '实盘持仓').sort((a, b) => a.localeCompare(b, 'zh-CN')).join(' / ') : '其他实盘';
+  const recordedIndustry = item.record_type === 'receivable' ? '现金管理' : item.record_type && item.name?.includes('黄金') ? '贵金属' : '';
+  const rawIndustry = plan.sector || profile.industry || profile.sector || item.industry || item.workspace?.sector || item.sector || plan.asset_class || recordedIndustry;
+  const industry = window.STockPortfolioResearch?.classificationName(rawIndustry) || rawIndustry || '待分类';
+  return {strategy, industry};
+}
+
+function groupPortfolioPositions(positions, mode) {
+  if (mode === 'none') return [{name: '', positions}];
+  const groups = new Map();
+  for (const item of positions) {
+    const name = portfolioClassification(item)[mode === 'industry' ? 'industry' : 'strategy'];
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(item);
+  }
+  const tail = name => ['其他实盘', '待分类'].includes(name) ? 1 : 0;
+  return [...groups].sort(([a], [b]) => tail(a) - tail(b) || a.localeCompare(b, 'zh-CN'))
+    .map(([name, items]) => ({name, positions: items}));
+}
+
+function appendPortfolioGroups(fragment, positions, mode) {
+  for (const group of groupPortfolioPositions(positions, mode)) {
+    if (group.name) {
+      const heading = el('div', 'portfolio-classification-heading');
+      heading.append(el('h3', '', group.name), el('span', '', `${group.positions.length} 项持仓`));
+      fragment.append(heading);
+    }
+    group.positions.forEach(item => fragment.append(item.record_type ? renderPortfolioRecordedAsset(item) : renderPortfolioPosition(item)));
+  }
+}
+
+function renderPortfolioRecordedAsset(item) {
+  const row = el('article', 'portfolio-position-row portfolio-position-compact portfolio-recorded-asset');
+  row.dataset.recordedAssetId = item.id;
+  const receivable = item.record_type === 'receivable';
+  const baseCurrency = state.dashboard?.portfolio?.base_currency || 'CNY';
+  const asset = el('div', 'portfolio-asset');
+  const heading = el('div', 'portfolio-asset-heading');
+  heading.append(el('span', 'market-badge', receivable ? '回购' : '登记'), el('strong', '', item.name));
+  const code = [item.symbol, item.broker_code ? `券商代码 ${item.broker_code}` : ''].filter(Boolean).join(' · ');
+  const classification = portfolioClassification(item);
+  asset.append(heading, el('span', 'portfolio-asset-meta', code),
+    el('small', 'portfolio-classification-label', `${classification.strategy} · ${classification.industry}`),
+    el('small', 'portfolio-recorded-note', receivable ? '按登记本金估值' : '按截图市值估值 · 行情标的待核实'));
+  const core = el('section', 'pw-content');
+  const metrics = el('div', 'pw-metrics');
+  const cost = Number.isFinite(item.average_cost) ? `¥${item.average_cost.toFixed(4)}` : '--';
+  const daily = portfolioStat('portfolio-daily-pnl', '今日盈亏', '--', '');
+  daily.title = '登记记录没有当日可比行情，不计算当日盈亏';
+  const pnl = portfolioStat('portfolio-pnl pw-inline-result', '浮动盈亏 · 参考',
+    formatPortfolioMoney(item.pnl_base, baseCurrency, true), pnlPercent(item.pnl_pct),
+    item.pnl_base > 0 ? 'positive' : item.pnl_base < 0 ? 'negative' : '');
+  const weight = portfolioStat('portfolio-weight', '仓位', item.weight_pct == null ? '--' : `${item.weight_pct.toFixed(1)}%`, '');
+  const track = el('div', 'portfolio-weight-track'), fill = el('i');
+  fill.style.width = `${clamp(item.weight_pct || 0, 0, 100)}%`; track.append(fill); weight.append(track);
+  metrics.append(
+    portfolioStat('portfolio-quantity', '持仓数量', `${formatPositionQuantity(item.quantity)} 份`, ''),
+    portfolioStat('portfolio-unit-cost', '成本价 · 人民币', cost, ''),
+    portfolioStat('portfolio-value', '折合市值', formatPortfolioMoney(item.market_value_base, baseCurrency, true), ''),
+    daily, pnl, weight,
+  );
+  const note = el('small', 'portfolio-recorded-note', [
+    item.as_of ? `${item.as_of} 券商截图` : '券商截图 · 日期待补',
+    item.included_in_market_value
+      ? receivable ? '本金已计入组合市值，总资产不再重复加上这笔应收款。' : '按截图市值计入组合市值及总资产；行情标的待核实，不代表实时价格。'
+      : receivable ? '本金已列入应收账款；此处展示原始记录。' : '保留原始数量与成本，行情确认前不计入实时估值。',
+  ].join(' · '));
+  core.append(metrics, note);
+  const status = el('div', 'portfolio-actions');
+  status.append(el('small', 'portfolio-recorded-note', '登记估值'));
+  row.append(asset, core, status);
+  return row;
+}
+
 function renderPortfolio(data) {
   window.Investment?.renderFx();
   const portfolio = data.portfolio || {};
   const summary = portfolio.summary || {};
   const runtime = portfolio.runtime || {};
   const positions = portfolio.positions || [];
+  const recordedAssets = (portfolio.recorded_assets || []).map(item => ({...item,
+    pnl_pct: item.cost_value_base > 0 && Number.isFinite(item.pnl_base) ? item.pnl_base / item.cost_value_base * 100 : null,
+    weight_pct: summary.base_valuation_complete && summary.total_market_value_base > 0 && Number.isFinite(item.market_value_base)
+      ? item.market_value_base / summary.total_market_value_base * 100 : null,
+  }));
+  const groupMode = state.portfolioGroupModes[portfolio.id || portfolioContext.id]
+    || (portfolio.account?.owner === '温州' ? 'strategy' : 'none');
+  document.getElementById('portfolio-group-by').value = groupMode;
   renderPortfolioAlerts(portfolio);
   const principalInput = document.getElementById("portfolio-principal-input");
   const principal = portfolio.account?.principal ?? summary.principal_cny;
@@ -1000,17 +1110,22 @@ function renderPortfolio(data) {
     const typeMatches = state.portfolioTypeFilter === "all"
       || (state.portfolioTypeFilter === "fund" && item.market === "FUND")
       || (state.portfolioTypeFilter === "stock" && item.market !== "FUND");
-    const haystack = `${item.name || ""} ${item.symbol || ""} ${item.fund_type || ""}`.toLocaleLowerCase();
+    const classification = portfolioClassification(item);
+    const haystack = `${item.name || ""} ${item.symbol || ""} ${item.broker_code || ""} ${item.fund_type || ""} ${classification.strategy} ${classification.industry}`.toLocaleLowerCase();
     return typeMatches && (!query || haystack.includes(query));
   };
   const filteredPositions = positions.filter(matchesHoldingFilter);
+  const filteredRecorded = recordedAssets.filter(matchesHoldingFilter);
   const pending = portfolio.pending_positions || [];
   const filteredPending = pending.filter(matchesHoldingFilter);
-  const displayPositions = sortedPortfolioPositions(filteredPositions);
+  const displayPositions = sortedPortfolioPositions([...filteredPositions, ...filteredRecorded]);
   syncPortfolioSortControls();
   const baseCurrency = portfolio.base_currency || "CNY";
   setPortfolioMetric("portfolio-net-assets", formatPortfolioMoney(summary.net_assets_base, baseCurrency, true));
-  document.getElementById('portfolio-net-assets').title = `总资产＝组合市值＋库存现金＋应收账款－应付账款，折算 ${baseCurrency}。${capital.note}`;
+  const assetFormula = summary.receivable_in_market_value_base
+    ? '组合市值＋库存现金＋未计入市值的应收账款－应付账款' : '组合市值＋库存现金＋应收账款－应付账款';
+  document.getElementById('portfolio-net-assets').title = `总资产＝${assetFormula}，折算 ${baseCurrency}。${capital.note}`;
+  document.getElementById('portfolio-net-assets').parentElement.querySelector('small').textContent = assetFormula;
   setPortfolioMetric("portfolio-cash-value", formatPortfolioMoney(summary.cash_base, baseCurrency, true));
   const cashNote = document.getElementById('portfolio-cash-status');
   cashNote.textContent = `${summary.cash_status === 'estimated' ? '自动估算' : summary.cash_status === 'manual' ? '手动录入' : '待设置'} · ${baseCurrency}`;
@@ -1020,6 +1135,16 @@ function renderPortfolio(data) {
   for (const id of ["portfolio-market-value", "portfolio-cost-value"]) {
     document.getElementById(id).parentElement.querySelector("small").textContent = `折算 ${baseCurrency}`;
     document.getElementById(id).title = `折算 ${baseCurrency}`;
+  }
+  const recordedNote = portfolioRecordedValuationNote(summary);
+  const marketTile = document.getElementById('portfolio-market-value').parentElement;
+  marketTile.querySelector('span').textContent = recordedNote ? '组合市值 · 参考' : '组合市值';
+  document.getElementById('portfolio-net-assets').parentElement.querySelector('span').textContent = recordedNote ? '总资产 · 参考' : '总资产';
+  marketTile.querySelector('small').classList.toggle('portfolio-recorded-valuation', Boolean(recordedNote));
+  if (recordedNote) {
+    document.getElementById('portfolio-market-value').parentElement.querySelector('small').textContent = recordedNote;
+    document.getElementById('portfolio-market-value').title += `；${recordedNote}`;
+    document.getElementById('portfolio-cost-value').parentElement.querySelector('small').textContent = '含其他账户记录的登记成本';
   }
   setPortfolioMetric("portfolio-market-value", formatPortfolioMoney(summary.total_market_value_base, baseCurrency, true));
   setPortfolioMetric("portfolio-cost-value", formatPortfolioMoney(summary.total_cost_base, baseCurrency, true));
@@ -1036,12 +1161,12 @@ function renderPortfolio(data) {
   dailyCoverage.title = dailyCoverage.textContent;
   document.getElementById('portfolio-daily-pnl').title = dailyCoverage.textContent;
   const dailyPctNode = document.getElementById('portfolio-daily-pnl-pct');
-  dailyPctNode.textContent = signedPercent(summary.daily_pnl_pct);
+  dailyPctNode.textContent = pnlPercent(summary.daily_pnl_pct);
   dailyPctNode.className = summary.daily_pnl_pct > 0 ? 'positive' : summary.daily_pnl_pct < 0 ? 'negative' : '';
   dailyPctNode.title = `可计算持仓的当日盈亏 ÷ 同批持仓的昨收市值；${dailyCoverage.textContent}。按当前持仓数量估算，不含日内交易和汇兑损益。`;
   const pnlPct = summary.total_pnl_pct;
   const pnlPctNode = document.getElementById("portfolio-total-pnl-pct");
-  pnlPctNode.textContent = signedPercent(pnlPct);
+  pnlPctNode.textContent = pnlPercent(pnlPct);
   pnlPctNode.className = pnlPct > 0 ? "positive" : pnlPct < 0 ? "negative" : "";
   document.getElementById('portfolio-market-value').title += ` · 已估值 ${summary.valued_count ?? summary.priced_count ?? 0}/${summary.position_count || 0}${summary.valuation_complete === false ? ' · 部分汇总' : ''}${summary.stale_valued_count ? ` · ${summary.stale_valued_count} 项报价或汇率待确认` : ''}`;
 
@@ -1051,6 +1176,9 @@ function renderPortfolio(data) {
   statusText.textContent = !positions.length
     ? "等待持仓"
     : runtime.restored_from_cache ? "上次行情快照 · 待确认" : runtime.refresh_in_progress ? "正在更新行情" : summary.valuation_current === false ? "参考估值 · 行情或汇率待确认" : (runtime.errors || []).length ? `${runtime.errors.length} 项行情警告` : "持仓行情已同步";
+  if (recordedNote) statusText.textContent = recordedNote;
+  if (summary.unresolved_position_count && !summary.base_valuation_complete)
+    statusText.textContent = `${summary.unresolved_position_count} 项资产待补资料 · 总资产暂不汇总${recordedNote ? ' · ' + recordedNote : ''}`;
   const hasFunds = positions.some((item) => item.market === "FUND");
   document.getElementById("portfolio-update-caption").textContent = runtime.updated_at
     ? `${hasFunds ? `股票行情 ${intervalLabel(runtime.interval_seconds, 20)}更新 · 基金净值按交易日确认` : `行情 ${intervalLabel(runtime.interval_seconds, 20)}更新`} · ${formatDate(runtime.updated_at, true)}`
@@ -1058,13 +1186,18 @@ function renderPortfolio(data) {
 
   const list = document.getElementById("portfolio-position-list");
   list.replaceChildren();
-  if (!positions.length && !pending.length) {
+  if (!positions.length && !pending.length && !recordedAssets.length) {
     list.append(emptyState("还没有持仓", "点击“新增持仓”录入第一笔仓位"));
-  } else if (!displayPositions.length && !filteredPending.length) {
+  } else if (!displayPositions.length && !filteredPending.length && !filteredRecorded.length) {
     list.append(emptyState("没有匹配的标的", "调整筛选条件或搜索关键词"));
   } else {
     const fragment = document.createDocumentFragment();
-    displayPositions.forEach((item) => fragment.append(renderPortfolioPosition(item)));
+    appendPortfolioGroups(fragment, displayPositions, groupMode);
+    if (displayPositions.length && filteredPending.length) {
+      const heading = el('div', 'portfolio-classification-heading');
+      heading.append(el('h3', '', '待建仓'), el('span', '', `${filteredPending.length} 项候选`));
+      fragment.append(heading);
+    }
     if (window.PortfolioPending) filteredPending.forEach((item) => fragment.append(window.PortfolioPending.render(item)));
     list.append(fragment);
   }
@@ -1125,21 +1258,26 @@ function renderPortfolioPosition(item) {
   const assetMeta = el("span", "portfolio-asset-meta", [item.symbol, item.holding_status || "已建仓", isFund ? item.fund_type : ""].filter(Boolean).join(" · "));
   assetMeta.title = assetMeta.textContent;
   const quoteLine = el("div", "portfolio-asset-quote");
-  const quoteLink = el("a", "portfolio-quote-link", formatPortfolioUnitPrice(item.price, item.currency, item.market));
+  const hasQuote = isFund || ["live", "closed", "break"].includes(item.quote_status);
+  const quoteLink = el("a", "portfolio-quote-link", hasQuote ? formatPortfolioUnitPrice(item.price, item.currency, item.market) : "实时源缺失");
   quoteLink.href = item.source_url;
   quoteLink.target = "_blank";
   quoteLink.rel = "noopener noreferrer";
   quoteLink.title = isFund ? `${item.price_label || "已确认净值"} · ${item.quote_source || "基金数据源"}` : `打开 ${item.name} 行情页`;
   const quoteCaption = isFund
     ? `${signedPercent(item.change_pct)} · ${item.nav_date ? item.nav_date.slice(5) : "等待净值"}`
-    : signedPercent(item.change_pct);
+    : hasQuote ? signedPercent(item.change_pct) : "";
   quoteLine.append(quoteLink, el("span", scoreClass(item.change_pct), quoteCaption));
   asset.append(assetTop, instrumentBriefNode(item, true), assetMeta, quoteLine);
+  const classification = portfolioClassification(item);
+  const classificationLine = el('small', 'portfolio-classification-label', `${classification.strategy} · ${classification.industry}`);
+  classificationLine.title = `策略：${classification.strategy}；行业：${classification.industry}`;
+  asset.append(classificationLine);
   if(item.market === "US") {
     const sessionLine=el("small","portfolio-session-note",`${item.price_label || "最新价"} · ${item.quote_time ? formatDate(item.quote_time,true) : "等待报价"}`);
     sessionLine.title=[item.source_note,item.quote_error].filter(Boolean).join(" · ");
     if(item.quote_status !== "live")sessionLine.append(el("span","",item.quote_status === "closed" ? " · 休市" : item.quote_status === "delayed" ? " · 延迟" : item.market_session === "overnight" ? " · 夜盘待更新" : " · 待更新"));
-    if(item.extended_change_pct != null)sessionLine.append(el("span",scoreClass(item.extended_change_pct),` · 时段 ${signedPercent(item.extended_change_pct)}`));
+    if(hasQuote && item.extended_change_pct != null)sessionLine.append(el("span",scoreClass(item.extended_change_pct),` · 时段 ${signedPercent(item.extended_change_pct)}`));
     asset.append(sessionLine);
   }
 
@@ -1149,9 +1287,15 @@ function renderPortfolioPosition(item) {
     `${formatPositionQuantity(item.quantity)} ${isFund ? "份" : "股"}`,
     window.PortfolioWorkspace ? '' : `均价 ${formatPortfolioUnitPrice(item.average_cost, item.currency, item.market)}`,
   );
-  const cost = portfolioStat('portfolio-unit-cost', '成本价',
-    formatPortfolioUnitPrice(item.average_cost, item.currency, item.market), '');
-  cost.title = `每${isFund ? '份' : '股'}持仓成本 · ${item.currency}`;
+  const displayBaseCost = item.cost_display_currency === baseCurrency;
+  const costCurrency = displayBaseCost ? baseCurrency : item.currency;
+  const unitCost = displayBaseCost
+    ? (Number.isFinite(item.cost_value_base) && item.quantity > 0 ? item.cost_value_base / item.quantity : null)
+    : item.average_cost;
+  const cost = portfolioStat('portfolio-unit-cost', displayBaseCost && item.currency !== baseCurrency ? '折算成本价' : '成本价',
+    formatPortfolioUnitPrice(unitCost, costCurrency, item.market), '');
+  cost.title = `每${isFund ? '份' : '股'}持仓成本 · ${costCurrency}`;
+  if (displayBaseCost && item.currency !== baseCurrency) cost.title += `；原币账面成本 ${formatPortfolioUnitPrice(item.average_cost, item.currency, item.market)}`;
   const value = portfolioStat(
     "portfolio-value",
     "折合市值",
@@ -1166,7 +1310,7 @@ function renderPortfolioPosition(item) {
     formatPortfolioMoney(item.daily_pnl_base, baseCurrency, true),
     isFund && item.nav_date
       ? `${item.nav_date.slice(5)} 净值日 ${formatPortfolioMoney(item.latest_nav_pnl_cny, "CNY", true)}`
-      : item.daily_pnl_base == null ? '--' : signedPercent('daily_change_pct' in item ? item.daily_change_pct : item.change_pct),
+      : item.daily_pnl_base == null ? '--' : pnlPercent('daily_change_pct' in item ? item.daily_change_pct : item.change_pct),
     dailyTone,
   );
   const pnlValue = Number(item.pnl || 0);
@@ -1175,7 +1319,7 @@ function renderPortfolioPosition(item) {
     "portfolio-pnl",
     "浮动盈亏",
     formatPortfolioMoney(item.pnl_base, baseCurrency, true),
-    item.pnl_pct === null ? "--" : signedPercent(item.pnl_pct),
+    pnlPercent(item.pnl_pct),
     pnlTone,
   );
   const weight = el("div", "portfolio-stat portfolio-weight");
@@ -2285,7 +2429,7 @@ function renderKoreaStockPrice(data, definition, movement, quoteData) {
   const item = quoteData || movement || {};
   const changePct = Number(item.change_pct || 0);
   const hasChange = item.change_pct != null && Number.isFinite(Number(item.change_pct));
-  const hasQuote = Number.isFinite(Number(item.price)) && Number(item.price) > 0;
+  const hasQuote = ["live","closed"].includes(quoteData?.status) && Number.isFinite(Number(item.price)) && Number(item.price) > 0;
   const changeClass = !hasQuote ? "neutral" : changePct >= 0 ? "positive" : "negative";
   const quoteChart = (quoteData?.chart || []).filter((point) =>
     Array.isArray(point) && Number.isFinite(Number(point[1])),
@@ -2306,7 +2450,7 @@ function renderKoreaStockPrice(data, definition, movement, quoteData) {
   const header = el("div", "asset-card-header");
   const marketOpen = Boolean(data.korea_quotes?.market_open);
   const sourceLabel = quoteData?.status === "stale"
-    ? "上一有效报价 ↗"
+    ? "实时源缺失 ↗"
     : marketOpen ? "最新报价 ↗" : "最近收盘 ↗";
   const source = el("a", "asset-source-link", sourceLabel);
   source.href = sourceUrl;
@@ -2597,31 +2741,43 @@ function renderAdrPremium(premium) {
   return cell;
 }
 
-function renderRuntime(data) {
-  const runtime = data.runtime || {};
+const headerStatus = {runtime: {}, portfolioErrors: [], cached: true, error: null};
+
+function renderHeaderStatus() {
+  const runtime = headerStatus.runtime;
   const lastRun = runtime.last_run;
   const sideDot = document.getElementById("sidebar-status-dot");
+  if (!sideDot) return;
   sideDot.className = "status-dot";
-  if (data._startup_cache) {
-    sideDot.classList.add("warning");
-    document.getElementById("sidebar-status").textContent = "已恢复快照";
-    document.getElementById("sidebar-status-detail").textContent = "等待本次同步";
+  let status;
+  const errors = [...(lastRun?.errors || []), ...(runtime.last_movement_run?.errors || []), ...headerStatus.portfolioErrors];
+  if (headerStatus.error) {
+    sideDot.className += " warning";
+    status = `数据未同步，保留上次数据 · ${headerStatus.error.message} · 点击重试`;
+  } else if (headerStatus.cached) {
+    sideDot.className += " warning";
+    status = "数据未同步，等待本次同步 · 点击重试";
+  } else if (errors.length) {
+    sideDot.className += " error";
+    status = `数据源有问题，${errors.length} 项 · ${errors.join("；")}`;
   } else if (runtime.scan_in_progress || runtime.movement_scan_in_progress) {
-    sideDot.classList.add("running");
-    document.getElementById("sidebar-status").textContent = "检测进行中";
-    document.getElementById("sidebar-status-detail").textContent = "请稍候";
-  } else if ((lastRun && lastRun.errors && lastRun.errors.length) || (runtime.last_movement_run?.errors || []).length) {
-    const errors = [...(lastRun?.errors || []), ...(runtime.last_movement_run?.errors || [])];
-    sideDot.classList.add("warning");
-    document.getElementById("sidebar-status").textContent = "数据源警告";
-    document.getElementById("sidebar-status-detail").textContent = `${errors.length} 项`;
+    sideDot.className += " running";
+    status = "正常运行，检测进行中";
   } else if (lastRun) {
-    document.getElementById("sidebar-status").textContent = "系统正常";
-    document.getElementById("sidebar-status-detail").textContent = formatDate(lastRun.finished_at, true);
+    status = `正常运行，${formatDate(lastRun.finished_at, true)}`;
   } else {
-    document.getElementById("sidebar-status").textContent = "系统就绪";
-    document.getElementById("sidebar-status-detail").textContent = "等待检测";
+    status = "正常运行，等待检测";
   }
+  sideDot.title = status;
+  sideDot.setAttribute("aria-label", status);
+}
+
+function renderRuntime(data) {
+  const runtime = data.runtime || {};
+  headerStatus.runtime = runtime;
+  if (data._startup_cache) headerStatus.cached = true;
+  if (data.portfolio) headerStatus.portfolioErrors = data.portfolio.runtime?.errors || [];
+  renderHeaderStatus();
   updateScanButton(Boolean(runtime.scan_in_progress));
   updateMovementButton(Boolean(runtime.movement_scan_in_progress));
 }
@@ -2829,14 +2985,22 @@ function renderAssets(data) {
   document.getElementById("asset-alert-test-button").disabled = !runtime.system_notifications_available;
   document.getElementById("probability-method").textContent = `${runtime.probability_method || "多因子研究信号"}；不代表真实命中率，也不构成投资建议。`;
   updateAssetRefreshButton(updating);
-  renderAssetPriceCards(data.assets || [], runtime);
+  const history = data.assets || [], current = data.current_quotes || {};
+  const items = [...history,...Object.values(current).filter(q=>!history.some(row=>row.key===q.key))];
+  if (!items.some(row => row.key === "OIL")) items.push({key:"OIL",name:"WTI 原油"});
+  renderAssetPriceCards(items, runtime,current,data.oil_reference);
   renderProbabilityTable(data.probabilities || []);
   renderFreshnessStatus();
   renderAssetOutlooks(data.outlooks || []);
   renderAssetNewsColumns(data.news || []);
 }
 
-function renderAssetPriceCards(items, runtime = {}) {
+function recentAssetQuote(quote) {
+  const age = Date.now() - Date.parse(quote?.price_time || "");
+  return age >= 0 && age <= 120000 ? quote : null;
+}
+
+function renderAssetPriceCards(items, runtime = {}, current = {}, oilReference = null) {
   const containers = {
     GOLD: document.getElementById("asset-price-gold"),
     BTC: document.getElementById("asset-price-btc"),
@@ -2860,26 +3024,29 @@ function renderAssetPriceCards(items, runtime = {}) {
     const nameRow = el("div", "asset-name-row");
     nameRow.append(el("strong", "", item.name));
     if (chartContext) nameRow.append(minuteChartButton({market:"ASSET", symbol:item.key, name:chartContext[0], currency:item.key === "US5Y" ? "%" : "USD", chartBrief:chartContext[1]}));
-    identity.append(nameRow, el("small", "", [item.subtitle, item.symbol].filter(Boolean).join(" · ")));
-    const quoteAgeLimit = ["OIL", "US5Y"].includes(item.key) ? 1800 : 180;
-    const quoteState = item.quote_status === "closed" ? "休市" : item.quote_status === "stale" || Number(item.age_seconds || 0) > quoteAgeLimit
-      ? "上次报价" : item.delayed ? "延迟" : "";
-    const source = el("a", "asset-quote-time", formatDate(item.price_time, true));
-    source.href = item.source_url;
+    const direct = recentAssetQuote(current[item.key]);
+    const reference = item.key === "OIL" && !direct ? recentAssetQuote(oilReference) : null;
+    const live = direct || reference;
+    identity.append(nameRow, el("small", "", item.key === "OIL" ?
+      (reference ? `${reference.name} · ${reference.source} · 实时参考` : "NYMEX WTI 近月期货 · USD/桶") :
+      [item.subtitle, item.symbol].filter(Boolean).join(" · ")));
+    const quoteState = reference ? "实时参考" : live ? "实时" : "实时源缺失";
+    const source = el("a", "asset-quote-time", live ? formatDate(live.price_time, true) : "—");
+    if (live?.source_url || item.source_url) source.href = live?.source_url || item.source_url;
     source.target = "_blank";
     source.rel = "noopener noreferrer";
-    source.title = [item.source, item.contract_name, item.quote_note].filter(Boolean).join(" · ");
-    source.setAttribute("aria-label", `${item.name}报价来源 · ${formatDate(item.price_time, true)}`);
+    source.title = live ? live.source : [quoteState, item.contract_name, item.quote_note].filter(Boolean).join(" · ");
+    source.setAttribute("aria-label", `${item.name} · ${source.title}`);
     header.append(identity);
 
     const quote = el("div", "asset-quote-row");
     const price = el("div", "asset-current-price");
-    price.append(el("strong", "", formatAssetPrice(item)), el("span", "", item.unit || item.currency || "USD"));
+    price.append(el("strong", "", live ? formatAssetPrice(live) : "—"), el("span", "", live?.unit || item.unit || (item.key === "OIL" ? "USD/桶" : item.currency || "USD")));
     const yieldQuote = item.key === "US5Y";
-    const changeValue = yieldQuote ? item.change_bps : item.change_24h;
+    const changeValue = yieldQuote ? live?.change_bps : live?.change_pct ?? live?.change_24h;
     const change = el("div", `asset-change ${changeValue == null ? "neutral" : Number(changeValue) >= 0 ? "positive" : "negative"}`);
-    const changeText = yieldQuote ? (changeValue == null ? "--" : `${Number(changeValue) >= 0 ? "+" : ""}${Number(changeValue).toFixed(2)} bp`) : signedPercent(changeValue);
-    change.append(el("strong", "", changeText), el("span", "", yieldQuote ? "较前收 · 收益率变化" : "近24小时"));
+    const changeText = changeValue == null ? "—" : yieldQuote ? `${Number(changeValue) >= 0 ? "+" : ""}${Number(changeValue).toFixed(2)} bp` : signedPercent(changeValue);
+    change.append(el("strong", "", changeText), el("span", "", yieldQuote ? "较前收 · 收益率变化" : live?.change_pct != null ? "较前收" : changeValue != null ? "近24小时" : "涨跌幅"));
     quote.append(price, change);
 
     const canvas = document.createElement("canvas");
@@ -2896,6 +3063,7 @@ function renderAssetPriceCards(items, runtime = {}) {
     const timing = el("div", "asset-quote-timing");
     timing.append(el("span", "", quoteState ? `报价时间 · ${quoteState}` : "报价时间"), source);
     metrics.append(timing);
+    if (reference) metrics.prepend(el("small", "", "走势图及高低点采用 WTI 期货行情"));
     card.append(header, quote, canvas, metrics);
     container.append(card);
     window.requestAnimationFrame(() => drawAssetSparkline(canvas, item.chart || [], Number(item.change_24h) >= 0));
@@ -3108,6 +3276,7 @@ async function refreshAssets({ silent = false } = {}) {
     const data = await api("/api/assets");
     renderAssets(data);
   } catch (error) {
+    if (state.assets) renderAssets({...state.assets});
     if (!silent) showToast(error.message, "error");
   }
 }
@@ -3288,33 +3457,92 @@ function pollTrumpStatus() {
 }
 
 let analysisCredentialPending = false;
-function renderAnalysisCredential(status) {
-  const label = document.getElementById("analysis-key-status");
-  if (!label) return;
-  const environment = status?.source === "environment";
-  label.textContent = status?.error || (environment ? "使用环境变量 · 在启动环境中管理" : status?.configured ? "本机密钥已保存 · 尚不代表连接成功" : "未配置 · 完整叙事需模型接口");
-  for (const id of ["analysis-key-input", "analysis-key-save", "analysis-key-clear"]) {
-    document.getElementById(id).disabled = analysisCredentialPending || environment;
-  }
+let analysisCredentialDirty = false;
+const analysisField = name => document.getElementById("analysis-" + name);
+
+function selectedModelSettings() {
+  return {provider: analysisField("provider").value, model: analysisField("model").value.trim(), base_url: analysisField("url").value.trim()};
 }
 
-async function saveAnalysisCredential(clear = false) {
+function renderAnalysisCredential(status) {
+  const select = analysisField("provider");
+  if (!select || !status?.providers) return;
+  if (!select.options.length) {
+    for (const [id, preset] of Object.entries(status.providers)) select.add(new Option(preset.label, id));
+  }
+  if (!analysisCredentialDirty) {
+    select.value = status.provider;
+    analysisField("model").value = status.model;
+    analysisField("url").value = status.base_url;
+  }
+  const selected = selectedModelSettings();
+  const sameEndpoint = selected.provider === status.provider && selected.base_url === status.base_url;
+  const sameModel = sameEndpoint && selected.model === status.model;
+  const environment = sameEndpoint && status.source === "environment";
+  analysisField("url-row").hidden = Boolean(status.providers[selected.provider]?.base_url);
+  analysisField("key-status").textContent = !sameEndpoint ? "保存后使用所选服务商的密钥" : status.error ||
+    (environment ? "使用环境变量 · 在启动环境中管理" : status.configured ? "密钥已保存 · 尚不代表连接成功" : "尚未配置");
+  for (const field of ["provider", "model", "url"]) analysisField(field).disabled = analysisCredentialPending;
+  analysisField("key-input").disabled = analysisCredentialPending || environment;
+  analysisField("key-save").disabled = analysisCredentialPending || (sameModel && environment);
+  analysisField("key-clear").disabled = analysisCredentialPending || !sameModel || !["windows_dpapi", "account"].includes(status.source);
+  analysisField("key-test").disabled = analysisCredentialPending || !sameModel || !status.configured || Boolean(analysisField("key-input").value);
+}
+
+function editAnalysisCredential(field) {
+  const status = state.dashboard?.settings?.api_credential;
+  if (!status?.providers) return;
+  analysisCredentialDirty = true;
+  if (field === "provider") {
+    const preset = analysisField("provider").value === status.provider ? status : status.providers[analysisField("provider").value];
+    analysisField("model").value = preset.model;
+    analysisField("url").value = preset.base_url;
+  }
+  if (field === "provider" || field === "url") analysisField("key-input").value = "";
+  renderAnalysisCredential(status);
+}
+
+async function saveAnalysisCredential(clear = false, refresh = true) {
   if (analysisCredentialPending) return;
-  const input = document.getElementById("analysis-key-input"), apiKey = input.value.trim();
-  if (!clear && !apiKey) { showToast("请先在本机填写 OpenAI API Key", "error"); return; }
+  const input = analysisField("key-input"), apiKey = input.value.trim();
+  const body = selectedModelSettings();
+  if (!body.model || !body.base_url) { showToast("请填写模型 ID 和 API 地址", "error"); return; }
+  if (clear) body.clear = true;
+  else if (apiKey) body.api_key = apiKey;
   input.value = "";
   analysisCredentialPending = true;
   renderAnalysisCredential(state.dashboard?.settings?.api_credential);
   try {
-    const status = await api("/api/analysis/credential", {method: "POST", body: clear ? {clear:true} : {api_key:apiKey}});
-    if (state.dashboard?.settings) state.dashboard.settings.api_credential = status;
-    showToast(clear ? "本机密钥已清除" : "密钥已加密保存；自动或模型模式将在生成报告时连接", "success");
-    await refreshDashboard({silent:true});
+    const status = await api("/api/analysis/credential", {method: "POST", body});
+    state.dashboard.settings.api_credential = status;
+    analysisCredentialDirty = false;
+    if (refresh) {
+      showToast(clear ? "当前服务商的密钥已清除" : "模型设置已保存", "success");
+      await refreshDashboard({silent:true});
+    }
+    return true;
   } catch (error) {
-    showToast(error.message || "密钥保存失败，请重试", "error");
+    showToast(error.message || "模型设置保存失败", "error");
   } finally {
     analysisCredentialPending = false;
-    input.value = "";
+    renderAnalysisCredential(state.dashboard?.settings?.api_credential);
+  }
+}
+
+async function testAnalysisConnection() {
+  if (analysisCredentialPending) return;
+  analysisCredentialPending = true;
+  const button = analysisField("key-test");
+  button.textContent = "测试中…";
+  renderAnalysisCredential(state.dashboard?.settings?.api_credential);
+  try {
+    await api("/api/analysis/test", {method: "POST", body: selectedModelSettings()});
+    showToast("连接成功，所选模型已返回有效结果", "success");
+  } catch (error) {
+    showToast(error.message || "连接测试失败", "error");
+  } finally {
+    button.textContent = "测试连接";
+    analysisCredentialPending = false;
     renderAnalysisCredential(state.dashboard?.settings?.api_credential);
   }
 }
@@ -3444,20 +3672,9 @@ function renderManualWatchlist(data) {
 }
 
 function renderConnection(error = null) {
-  const strip = document.getElementById("connection-strip");
-  if (!strip) return;
-  strip.className = `connection-strip${error ? " connection-error" : ""}`;
-  document.getElementById("connection-message").textContent = error
-    ? `总览同步失败，保留上次数据 · ${error.message}`
-    : typeof startupMemory !== "undefined" && startupMemory.previewAt
-      ? `已恢复上次快照 ${formatDate(startupMemory.previewAt, true)} · 正在后台更新`
-    : `本地服务已连接 · 总览同步于 ${formatDate(new Date().toISOString(), true)}`;
-  if (typeof startupMemory !== "undefined" && startupMemory.storageError) {
-    document.getElementById("connection-message").textContent += ` · ${startupMemory.storageError}`;
-  }
-  document.getElementById("connection-message").title = document.getElementById("connection-message").textContent;
-  document.getElementById("connection-retry").hidden = !error;
-  strip.hidden = !error && !startupMemory.previewAt && !startupMemory.storageError;
+  headerStatus.error = error;
+  headerStatus.cached = Boolean(startupMemory.previewAt);
+  renderHeaderStatus();
 }
 
 const dashboardViewSignatures = new Map();
@@ -3468,8 +3685,8 @@ function renderDashboardView(data = state.dashboard, {force = false} = {}) {
     .sort((a, b) => (Date.parse(b.created_at || b.alert_created_at) || 0) - (Date.parse(a.created_at || a.alert_created_at) || 0));
   const movement = [data.movements, data.movement_stats, data.movement_scope, data.extended_monitor, data.runtime?.last_movement_run];
   const inputs = {
-    overview: [data.stats, data.portfolio, data.portfolios, currentNews(), data.alerts, data.portfolio_risk_events, data.sentiment_by_symbol, data.watchlist, data.trump, data.runtime, data.freshness, data.news_refresh, state.liveNews?.runtime, state.liveNews?.news_refresh],
-    portfolio: [data.portfolio, data.portfolios, data.watchlist, data.settings],
+    overview: [data.stats, data.portfolio, data.portfolios, data.shared_portfolios, currentNews(), data.alerts, data.portfolio_risk_events, data.sentiment_by_symbol, data.watchlist, data.trump, data.runtime, data.freshness, data.news_refresh, state.liveNews?.runtime, state.liveNews?.news_refresh],
+    portfolio: [data.portfolio, data.portfolios, data.shared_portfolios, data.watchlist, data.settings],
     settings: [data.settings, data.runtime?.auto_enabled, data.translation, data.trump?.runtime],
     watchlist: [data.watchlist, data.stock_whitelist, data.sentiment_by_symbol, data.portfolio],
     feed: [currentNews(), data.watchlist],
@@ -3485,7 +3702,8 @@ function renderDashboardView(data = state.dashboard, {force = false} = {}) {
   const signature = JSON.stringify([portfolioContext.id, data._startup_cache, inputs[view]], (key, value) => key === "generated_at" ? undefined : value);
   if (!force && dashboardViewSignatures.get(view) === signature) return;
   if (view === "overview") {
-    renderOverview(); renderAlerts(document.getElementById("overview-alerts"), combinedAlerts(), {limit:4});
+    const overviewAlerts = combinedAlerts().filter(item => !item.is_portfolio_risk || overviewPortfolioVisible({name:item.portfolio_name}));
+    renderOverview(); renderAlerts(document.getElementById("overview-alerts"), overviewAlerts, {limit:4});
     renderPulse(data);
   } else if (view === "portfolio") {
     renderPortfolio(data); window.PortfolioBooks?.render(data);
@@ -3556,6 +3774,10 @@ function currentNews() {
     ? state.liveNews.news : (state.dashboard?.news || []).filter(matchesLanguage);
 }
 
+function overviewPortfolioVisible(book) {
+  return !/^todd(?:\s*持仓)?$/i.test(String(book?.name || "").trim());
+}
+
 function overviewEvents(items, positions) {
   const keys=new Set(positions.map(item=>`${item.market}:${normalizeStockSymbol(item.symbol)}`));
   const held=item=>keys.has(`${item.market}:${normalizeStockSymbol(item.symbol)}`);
@@ -3566,7 +3788,8 @@ function overviewEvents(items, positions) {
 function renderOverview() {
   if(!state.dashboard)return;
   window.Briefings?.refresh();
-  const positions=state.dashboard.portfolio?.positions || [];
+  const portfolio=state.dashboard.portfolio;
+  const positions=overviewPortfolioVisible(portfolio) ? portfolio?.positions || [] : [];
   const events=overviewEvents(currentNews(),positions);
   renderNews(document.getElementById("overview-news"),events.priority,{limit:8});
   renderHoldingFocus(events.holdings);
@@ -4285,8 +4508,12 @@ function pollPortfolioStatus() {
 }
 
 function setView(view, { refresh = true } = {}) {
-  const previousView = state.currentView;
   if(view === "trump") { view="social";setSocialView("trump"); }
+  if (sharedBookId && view !== "portfolio") {
+    window.PortfolioBooks.leaveShared(view);
+    return;
+  }
+  const previousView = state.currentView;
   if (!document.querySelector(`.view[data-view="${view}"]`)) view = "overview";
   const inEvents = ["signals", "feed", "movements", "alerts", "social"].includes(view);
   const inValidation = view === "research" && ["forecasts", "inputs", "stats"].includes(researchState.tab);
@@ -4343,6 +4570,7 @@ function setView(view, { refresh = true } = {}) {
     assets: ["黄金 · Bitcoin · 原油 · 五年期美债", "跨资产监测"],
     "korea-stocks": ["韩国核心股", "三星 / 海力士"],
     indices: ["自选指数 · 全球市场", "指数监测"],
+    sentimentrader: ["日频资金情绪", "SentimenTrader"],
     portfolio: ["团队持仓", "持仓组合"],
     trump: ["政策事件雷达", "Trump X 动态"],
     watchlist: ["监测范围", "股票池"],
@@ -4351,9 +4579,11 @@ function setView(view, { refresh = true } = {}) {
   const heading = titles[inBacktest ? "backtest" : inEtf ? "etf" : view];
   document.getElementById("page-eyebrow").textContent = heading[0];
   document.getElementById("page-title").textContent = heading[1];
+  document.getElementById("page-title").hidden = view === "overview";
   window.PortfolioBooks?.syncHeader();
   if (typeof saveStartupPreferences === "function") saveStartupPreferences();
   renderDashboardView(undefined, {force:true});
+  if (view === "sentimentrader") window.SentimenTrader?.refreshDaily();
   if (!refresh) return;
   if (previousView === 'portfolio' && view !== 'portfolio') refreshDashboard({silent:true});
   if (view === "assets") refreshAssets({silent:true});
@@ -4678,6 +4908,7 @@ function bindForms() {
   document.getElementById("settings-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
+      if (analysisCredentialDirty && !await saveAnalysisCredential(false, false)) return;
       await api("/api/settings", {
         method: "POST",
         body: {
@@ -4759,6 +4990,12 @@ function bindControls() {
       window.clearTimeout(state.fundSearchTimer);
       searchFunds();
     }
+  });
+  document.getElementById('portfolio-group-by').addEventListener('change', (event) => {
+    if (!['none', 'strategy', 'industry'].includes(event.target.value)) return;
+    const id = state.dashboard?.portfolio?.id || portfolioContext.id;
+    state.portfolioGroupModes[id] = event.target.value;
+    if (state.dashboard) renderPortfolio(state.dashboard);
   });
   document.getElementById("portfolio-sort-key").addEventListener("change", (event) => {
     state.portfolioSortKey = event.target.value;
@@ -4846,6 +5083,9 @@ function bindControls() {
   document.getElementById("trump-refresh-button").addEventListener("click", runTrumpRefresh);
   document.getElementById("x-token-save-button").addEventListener("click", saveXToken);
   document.getElementById("x-token-clear-button").addEventListener("click", clearXToken);
+  analysisField("provider").addEventListener("change", () => editAnalysisCredential("provider"));
+  for (const field of ["model", "url", "key-input"]) analysisField(field).addEventListener("input", () => editAnalysisCredential(field));
+  analysisField("key-test").addEventListener("click", testAnalysisConnection);
   document.getElementById("analysis-key-save").addEventListener("click", () => saveAnalysisCredential());
   document.getElementById("analysis-key-clear").addEventListener("click", () => saveAnalysisCredential(true));
   document.getElementById("auto-toggle").addEventListener("change", (event) => toggleAuto(event.target.checked));
@@ -4859,7 +5099,14 @@ function bindControls() {
     state.newsSort = event.target.value;
     applyNewsFilters();
   });
-  document.getElementById("connection-retry").addEventListener("click", () => refreshDashboard({ silent: true }));
+  const statusDot = document.getElementById("sidebar-status-dot");
+  statusDot.addEventListener("click", () => refreshDashboard({ silent: true }));
+  statusDot.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      refreshDashboard({ silent: true });
+    }
+  });
   document.getElementById("refresh-version-button").addEventListener("click", () => window.location.reload());
   document.getElementById("news-language").addEventListener("change", event => {
     state.newsLanguage = event.target.value;
@@ -4892,13 +5139,21 @@ function bindControls() {
   });
 }
 
+const clockFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
 function updateClock() {
   const now = new Date();
-  const time = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-  }).format(now);
+  const time = clockFormatter.format(now);
+  const [hour, minute, second] = time.split(":").map(Number);
   const headerClock = document.getElementById("header-clock");
-  headerClock.textContent = `${time} UTC+8`;
+  document.getElementById("clock-hm").textContent = time.slice(0, 5);
+  document.getElementById("clock-seconds").textContent = time.slice(5);
+  document.getElementById("clock-hour-hand").setAttribute("transform", `rotate(${(hour % 12) * 30 + minute / 2 + second / 120})`);
+  document.getElementById("clock-minute-hand").setAttribute("transform", `rotate(${minute * 6 + second / 10})`);
+  document.getElementById("clock-second-hand").setAttribute("transform", `rotate(${second * 6})`);
+  headerClock.setAttribute("aria-label", `北京时间 ${time} UTC+8`);
   headerClock.dateTime = now.toISOString();
 }
 
@@ -4919,11 +5174,18 @@ async function init() {
   updateClock();
   window.setInterval(updateClock, 1000);
   if (typeof restoreStartupMemory === "function") await restoreStartupMemory();
+  if (!sharedBookId && document.documentElement.dataset.hostedUser) {
+    const requested = new URLSearchParams(location.search).get('view');
+    if (requested && [...document.querySelectorAll('.view')].some(node => node.dataset.view === requested)) {
+      setView(requested, {refresh:false});
+    }
+  }
   loadCompanyBriefs();
   refreshInstrumentEarnings();
   refreshDashboard();
   refreshAssets();
   refreshNews();
+  refreshMarketMood();
   if (state.currentView === "research") refreshResearch({silent:true});
   if (state.currentView === "backtest") window.refreshBacktest?.();
   if (state.currentView === "social") refreshSocial({silent:true});
@@ -4940,6 +5202,7 @@ async function init() {
   }, 1000);
   window.setInterval(() => {
     if (document.visibilityState === "visible" && !state.scanPoller) refreshDashboard({ silent: true });
+    if (document.visibilityState === "visible") refreshMarketMood();
     if (document.visibilityState === "visible" && ["overview", "indices"].includes(state.currentView) && typeof refreshIndices === "function") refreshIndices({silent: true});
   }, 10000);
   window.setInterval(() => {
