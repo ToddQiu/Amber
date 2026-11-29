@@ -51,8 +51,8 @@
 .portfolio-book-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .portfolio-book { display: flex; align-items: stretch; min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); overflow: hidden; }
 .portfolio-book-open { display: grid; grid-template-columns: minmax(160px, 1.3fr) repeat(3, minmax(120px, 1fr)); align-items: center; gap: 8px 16px; flex: 1; min-width: 0; padding: 18px 20px; border: 0; border-radius: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
-.portfolio-book-daily-value { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
-.portfolio-book-daily { font-size: 18px; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.portfolio-book-daily-value { display: flex; flex-direction: column; align-items: flex-start; }
+.portfolio-book-daily { font-size: 18px; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
 .portfolio-book-daily-pct, .portfolio-book-daily-status { font-size: 11px; color: var(--muted); }
 .portfolio-book-daily-status:empty { display: none; }
 .portfolio-book-time { grid-column: 1 / -1; text-align: right; }

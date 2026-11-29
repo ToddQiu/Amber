@@ -255,7 +255,7 @@
     const values=[...history.flatMap(p=>[p.low,p.high]),...path.flatMap(p=>showBands?[p.low??p.price,p.high??p.price]:[p.price]),...actual.filter(p=>p.price!=null).map(p=>p.price)];
     let low=Math.min(...values),high=Math.max(...values);const pad=(high-low)*.08||1;low-=pad;high+=pad;
     const y=v=>top+(high-v)/(high-low)*(priceBottom-top);
-    ctx.font='12px sans-serif';ctx.fillStyle='#616977';ctx.strokeStyle='#e0e4eb';ctx.lineWidth=1;
+    ctx.font=`12px ${getComputedStyle(canvas).fontFamily}`;ctx.fillStyle='#616977';ctx.strokeStyle='#e0e4eb';ctx.lineWidth=1;
     for(let i=0;i<4;i++){const v=low+(high-low)*i/3;ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(width-right,y(v));ctx.stroke();ctx.fillText(number(v),0,y(v)+4,left-6);}
     if(future){
       const fx=t=>split+(t-r.start_timestamp)/(endStamp-r.start_timestamp||1)*(width-right-split);

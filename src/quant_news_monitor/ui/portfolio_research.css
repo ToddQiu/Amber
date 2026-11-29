@@ -146,15 +146,15 @@
 #portfolio-insights .pr-account-settings input { width:100%; }
 #portfolio-insights #pr-data-issues { font-size:14px; line-height:1.5; }
 @media(max-width:1100px) {
-  #portfolio-insights .pr-analysis-navigation { gap:8px; padding:0 6px; }
+  #portfolio-insights .pr-analysis-navigation { flex-wrap:wrap; gap:8px; padding:0 6px; }
+  #portfolio-insights .pr-analysis-navigation .pr-tabs { flex-basis:auto; }
   #portfolio-insights .pr-analysis-navigation .pr-tabs button { padding:10px; font-size:14px; }
-  #portfolio-insights .pr-basis-label { font-size:0; gap:0; }
+  #portfolio-insights .pr-basis-label { margin:4px 0; }
   #portfolio-insights .pr-performance-stat { padding:10px 12px; }
 }
 @media(max-width:760px) {
   #portfolio-insights .pr-overview-grid,#portfolio-insights .pr-diagnosis-grid,#portfolio-insights .portfolio-analysis-column { grid-template-columns:1fr; }
   #portfolio-insights .pr-focus { border-left:0; padding-left:0; }
-  #portfolio-insights .pr-analysis-navigation { flex-wrap:wrap; }
   #portfolio-insights .pr-analysis-navigation .pr-tabs { overflow-x:auto; flex-basis:100%; }
   #portfolio-insights .pr-basis-label { margin:4px 0 8px; font-size:13px; gap:8px; }
   #portfolio-insights .pr-account-settings .pr-controls { grid-template-columns:repeat(2,minmax(0,1fr)); }

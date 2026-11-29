@@ -13,7 +13,7 @@
 @media (max-width: 600px) { .portfolio-records-inline .form-grid { grid-template-columns: 1fr; } }
 .portfolio-position-list { overflow-x: auto; }
 .portfolio-position-row.portfolio-position-compact {
-  height: auto; min-height: 126px; min-width: 860px; padding: 10px 16px;
+  height: auto; min-height: 126px; min-width: 976px; padding: 10px 16px;
   display: grid; grid-template-columns: 190px minmax(0, 1fr) 110px;
   grid-template-rows: auto; grid-template-areas: "asset core actions";
   align-items: center; gap: 6px 16px;

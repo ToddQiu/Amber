@@ -1,6 +1,6 @@
 /* Dense KaiTi briefing: market figures lead, supporting material opens separately. */
 .briefing-dialog { width:min(1280px,calc(100vw - 32px)); padding:16px 20px; }
-.briefing-dialog,.briefing-deck,.briefing-deck button,.briefing-deck select { font-family:KaiTi,STKaiti,"楷体","AR PL UKai CN",serif; }
+.briefing-dialog,.briefing-deck { font-family:var(--font-ui); }
 #briefing-report-body.briefing-deck { display:flex; flex-direction:column; overflow:hidden; min-height:0; }
 .briefing-deck-nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 0 12px; flex-shrink:0; }
 .briefing-deck-nav button,.briefing-deck-nav select,.briefing-deck-nav a { min-height:40px; font-size:14px; }
