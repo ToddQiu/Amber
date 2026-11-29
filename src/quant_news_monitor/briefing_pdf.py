@@ -350,11 +350,12 @@ def write_briefing_pdf(record, destination):
 
 
 def _write(record, destination):
+    from .briefing_slides import SlideDocument, MarketBars, cover, paginate_sections
     report = record["report"]
     fonts = _fonts()
     face = fonts[0][0]
     unsupported = set()
-    width = A4[0] - 36 * mm - 12
+    width = 864
     zone = str(report.get("window", {}).get("timezone") or "UTC")
     try:
         tz = ZoneInfo(zone)
@@ -382,6 +383,18 @@ def _write(record, destination):
         "sourceHeading": ParagraphStyle("sourceHeading", fontName=face, fontSize=11, leading=15, textColor=_BLUE,
                                         spaceBefore=11, spaceAfter=5, keepWithNext=True),
     }
+    # Presentation-sized type stays readable; overflow becomes continuation pages.
+    for key in ("body", "table", "headlineSummary"):
+        styles[key].fontSize, styles[key].leading = 15, 23
+    for key in ("small", "source"):
+        styles[key].fontSize, styles[key].leading = 11, 16
+    for key in ("heading", "frontHeading"):
+        styles[key].fontSize, styles[key].leading = 24, 32
+        styles[key].spaceBefore, styles[key].spaceAfter = 0, 16
+    styles["sourceHeading"].fontSize, styles["sourceHeading"].leading = 18, 25
+    for key in ("item", "headline"):
+        styles[key].fontSize, styles[key].leading = 18, 25
+    styles["title"].fontSize, styles["title"].leading = 32, 42
     narrative = report.get("narrative") or None
     evidence = {row["id"]: row for row in narrative.get("evidence", [])} if narrative else {}
 
@@ -652,17 +665,22 @@ def _write(record, destination):
         if not front_page.get("events"):
             story.append(para("本期暂无可核实的重点事件。"))
         for row in front_page.get("events") or []:
-            title = text(excerpt(row.get("title"), 76))
+            title = text(row.get("title"))
             if row.get("ref"):
                 title += citation(row["ref"], row.get("url"))
             story.append(Paragraph(title, styles["headline"]))
             if row.get("summary"):
-                story.append(para(excerpt(row["summary"], 90), "headlineSummary"))
+                story.append(para(row["summary"], "headlineSummary"))
             source = text(row.get("source") or "来源待核实")
             published = moment(row.get("published_at"), compact=True)
             story.append(Paragraph(f"{_linked(source, row.get('url'))}  ·  {text(published)}", styles["source"]))
 
         story.append(para("主要市场收盘涨跌", "frontHeading"))
+        market_items = front_page.get("markets") or []
+        for offset in range(0, len(market_items), 8):
+            chart = MarketBars(market_items[offset:offset+8], face)
+            if chart.rows:
+                story.append(chart)
         market_rows = []
         for row in front_page.get("markets") or []:
             label = row.get("label") or row.get("market")
@@ -718,27 +736,14 @@ def _write(record, destination):
     front_page = report.get("front_page")
     if front_page:
         story.append(para(f"{identity}   |   生成 {moment(report.get('generated_at'), compact=True)}", "small"))
-        if report.get("sentiment_snapshot"):
-            add_sections(story, [report["sentiment_snapshot"]])
-        if current := report.get("cutoff_quotes"):
-            story.append(para(current["title"], "frontHeading"))
-            story.append(para(current["summary"], "source"))
-            if current["rows"]:
-                story.append(table(["标的","截稿报价","报价时间（北京）","来源"],
-                    [[row["title"], row["detail"], datetime.fromisoformat(row["as_of"]).astimezone(ZoneInfo("Asia/Shanghai")).strftime("%m-%d %H:%M:%S") if row.get("as_of") else "—",
-                      row.get("source") or "—"] for row in current["rows"]], [.29,.29,.18,.24], compact=True))
         add_front_page(story, front_page)
         story.append(PageBreak())
     else:
         story.append(para(identity))
         story.extend(metadata)
-        if report.get("sentiment_snapshot"):
-            add_sections(story, [report["sentiment_snapshot"]])
     market_detail = report.get("market_detail")
     narrative_review = report.get("narrative_review")
     sections = report.get("sections") or []
-    if not front_page and report.get("cutoff_quotes"):
-        add_sections(story, [report["cutoff_quotes"]])
     add_sections(story, report.get("us_update") or [])
     if market_detail:
         add_market_detail(story, market_detail)
@@ -759,6 +764,15 @@ def _write(record, destination):
         if portfolio_notes:
             story.append(para("组合行情口径", "sourceHeading"))
             story.extend(portfolio_notes)
+    if report.get("sentiment_snapshot"):
+        add_sections(story, [report["sentiment_snapshot"]])
+    if current := report.get("cutoff_quotes"):
+        story.append(para(current["title"], "frontHeading"))
+        story.append(para(current["summary"], "source"))
+        if current["rows"]:
+            story.append(table(["标的","截稿报价","报价时间（北京）","来源"],
+                [[row["title"], row["detail"], datetime.fromisoformat(row["as_of"]).astimezone(ZoneInfo("Asia/Shanghai")).strftime("%m-%d %H:%M:%S") if row.get("as_of") else "—",
+                  row.get("source") or "—"] for row in current["rows"]], [.29,.29,.18,.24], compact=True))
     if report.get("market") == "GLOBAL":
         story.append(para("行情核对", "heading"))
         story.append(table(["市场 / 标的", "交易日", "收盘 / 币种", "涨跌幅"], [
@@ -879,15 +893,5 @@ def _write(record, destination):
     if unsupported:
         story.append(para("当前本机字体不能显示的少数字符以 [U+十六进制编号] 保留。", "small"))
 
-    def page(canvas, doc):
-        canvas.saveState()
-        canvas.setFont(face, 8)
-        canvas.setFillColor(_MUTED)
-        canvas.drawString(18 * mm, 12 * mm, f"STock  |  {report.get('session_date', '')}  |  {report.get('market', '')}")
-        canvas.drawRightString(A4[0] - 18 * mm, 12 * mm, f"{doc.page}")
-        canvas.restoreState()
-
-    document = SimpleDocTemplate(str(destination), pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
-                                 topMargin=16 * mm, bottomMargin=20 * mm,
-                                 title=str(report.get("title") or "STock 早晚报"), author="STock")
-    document.build(story, onFirstPage=page, onLaterPages=page)
+    document = SlideDocument(destination, report, face)
+    document.build(cover(record, fonts, text, moment) + paginate_sections(story[2:]))

@@ -290,7 +290,10 @@ window.Briefings = (() => {
     if(!report){body.append(node('p','quiet-note',loading?'正在读取所选报告…':record?.error || (record?statuses[record.status] || '报告尚未生成':'选择早报或晚报，生成后在这里阅读四地市场重点。')));evidence.append(node('p','quiet-note','本期分析与来源尚未生成。'));if(pdfError)evidence.append(node('p','briefing-error',`PDF导出：${pdfError}`));return;}
     const zone=report.window?.timezone || 'Asia/Shanghai';
     const narrative=report.narrative, refs=evidenceById(narrative);
-    if(report.sentiment_snapshot)renderSections(body,[report.sentiment_snapshot],refs,zone,true);
+    if(report.sentiment_snapshot){
+      if(window.BriefingDeck)body.append(window.BriefingDeck.metrics(report));
+      else renderSections(body,[report.sentiment_snapshot],refs,zone,true);
+    }
     if(report.cutoff_quotes)renderSections(body,[report.cutoff_quotes],refs,zone,true);
     renderFrontPage(body,report.front_page,zone,refs,{compact:true});
     if (report.us_update) renderSections(body,report.us_update,refs,zone,true);
@@ -351,7 +354,7 @@ window.Briefings = (() => {
     q('briefing-pdf-status').textContent=record?pdfStatuses[status] || 'PDF状态待确认':'PDF随报告生成';
     q('briefing-pdf-status').title=ready?[pdf.filename,pdf.exported_at?`导出于 ${stamp(pdf.exported_at)}`:''].filter(Boolean).join(' · '):'';
     if(status==='failed'){const why=node('button','text-button','PDF失败 · 查看原因');why.type='button';why.addEventListener('click',()=>{q('briefing-evidence').hidden=false;q('briefing-evidence').open=true;});q('briefing-pdf-status').replaceChildren(why);}
-    button.disabled=!record||!completed||busy;button.hidden=ready;button.textContent=busy?'导出中…':status==='failed'?'重试PDF':'生成PDF';
+    button.disabled=!record||!completed||busy;button.hidden=ready;button.textContent=busy?'导出中…':status==='failed'?'重试PDF':'生成演示版PDF';
     view.hidden=download.hidden=!ready;
     if(ready){const url='/api/briefings/pdf?'+new URLSearchParams({id:record.id});view.href=url;view.target='_blank';view.rel='noopener noreferrer';download.href=url+'&download=1';download.download=pdf.filename || 'STock-report.pdf';}
     else{view.removeAttribute('href');download.removeAttribute('href');download.removeAttribute('download');}
@@ -392,8 +395,6 @@ window.Briefings = (() => {
     body.append(node('p','briefing-report-meta', `${report.session_date} · ${zone} · 窗口 ${stamp(report.window?.start,zone)} — ${stamp(report.window?.end,zone)} · 生成 ${stamp(report.generated_at,zone)}`));
     if (report.late) body.append(node('p','briefing-quality',report.editorial_version===2?'本期按数据窗口截稿，验证从报告发布后开始。':'补生成记录：未在原定时段发布；盘后补写的早报不计入预测验证。'));
     const refs = evidenceById(report.narrative);
-    if(report.sentiment_snapshot)renderSections(body,[report.sentiment_snapshot],refs,zone);
-    if(report.cutoff_quotes)renderSections(body,[report.cutoff_quotes],refs,zone);
     renderFrontPage(body,report.front_page,zone,refs);
     if (report.us_update) renderSections(body,report.us_update,refs,zone);
     if (report.market_detail) renderMarketDetail(body,report.market_detail,zone,refs);
@@ -401,6 +402,8 @@ window.Briefings = (() => {
     if (report.narrative) renderNarrative(body,report.narrative,zone,report.kind);
     if (report.sections?.length) renderSections(body,report.sections,refs,zone);
     if (report.narrative || report.market_detail || report.narrative_review || report.sections?.length) body.append(node('h3','','附录：行情、新闻与原始依据'));
+    if(report.sentiment_snapshot)renderSections(body,[report.sentiment_snapshot],refs,zone);
+    if(report.cutoff_quotes)renderSections(body,[report.cutoff_quotes],refs,zone);
     if(report.markets?.length)body.append(table(['市场','当前时段','引用收盘日'],report.markets.map(row=>[row.name,row.phase,row.quote_session_date || row.note])));
     body.append(node('p','',text(report.summary)));
     section(body, report.kind === 'morning' || report.market==='GLOBAL' ? '各市场最近已完成交易日行情' : '本交易日收盘行情', report.quotes, rows => {
@@ -445,6 +448,7 @@ window.Briefings = (() => {
       body.append(table(['来源','状态','数据截至 / 说明'],rows.map(row=>[row.name,sourceStatuses[row.status] || row.status,`${row.as_of ? stamp(row.as_of,zone)+' · ' : ''}${row.note || ''}`])));
     });
     if (report.limitations?.length) { const list=node('ul','briefing-report-list briefing-quality');report.limitations.forEach(value=>list.append(node('li','',String(value))));body.append(list); }
+    window.BriefingDeck?.mount(body,record);
   }
   async function openReport(id = selected, {show = true} = {}) {
     if (!id) return;

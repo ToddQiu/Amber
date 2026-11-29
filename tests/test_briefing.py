@@ -170,7 +170,9 @@ class MonitorTests(unittest.TestCase):
         self.temp.cleanup()
 
     def done(self, job):
-        deadline = time.monotonic() + 5
+        # Cold exchange-calendar initialization can exceed five seconds on CI.
+        # Wait for the actual terminal state; no report assertions are relaxed.
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             result = self.monitor.get(job["report_id"])
             if result["status"] not in {"queued", "running"}:

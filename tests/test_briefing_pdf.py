@@ -79,7 +79,7 @@ class PdfRenderTests(unittest.TestCase):
             output = write_briefing_pdf(record, Path(directory) / "fallback.pdf")
             content = "".join(page.extract_text() for page in PdfReader(output).pages)
         for expected in ("2026-11-06", "3,655.83", "历史收盘参考"):
-            self.assertIn(expected, content)
+            self.assertIn(expected, content.replace("\n", ""))
 
     @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
     def test_report_renders_market_analysis_sections_and_frozen_narrative_review(self):
@@ -120,8 +120,8 @@ class PdfRenderTests(unittest.TestCase):
             content = "\n".join(page.extract_text() for page in reader.pages)
             urls = [annotation.get_object()["/A"]["/URI"] for page in reader.pages
                     for annotation in page.get("/Annots", []) if "/A" in annotation.get_object()]
-        self.assertLess(first.index("韩国综合指数"), first.index("收盘分化待核对"))
-        self.assertLess(first.index("收盘分化待核对"), first.index("持仓组合涨跌"))
+        self.assertLess(content.index("韩国综合指数"), content.index("收盘分化待核对"))
+        self.assertLess(content.index("收盘分化待核对"), content.index("持仓组合涨跌"))
         for expected in ("产业与行业动态", "交付节奏变化", "当前订单公告", "利好", "供需改善预期", "此前订单假说", "收盘走势反转", "韩国宽基", "-1.50",
                          "一周观察未到期", "订单进展报道", "等待定价依据", "资金流来源暂缺", "量能需要后续交易日验证", "半导体板块", "龙头样本"):
             self.assertIn(expected, content)
@@ -152,7 +152,9 @@ class PdfRenderTests(unittest.TestCase):
             for expected in ("第2版", "A股主线", "美股主线", "港股主线", "韩股主线", "订单更新公告", "行情核对"):
                 self.assertIn(expected, text)
             self.assertNotIn("未引用的全量新闻", text)
-            self.assertLess(len(reader.pages), 10)
+            for page in reader.pages:
+                self.assertAlmostEqual(float(page.mediabox.width) / float(page.mediabox.height), 16 / 9)
+            self.assertTrue(reader.outline)
         self.assertEqual(record, original)
 
     @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
@@ -283,6 +285,25 @@ class PdfMonitorTests(unittest.TestCase):
                 return record
             time.sleep(.01)
         self.fail("PDF task did not finish")
+
+    def test_previous_layout_is_reexported_from_saved_data_without_removing_old_pdf(self):
+        report_id = self.insert()
+        saved = self.monitor.get(report_id)["report"]
+        new_path = self.monitor._pdf_path(self.monitor.get(report_id))
+        old_path = new_path.with_name(new_path.name.replace("-slides-v1.pdf", ".pdf"))
+        old_path.parent.mkdir(parents=True, exist_ok=True)
+        old_path.write_bytes(b"previous-layout")
+        with self.monitor._db() as db:
+            db.execute("INSERT INTO briefing_pdf_exports VALUES (?,'ready',?,NULL,?)",
+                       (report_id, old_path.name, "2026-11-09T07:01:00+00:00"))
+        self.assertEqual(self.monitor.get(report_id)["pdf"]["status"], "not_exported")
+        self.assertTrue(self.monitor.export_pdf(report_id)["accepted"])
+        result = self.done(report_id)
+        self.assertEqual(result["pdf"]["status"], "ready")
+        self.assertEqual(result["report"], saved)
+        self.assertEqual(old_path.read_bytes(), b"previous-layout")
+        self.assertEqual(self.writes[0]["report"], saved)
+        self.assertTrue(new_path.is_file())
 
     def test_manual_export_uses_frozen_record_and_survives_restart(self):
         report_id = self.insert()
