@@ -57,7 +57,7 @@ class IndexLiveSessionTests(unittest.TestCase):
 
     def test_kospi_quote_uses_zero_delay_source_and_original_timestamp(self):
         with patch("quant_news_monitor.index_monitor._request_json", return_value=naver_quote()) as request:
-            result = _fetch_index_quote(INDEX_DEFINITIONS[0], 3)
+            result = _fetch_index_quote(INDEX_DEFINITIONS[1], 3)
         self.assertIn("polling.finance.naver.com", request.call_args.args[0])
         self.assertEqual(result["source"], "Naver Finance")
         self.assertEqual(result["delay_seconds"], 0)
@@ -88,7 +88,7 @@ class IndexLiveSessionTests(unittest.TestCase):
             data["datas"][0][key] = bad
             with self.subTest(key=key), patch("quant_news_monitor.index_monitor._request_json", return_value=data):
                 with self.assertRaises(ValueError):
-                    _fetch_index_quote(INDEX_DEFINITIONS[0], 3)
+                    _fetch_index_quote(INDEX_DEFINITIONS[1], 3)
 
     def test_kospi_stops_claiming_realtime_when_quote_ages_or_source_declares_delay(self):
         now = datetime(2026, 10, 29, 5, 3, 12, tzinfo=timezone.utc)
@@ -117,8 +117,8 @@ class IndexLiveSessionTests(unittest.TestCase):
             now += timedelta(seconds=11)
             with patch("quant_news_monitor.index_monitor.time.monotonic", return_value=111):
                 monitor.refresh()
-            self.assertEqual(fetch.call_count, 6)
-            self.assertEqual({call.args[0]["id"] for call in fetch.call_args_list[4:]}, {"kospi", "star50"})
+            self.assertEqual(fetch.call_count, 8)
+            self.assertEqual({call.args[0]["id"] for call in fetch.call_args_list[5:]}, {"kospi", "star50", "shanghai"})
 
     def test_all_five_us_indices_refresh_each_ten_second_cycle_during_regular_hours(self):
         from test_index_monitor import sample
@@ -161,7 +161,7 @@ class IndexLiveSessionTests(unittest.TestCase):
                 "day_high": 1277.34, "day_low": 1255.19}
         with patch("quant_news_monitor.index_monitor.fetch_tencent_quote", return_value=data) as fetch, \
                 patch("quant_news_monitor.index_monitor._request_json") as yahoo:
-            row = _fetch_index_quote(INDEX_DEFINITIONS[1], 10)
+            row = _fetch_index_quote(INDEX_DEFINITIONS[2], 10)
         fetch.assert_called_once_with("CN", "000688.SS", 5)
         yahoo.assert_not_called()
         self.assertEqual(row["quote_time"], data["quote_time"])

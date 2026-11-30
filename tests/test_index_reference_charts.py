@@ -19,21 +19,22 @@ def minute_payload(symbol, kind):
     }]}}
 
 
-def test_star50_uses_fresh_code_validated_feed_without_waiting_for_delayed_yahoo():
-    payload = {"rc": 0, "data": {"code": "000688", "market": 1,
+@pytest.mark.parametrize("code,wrong_code", [("000688", "000001"), ("000001", "000688")])
+def test_cn_indices_use_fresh_code_validated_feed_without_waiting_for_delayed_yahoo(code, wrong_code):
+    payload = {"rc": 0, "data": {"code": code, "market": 1,
                "klines": ["2026-11-09 10:30,100,102,103,99,100"]}}
     with patch("quant_news_monitor.portfolio_chart._request_json", return_value=payload) as request:
-        chart = fetch_portfolio_chart("CN", "000688.SS", mode="intraday")
+        chart = fetch_portfolio_chart("CN", code + ".SS", mode="intraday")
     assert request.call_count == 1
     assert "eastmoney.com" in request.call_args.args[0]
-    assert chart["symbol"] == "000688.SS" and chart["instrument_type"] == "INDEX"
+    assert chart["symbol"] == code + ".SS" and chart["instrument_type"] == "INDEX"
     assert chart["unit"] == "points"
     assert [chart["candles"][0][k] for k in ("open", "high", "low", "close")] == [100, 103, 99, 102]
     assert chart["stats"]["baseline_label"] == "较区间起点"
-    payload["data"]["code"] = "000001"
+    payload["data"]["code"] = wrong_code
     with patch("quant_news_monitor.portfolio_chart._request_json", return_value=payload):
         with pytest.raises(RuntimeError, match="主体"):
-            fetch_portfolio_chart("CN", "000688.SS", mode="intraday")
+            fetch_portfolio_chart("CN", code + ".SS", mode="intraday")
 
 
 def test_nq_chart_keeps_future_identity_units_and_its_own_previous_close():

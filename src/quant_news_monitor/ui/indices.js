@@ -2,6 +2,7 @@
 
 const indicesState = {data: null, pending: null, lastFetch: 0, error: "", root: null, draft: null, saving: false, revision: 0, charts: new Map()};
 const indicesDefinitions = [
+  {id: "shanghai", symbol: "000001.SS", name: "上证指数", short_name: "000001", market: "CN", timezone: "Asia/Shanghai", news_query: '"上证指数" OR "上证综指"'},
   {id: "kospi", symbol: "^KS11", name: "韩国综合指数", short_name: "KOSPI", market: "KR", timezone: "Asia/Seoul", news_query: '"KOSPI" index'},
   {id: "star50", symbol: "000688.SS", name: "科创50", short_name: "000688", market: "CN", timezone: "Asia/Shanghai", news_query: '"科创50" 指数'},
   {id: "sox", symbol: "^SOX", name: "费城半导体指数", short_name: "SOX", market: "US", timezone: "America/New_York", news_query: '"PHLX Semiconductor" index'},
@@ -128,7 +129,9 @@ function indexLink(label, value, definition, kind) {
       ? (url.hostname === "finance.yahoo.com" && url.pathname === `/quote/${symbol}/`)
         || (url.hostname === "www.cnbc.com" && url.pathname === "/quotes/" + ({sox:".SOX", nasdaq:".IXIC", dow:".DJI", sp500:".SPX", nasdaq100:".NDX"}[definition.id]))
         || (definition.id === "kospi" && url.hostname === "m.stock.naver.com" && url.pathname === "/domestic/index/KOSPI/total")
-        || (definition.id === "star50" && definition.symbol === "000688.SS" && url.hostname === "gu.qq.com" && url.pathname === "/sh000688")
+        || (url.hostname === "gu.qq.com" && (
+          (definition.id === "star50" && definition.symbol === "000688.SS" && url.pathname === "/sh000688")
+          || (definition.id === "shanghai" && definition.symbol === "000001.SS" && url.pathname === "/sh000001")))
         || (["nasdaq","nasdaq100"].includes(definition.id) && definition.symbol === "NQ.CFD" && url.hostname === "finance.sina.com.cn" && url.pathname === "/futures/quotes/NQ.shtml")
       : url.hostname === "www.bing.com" && url.pathname === "/news/search" && url.searchParams.get("q") === definition.news_query;
     if (!allowed || url.protocol !== "https:" || url.username || url.password || url.port) return null;
@@ -225,7 +228,7 @@ function indexCard(definition, row) {
   const change = el("p", `index-change${hasChange ? row.change_pct > 0 ? " index-up" : row.change_pct < 0 ? " index-down" : "" : ""}`,
     hasChange ? `${indexNumber(row.change_pct, true)}%` : "--");
   change.append(el("span", "", reference ? row.baseline_label || "较参考标的前收盘" : "较前收盘"));
-  if (definition.id === "kospi" && row.quote_time) {
+  if (["shanghai", "kospi"].includes(definition.id) && row.quote_time) {
     const quoteTime = indexTime(row.quote_time, "Asia/Shanghai");
     const liveTime = el("span", "index-quote-time", `${labels[status] || "待确认"} ${quoteTime === "--" ? "" : quoteTime.slice(11)}`);
     liveTime.title = `报价时间（东八区）${quoteTime}；每 10 秒检查更新`;
@@ -255,7 +258,7 @@ function indexCard(definition, row) {
   price.tabIndex = 0;
   price.setAttribute("aria-label", `${price.textContent}，${price.title}`);
   const links = el("footer", "index-links");
-  const sourceName = row.source === "CNBC" ? "CNBC" : row.source === "Naver Finance" ? "Naver Finance" : definition.id === "star50" && row.source_url === "https://gu.qq.com/sh000688" ? "腾讯财经"
+  const sourceName = row.source === "CNBC" ? "CNBC" : row.source === "Naver Finance" ? "Naver Finance" : /^https:\/\/gu\.qq\.com\/sh(?:000001|000688)$/.test(row.source_url) ? "腾讯财经"
     : reference?.symbol === "NQ.CFD" && row.source_url === "https://finance.sina.com.cn/futures/quotes/NQ.shtml" ? "新浪财经" : "Yahoo Finance";
   const source = indexLink(`${sourceName} 原始报价`, row.source_url, chartItem, "source");
   const news = original.news_kind === "external_search" ? indexLink("检索指数相关新闻", original.news_url, definition, "news") : null;
@@ -311,7 +314,7 @@ function refreshIndexCharts() {
       entry.retryAfter = Number(error.retryAfterSeconds) || 60;
     }).finally(() => {
       entry.pending = false;
-      const interval = definition.id === "kospi" ? 10 : item.instrument_type === "CFD" ? 20 : 60;
+      const interval = definition.id === "kospi" ? 10 : definition.market === "CN" || item.instrument_type === "CFD" ? 20 : 60;
       entry.nextFetch = Date.now() + (entry.error ? Math.max(interval, entry.retryAfter) : interval) * 1000;
       renderIndexChart(definition);
     });
@@ -342,7 +345,17 @@ function initIndexMonitor() {
   });
   const previous = indexAction("arrow-left", "向左查看指数", () => grid.scrollBy({left: -grid.clientWidth, behavior: "auto"})); previous.id = "indices-left";
   const next = indexAction("arrow-right", "向右查看指数", () => grid.scrollBy({left: grid.clientWidth, behavior: "auto"})); next.id = "indices-right";
-  toolbar.append(manage, previous, next, refresh);
+  const scroll = el("input", "indices-scroll");
+  scroll.id = "indices-scroll";
+  scroll.type = "range"; scroll.min = "0"; scroll.max = "100"; scroll.value = "0";
+  scroll.setAttribute("aria-label", "横向滚动指数卡片");
+  scroll.setAttribute("aria-controls", "indices-grid");
+  scroll.setAttribute("aria-orientation", "horizontal");
+  scroll.addEventListener("input", () => {
+    grid.scrollLeft = Number(scroll.value) / 100 * (grid.scrollWidth - grid.clientWidth);
+    updateIndexScroll();
+  });
+  toolbar.append(scroll, manage, previous, next, refresh);
   const message = el("p", "indices-message"); message.id = "indices-message"; message.setAttribute("role", "status");
   const grid = el("div", "indices-grid"); grid.id = "indices-grid";
   grid.tabIndex = 0; grid.setAttribute("role", "region"); grid.setAttribute("aria-label", "指数行情横向列表");
@@ -371,6 +384,10 @@ function initIndexMonitor() {
 
 function updateIndexScroll() {
   const grid = document.getElementById("indices-grid"); if (!grid) return;
+  const range = document.getElementById("indices-scroll");
+  const distance = grid.scrollWidth - grid.clientWidth;
+  range.disabled = distance < 2;
+  range.value = range.disabled ? "0" : String(Math.round(100 * grid.scrollLeft / distance));
   document.getElementById("indices-left").disabled = grid.scrollLeft < 2;
   document.getElementById("indices-right").disabled = grid.scrollLeft + grid.clientWidth >= grid.scrollWidth - 2;
 }

@@ -19,7 +19,7 @@ function setup(){
     probabilities:['15m','1h','24h'].map(horizon=>({horizon,available:true,up_probability:61.2,down_probability:38.8,signal:'偏多',basis_note:'休市收盘研究',drivers:['趋势向上']})),
     news_summary:{text:'过去24小时收录1条消息',tone:'偏多',key_events:[{title:'PHLX Semiconductor Index rises',url:'https://example.com/news',source:'Source',published_at:'2026-11-29T19:00:00+00:00'}]},
     forecast:{signal:'偏多',available:true,text:'未来24小时方向研究偏多'},method:'研究分不是上涨概率'}};
-  return {context,render:()=>vm.runInContext('indexResearch(indicesDefinitions[2],original)',context)};
+  return {context,render:()=>vm.runInContext('indexResearch(indicesDefinitions[3],original)',context)};
 }
 
 test('all three periods, timed closing reference, news and next-day forecast render',()=>{

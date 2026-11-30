@@ -18,6 +18,7 @@ HORIZONS = (("15m", "15分钟", 15, .62, .23, .15),
             ("1h", "1小时", 60, .52, .25, .23),
             ("24h", "24小时", 1440, .40, .25, .35))
 TERMS = {
+    "shanghai": ("上证指数", "上证综指", "上证综合指数", "上海综合指数", "shanghai composite", "sse composite"),
     "kospi": ("kospi", "韩国综合", "韩国股市", "코스피"),
     "star50": ("科创50", "科创 50", "star 50", "star50"),
     "sox": ("phlx semiconductor", "semiconductor index", "费城半导体", "費城半導體"),
@@ -180,12 +181,10 @@ def collect_index_inputs(definition, previous=None, *, now=None, timeout=6):
     for key, mode, period in (("intraday", "intraday", "1d"), ("daily", "daily", "3m")):
         try:
             chart = fetch_portfolio_chart(definition["market"], definition["symbol"], period, mode=mode, timeout_seconds=timeout)
-            # Yahoo's STAR50 daily response can be a single current bar despite a
-            # three-month request. Use the existing exact-code mainland source.
-            if definition["id"] == "star50" and mode == "daily" and len(_candles(chart, definition, now)) < 21:
+            # A short Yahoo response can omit the requested daily history.
+            if definition["id"] in {"star50", "shanghai"} and mode == "daily" and len(_candles(chart, definition, now)) < 21:
                 chart = _fetch_backup_chart("CN", definition["symbol"], period, mode, timeout)
-                # The backup validates secid 1.000688 and returns the raw code.
-                if chart.get("symbol") == "000688":
+                if chart.get("symbol") == definition["short_name"]:
                     chart.update(symbol=definition["symbol"], instrument_type="INDEX", unit="points", currency=None)
             if not _candles(chart, definition, now):
                 raise ValueError("指数K线身份或内容不符")

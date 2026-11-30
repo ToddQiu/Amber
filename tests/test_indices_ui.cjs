@@ -12,6 +12,7 @@ const definitions = [
   ['sox', '^SOX', '"PHLX Semiconductor" index'], ['nasdaq', '^IXIC', '"Nasdaq Composite" index'],
 ];
 const fixture = () => ({schema_version: 1, updated_at: '2026-09-04T02:00:00+00:00', status: 'partial',
+  selected_ids: definitions.map(([id]) => id),
   quotes: definitions.map(([id, symbol, query], index) => ({id, symbol, instrument_type: 'INDEX',
     price: 12345.67 + index, previous_close: 12000, change_pct: index % 2 ? -1.25 : 2.8,
     day_high: 12400, day_low: 11900, quote_time: '2026-09-04T02:00:00+00:00', fetched_at: '2026-09-04T02:01:00+00:00',
@@ -80,10 +81,37 @@ test('indices UI contract, responsive layout and error recovery', async t => {
       assert.equal(await page.locator('#index-monitor').evaluate(el => el.children.length), 0);
       await page.evaluate(() => {initIndexMonitor(); initIndexMonitor();});
       assert.equal(await page.locator('#indices-refresh').count(), 1);
-      assert.equal(await page.locator('.index-card').count(), 4);
+      assert.equal(await page.locator('.index-card').count(), 5);
+      assert.equal(await page.locator('.index-card').first().getAttribute('data-index'), 'shanghai');
       assert.equal(requests, 0);
       assert.match(await page.locator('.index-value').first().getAttribute('title'), /等待报价/);
       assert.doesNotMatch(await page.locator('#index-monitor').innerText(), /0\.00/);
+    });
+    await t.test('top slider moves the cards and follows buttons, keyboard and refresh', async () => {
+      const slider = page.getByRole('slider', {name:'横向滚动指数卡片'});
+      const grid = page.locator('#indices-grid');
+      assert.ok(await slider.isEnabled());
+      assert.ok((await slider.boundingBox()).y < (await grid.boundingBox()).y);
+      const bounds = await slider.boundingBox();
+      await page.mouse.move(bounds.x + 14, bounds.y + bounds.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + bounds.width - 8, bounds.y + bounds.height / 2,{steps:8});
+      await page.mouse.up();
+      await page.waitForFunction(() => {
+        const grid = document.getElementById('indices-grid');
+        return grid.scrollWidth - grid.clientWidth - grid.scrollLeft < 2;
+      });
+      await page.locator('#indices-left').click();
+      await page.waitForFunction(() => document.getElementById('indices-scroll').value === '0');
+      await slider.press('End');
+      await page.waitForFunction(() => document.getElementById('indices-right').disabled);
+      await page.evaluate(() => renderIndices());
+      assert.equal(await slider.inputValue(), '100');
+      await slider.press('Home');
+      assert.equal(await grid.evaluate(el => el.scrollLeft), 0);
+      await page.evaluate(() => renderIndices({selected_ids:['shanghai'],quotes:[]}));
+      assert.ok(await slider.isDisabled());
+      await page.evaluate(() => renderIndices(null));
     });
     await t.test('GET requests coalesce and render actual times, sources and units', async () => {
       await page.evaluate(() => Promise.all([refreshIndices(), refreshIndices(), refreshIndices()]));

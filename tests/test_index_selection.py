@@ -29,6 +29,15 @@ class IndexSelectionTests(unittest.TestCase):
         self.fetch = fetch.start()
         self.addCleanup(fetch.stop)
 
+    def test_shanghai_is_first_default_and_remains_optional(self):
+        snapshot = self.monitor.snapshot()
+        self.assertEqual(snapshot["selected_ids"], ["shanghai", "kospi", "star50", "sox", "nasdaq"])
+        self.assertEqual(snapshot["quotes"][0]["symbol"], "000001.SS")
+        self.assertEqual(snapshot["quotes"][0]["unit"], "points")
+        self.monitor.configure(["kospi", "star50", "sox", "nasdaq"])
+        self.assertEqual(IndexMonitor(config_store=self.config, now=lambda: NOW).snapshot()["selected_ids"],
+                         ["kospi", "star50", "sox", "nasdaq"])
+
     def test_replace_add_reorder_remove_persist_without_touching_other_settings(self):
         self.monitor.refresh()
         selected = ["dow", "sox", "kospi", "nasdaq", "sp500", "nasdaq100"]
@@ -43,7 +52,7 @@ class IndexSelectionTests(unittest.TestCase):
         self.assertEqual(reopened.snapshot()["selected_ids"], selected)
         self.assertTrue(all(row["price"] == 110 for row in reopened.snapshot()["quotes"]))
         self.assertTrue(all(row["status"] == "stale" for row in reopened.snapshot()["quotes"]))
-        self.assertEqual(len(reopened.snapshot()["catalog"]), 7)
+        self.assertEqual(len(reopened.snapshot()["catalog"]), 8)
         self.monitor.configure(["dow"])
         self.assertNotEqual(self.monitor.refresh(force=True)["status"], "partial")
 
@@ -53,7 +62,7 @@ class IndexSelectionTests(unittest.TestCase):
             with self.subTest(ids=ids), self.assertRaises(ValueError):
                 self.monitor.configure(ids)
             self.assertEqual(self.config.read(), before)
-            self.assertEqual(len(self.monitor.snapshot()["quotes"]), 4)
+            self.assertEqual(len(self.monitor.snapshot()["quotes"]), 5)
 
     def test_explicit_empty_selection_is_durable_and_stops_fetching(self):
         self.monitor.configure([])
@@ -66,7 +75,7 @@ class IndexSelectionTests(unittest.TestCase):
         with patch.object(self.config, "set_value", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 self.monitor.configure(["dow"])
-        self.assertEqual(len(self.monitor.snapshot()["quotes"]), 4)
+        self.assertEqual(len(self.monitor.snapshot()["quotes"]), 5)
 
     def test_configuration_during_request_cannot_be_undone_by_old_response(self):
         entered, release = threading.Event(), threading.Event()

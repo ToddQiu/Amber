@@ -21,6 +21,9 @@ from .public_quotes import fetch_tencent_quote
 # exchange-family table says real-time: https://help.yahoo.com/kb/SLN2310.html.
 # Use the individual source_url label unless response metadata declares a delay.
 INDEX_DEFINITIONS = (
+    {"id": "shanghai", "symbol": "000001.SS", "name": "上证指数", "short_name": "000001",
+     "english_name": "SSE Composite Index", "market": "CN", "timezone": "Asia/Shanghai",
+     "provider_currency": "CNY", "news_query": '"上证指数" OR "上证综指"', "public_delay": "unknown"},
     {"id": "kospi", "symbol": "^KS11", "name": "韩国综合指数", "short_name": "KOSPI",
      "english_name": "KOSPI Composite Index", "market": "KR", "timezone": "Asia/Seoul",
      "provider_currency": "KRW", "news_query": '"KOSPI" index', "public_delay": "unknown"},
@@ -58,7 +61,7 @@ def index_selection(ids: Any) -> tuple[dict, ...]:
 
 REFRESH_INTERVAL_SECONDS = 10
 IDLE_INTERVAL_SECONDS = 300
-FAST_INDEX_IDS = frozenset({"kospi", "star50"})
+FAST_INDEX_IDS = frozenset({"kospi", "star50", "shanghai"})
 REFERENCE_SYMBOLS = {"sox": "SOXX", "nasdaq": "NQ.CFD", "nasdaq100": "NQ.CFD"}
 
 
@@ -84,6 +87,7 @@ def _identity(definition: dict) -> dict:
     source, source_url = {
         "kospi": ("Naver Finance", "https://m.stock.naver.com/domestic/index/KOSPI/total"),
         "star50": ("腾讯财经 · 公开参考", "https://gu.qq.com/sh000688"),
+        "shanghai": ("腾讯财经 · 公开参考", "https://gu.qq.com/sh000001"),
     }.get(definition["id"], ("Yahoo Finance", f"https://finance.yahoo.com/quote/{symbol}/"))
     return {key: definition[key] for key in ("id", "symbol", "name", "short_name", "english_name", "market", "timezone")} | {
         "instrument_type": "INDEX", "unit": "points", "currency": None,
@@ -104,7 +108,7 @@ def _empty_quote(definition: dict) -> dict:
 def _fetch_index_quote(definition: dict, timeout_seconds: int) -> dict:
     if definition["id"] == "kospi":
         return _fetch_kospi_quote(definition, timeout_seconds)
-    if definition["id"] == "star50":
+    if definition["id"] in {"star50", "shanghai"}:
         row = fetch_tencent_quote("CN", definition["symbol"], min(timeout_seconds, 5))
         previous = row["previous_close"]
         return {**_empty_quote(definition), **{key: row[key] for key in (
@@ -206,7 +210,7 @@ def _session_state(definition: dict, row: dict, now: datetime) -> tuple[str, str
         return "closed", basis
     if definition["market"] == "CN" and clock_time(11, 30) <= clock < clock_time(13):
         return "break", basis
-    if definition["id"] in {"kospi","star50"} and row.get("market_status") in {"OPEN", "CLOSE"} and row.get("quote_time"):
+    if definition["id"] in FAST_INDEX_IDS and row.get("market_status") in {"OPEN", "CLOSE"} and row.get("quote_time"):
         if _timestamp(row["quote_time"]).astimezone(local.tzinfo).date() == local.date():
             return ("open" if row["market_status"] == "OPEN" else "closed"), "provider_session"
     try:

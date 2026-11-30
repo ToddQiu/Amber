@@ -15,7 +15,7 @@ from quant_news_monitor.startup_cache import SnapshotStore
 
 
 NOW = datetime(2026, 11, 27, 21, 0, tzinfo=timezone.utc)
-DEFINITION = INDEX_DEFINITIONS[2]
+DEFINITION = INDEX_DEFINITIONS[3]
 
 
 def inputs():
@@ -78,7 +78,7 @@ class IndexResearchTests(unittest.TestCase):
         self.assertFalse(self.research(data, row, now=NOW+timedelta(days=1))["probabilities"][0]["available"])
 
     def test_star50_incomplete_daily_history_uses_exact_index_backup(self):
-        definition = INDEX_DEFINITIONS[1]
+        definition = INDEX_DEFINITIONS[2]
         short = {"symbol": definition["symbol"], "instrument_type": "INDEX", "candles": inputs()["daily"]["candles"][-1:]}
         full = {**short, "symbol": "000688", "candles": inputs()["daily"]["candles"]}
         with patch("quant_news_monitor.index_outlook.fetch_portfolio_chart", return_value=short), \
@@ -163,7 +163,7 @@ class IndexResearchMonitorTests(unittest.TestCase):
             result = restored.snapshot()
             self.assertNotIn("research_inputs", result)
             self.assertNotIn("candles", str(result))
-            self.assertEqual(result["quotes"][2]["research"]["symbol"], "^SOX")
+            self.assertEqual(result["quotes"][3]["research"]["symbol"], "^SOX")
 
 
 if __name__ == "__main__":

@@ -158,14 +158,14 @@ def _fetch_portfolio_chart(
         return _fetch_sina_nq_cfd_line(min(timeout_seconds, 6))
     if str(market).strip().upper() == "KR" and str(symbol).strip().upper() == "^KS11" and mode == "intraday" and (period or "1d") == "1d":
         return _fetch_naver_chart("KR", "^KS11", "1d", mode, min(timeout_seconds, 6))
-    if str(market).strip().upper() == "CN" and str(symbol).strip().upper() == "000688.SS" and mode == "intraday":
+    cn_symbol = str(symbol).strip().upper() if str(market).strip().upper() == "CN" else ""
+    if cn_symbol in {"000688.SS", "000001.SS"} and mode == "intraday":
         normalized_period = str(period or "1d").strip().lower()
         if normalized_period not in CHART_MODES["intraday"]:
             raise ValueError("该图表视图不支持所选周期")
-        # Yahoo's STAR50 minute feed trails the exchange by about 15 minutes.
-        # Use the existing code-validated mainland feed, including real OHLC.
-        result = _fetch_backup_chart("CN", "000688.SS", normalized_period, mode, min(timeout_seconds, 6))
-        result.update(symbol="000688.SS", instrument_type="INDEX", unit="points", currency=None,
+        # Use the code-validated mainland minute feed for these indices.
+        result = _fetch_backup_chart("CN", cn_symbol, normalized_period, mode, min(timeout_seconds, 6))
+        result.update(symbol=cn_symbol, instrument_type="INDEX", unit="points", currency=None,
                       refresh_seconds=20)
         result["stats"]["baseline_label"] = "较区间起点"
         return result
@@ -355,8 +355,11 @@ def _fetch_backup_chart(market: str, symbol: str, period: str, mode: str, timeou
             candles = [row for row in candles if row["timestamp"] > candles[-1]["timestamp"] - 86400]
         else:
             candles = [row for row in candles if row["date"] == candles[-1]["date"]]
-    return _public_chart(candles, expected_code, period, mode, currency, exchange_zone, "东方财富 · 公开参考",
-                         "https://quote.eastmoney.com/unify/r/" + secid, description)
+    result = _public_chart(candles, expected_code, period, mode, currency, exchange_zone, "东方财富 · 公开参考",
+                           "https://quote.eastmoney.com/unify/r/" + secid, description)
+    if market == "CN" and symbol in {"000688.SS", "000001.SS"}:
+        result.update(symbol=symbol, instrument_type="INDEX", unit="points", currency=None)
+    return result
 
 
 def _fetch_sina_nq_cfd_line(timeout: int) -> dict[str, Any]:

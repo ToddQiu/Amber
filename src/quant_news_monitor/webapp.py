@@ -856,7 +856,7 @@ class AppState:
         """Return internal source data; portfolio_chart copies before responding."""
         market, symbol, mode = market.strip().upper(), symbol.strip().upper(), mode.strip().lower()
         key = (market, symbol, mode, (period or DEFAULT_PERIODS.get(mode) or "").strip().lower())
-        ttl = (10 if market == "KR" and symbol == "^KS11" else 20 if (market, symbol) in {("CN", "000688.SS"), ("US", "NQ.CFD")} else 60) if mode == "intraday" else 300
+        ttl = (10 if market == "KR" and symbol == "^KS11" else 20 if (market, symbol) in {("CN", "000001.SS"), ("CN", "000688.SS"), ("US", "NQ.CFD")} else 60) if mode == "intraday" else 300
         with self._lock:
             from concurrent.futures import Future
             from .chart_cache import ChartWork
