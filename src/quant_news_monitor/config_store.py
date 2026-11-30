@@ -496,17 +496,21 @@ class ConfigStore:
             return dict(position)
 
     def set_position_risk(self, values: dict[str, Any]) -> dict[str, Any]:
-        from .portfolio_alerts import normalize_risk_settings
+        from .portfolio_alerts import AMOUNT_RULES, normalize_risk_settings
 
         market = str(values.get("market", "")).strip().upper()
         symbol = _normalize_position_symbol(market, values.get("symbol"))
         settings = normalize_risk_settings(values.get("risk_settings"))
         with self._lock:
             data = self.read()
-            position = next((p for p in get_portfolio(data, values.get("portfolio_id", "default")).get("positions", [])
+            portfolio = get_portfolio(data, values.get("portfolio_id", "default"))
+            position = next((p for p in portfolio.get("positions", [])
                              if _same_position(p, market, symbol)), None)
             if position is None:
                 raise ValueError("持仓不存在，无法设置警戒线")
+            if any(settings[key] is not None for key in AMOUNT_RULES):
+                previous = position.get("risk_settings") or {}
+                settings["amount_currency"] = previous.get("amount_currency") or portfolio.get("base_currency", "CNY")
             if position.get("risk_settings") != settings:
                 position["risk_revision"] = uuid.uuid4().hex
             position["risk_settings"] = settings

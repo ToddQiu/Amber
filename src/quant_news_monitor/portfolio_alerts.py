@@ -8,8 +8,10 @@ from .models import iso_utc
 
 
 RULES = {"take_profit_pct": "止盈线", "stop_loss_pct": "止损线", "take_profit_price": "止盈线", "stop_price": "止损线",
+         "take_profit_amount": "止盈线", "stop_loss_amount": "止损线",
          "weight_min_pct": "仓位下限", "weight_max_pct": "仓位上限"}
 FIXED_PRICE_RULES = {"take_profit_price", "stop_price"}
+AMOUNT_RULES = {"take_profit_amount", "stop_loss_amount"}
 
 
 def normalize_risk_settings(values: Any) -> dict[str, Any]:
@@ -35,6 +37,9 @@ def normalize_risk_settings(values: Any) -> dict[str, Any]:
         if key in FIXED_PRICE_RULES:
             if not 0.000001 <= number <= 1e12:
                 raise ValueError(f"{label}价格须在 0.000001 到 1 万亿之间")
+        elif key in AMOUNT_RULES:
+            if not .01 <= number <= 1e12:
+                raise ValueError(f"{label}金额须在 0.01 到 1 万亿之间")
         elif key in {"take_profit_pct", "stop_loss_pct"}:
             if number < 0.000001:
                 raise ValueError(f"{label}比例须为正数，最小 0.000001%")
@@ -43,10 +48,10 @@ def normalize_risk_settings(values: Any) -> dict[str, Any]:
         elif not 0 <= number <= 100:
             raise ValueError("仓位比例须在 0 到 100% 之间")
         result[key] = number
-    if result["stop_loss_pct"] is not None and result["stop_price"] is not None:
-        raise ValueError("止损比例与固定价格只能选一种")
-    if result["take_profit_pct"] is not None and result["take_profit_price"] is not None:
-        raise ValueError("止盈比例与固定价格只能选一种")
+    for label, rules in (("止盈", ("take_profit_price", "take_profit_pct", "take_profit_amount")),
+                         ("止损", ("stop_price", "stop_loss_pct", "stop_loss_amount"))):
+        if sum(result[key] is not None for key in rules) > 1:
+            raise ValueError(f"{label}价格、百分比和金额只能选一种")
     low, high = result["weight_min_pct"], result["weight_max_pct"]
     if low is not None and high is not None and low >= high:
         raise ValueError("仓位下限必须小于上限")
@@ -112,11 +117,13 @@ def evaluate_risk(analysis: dict, snapshot: dict, previous: dict, now: datetime)
     rows = analysis.get("positions", [])
     quotes = {str(q.get("symbol", "")).upper(): q for q in snapshot.get("quotes", [])}
     source_ok = snapshot.get("status") not in {"waiting", "error", "stale"} and not snapshot.get("restored_from_cache")
+    base = analysis.get("base_currency", "CNY")
+    rates = {**(snapshot.get("fx_rates") or {}), "CNY": 1}
     usable = {f"{r['market']}:{r['symbol']}": source_ok and quote_usable(
         quotes.get(str(r["symbol"]).upper(), {}), now, fund=r["market"] == "FUND", market=r["market"],
         allow_delayed=True) for r in rows}
     weight_ok = (bool(rows) and all(usable.values()) and analysis["summary"].get("positions_valuation_complete")
-                 and all(conversion_current(snapshot, r.get("currency", "CNY"), analysis.get("base_currency", "CNY"), now)
+                 and all(conversion_current(snapshot, r.get("currency", "CNY"), base, now)
                          and isinstance(r.get("market_value_base"), (int, float))
                          and math.isfinite(r["market_value_base"]) and r["market_value_base"] > 0 for r in rows))
     states, new_events = {}, []
@@ -131,6 +138,7 @@ def evaluate_risk(analysis: dict, snapshot: dict, previous: dict, now: datetime)
             key = f"{row['market']}:{row['symbol']}:{kind}"
             percent_rule = kind in {"take_profit_pct", "stop_loss_pct"}
             fixed_price_rule = kind in FIXED_PRICE_RULES
+            amount_rule = kind in AMOUNT_RULES
             price_rule = percent_rule or fixed_price_rule
             cost = row.get("average_cost")
             cost_ok = (not isinstance(cost, bool) and isinstance(cost, (int, float))
@@ -138,30 +146,50 @@ def evaluate_risk(analysis: dict, snapshot: dict, previous: dict, now: datetime)
             signature = [row.get("created_at"), threshold, row.get("risk_revision")]
             if percent_rule:
                 signature.append(cost)
+            if amount_rule:
+                amount_currency = settings.get("amount_currency") or base
+                signature.extend((cost, amount_currency))
             old = (previous.get("states") or {}).get(key) or {}
             if old.get("signature") != signature:
                 old = {}
             value = row.get("price") if price_rule else row.get("weight_pct")
             valid = usable[f"{row['market']}:{row['symbol']}"] if price_rule else weight_ok
+            reason = "等待有效报价" if price_rule else "等待全部持仓行情及有效汇率"
             if percent_rule:
                 value = (value - cost) / cost * 100 if cost_ok and value is not None else None
+                if not cost_ok:
+                    reason = "请先设置有效平均成本"
+            if amount_rule:
+                currency = row.get("currency", "CNY")
+                value = None
+                valid = False
+                if row.get("price_kind") == "repo_principal":
+                    reason = "国债逆回购不适用浮动盈亏提醒"
+                elif not cost_ok or not row.get("quantity", 0) > 0:
+                    reason = "请先设置持仓数量与有效平均成本"
+                elif not usable[f"{row['market']}:{row['symbol']}"] or row.get("pnl") is None:
+                    reason = "等待有效报价"
+                elif not conversion_current(snapshot, currency, amount_currency, now):
+                    reason = f"等待有效汇率（{currency} → {amount_currency}）"
+                else:
+                    value = row["pnl"] if currency == amount_currency else row["pnl"] * rates[currency] / rates[amount_currency]
+                    valid = True
+                    reason = "等待有效浮动盈亏"
             state = {**old, "signature": signature, "kind": kind, "threshold": threshold,
                      "market": row["market"], "symbol": row["symbol"], "value": value,
                      "checked_at": iso_utc(now), "quote_time": row.get("quote_time")}
             if not valid or value is None or not math.isfinite(value):
-                reason = ("请先设置有效平均成本" if percent_rule and not cost_ok else
-                          "等待有效报价" if price_rule else "等待全部持仓行情及有效汇率")
                 state.update(status="paused", reason=reason)
                 states[key] = state
                 continue
-            boundary = -threshold if kind == "stop_loss_pct" else threshold
-            upper = kind in {"take_profit_pct", "take_profit_price", "weight_max_pct"}
+            boundary = -threshold if kind in {"stop_loss_pct", "stop_loss_amount"} else threshold
+            upper = kind in {"take_profit_pct", "take_profit_price", "take_profit_amount", "weight_max_pct"}
             breach = value >= boundary if upper else value <= boundary
-            # Decimal prices can land a few floating-point bits away from an exact percent boundary.
-            if percent_rule and math.isclose(value, boundary, rel_tol=1e-12, abs_tol=1e-12):
+            # Decimal inputs can land a few floating-point bits from the exact boundary.
+            if (percent_rule or amount_rule) and math.isclose(value, boundary, rel_tol=1e-12, abs_tol=1e-12):
                 breach = True
             # Hysteresis prevents repeated crossing alerts from tiny price/weight fluctuations.
-            margin = threshold * .002 if fixed_price_rule else .2
+            margin = threshold * .002 if fixed_price_rule or amount_rule else .2
             recovered = value < boundary - margin if upper else value > boundary + margin
             active = bool(old.get("active"))
             last_alert = _time(old.get("last_alert_at"))
@@ -170,7 +198,8 @@ def evaluate_risk(analysis: dict, snapshot: dict, previous: dict, now: datetime)
                 unit = row.get("currency", "CNY") if fixed_price_rule else "%"
                 compare = "≥" if upper else "≤"
                 metric = "较平均成本收益" if percent_rule else "价格" if fixed_price_rule else "持仓占比"
-                reason = f"{metric} {value:.4f} {unit} {compare} {boundary:g} {unit}"
+                reason = (f"浮动盈亏 {value:,.2f} {amount_currency} {compare} {boundary:,.2f} {amount_currency}"
+                          if amount_rule else f"{metric} {value:.4f} {unit} {compare} {boundary:g} {unit}")
                 quote = quotes.get(str(row['symbol']).upper(), {})
                 if quote.get('status') == 'delayed':
                     stamp = _time(quote.get('quote_time')).astimezone(timezone(timedelta(hours=8)))
@@ -180,6 +209,8 @@ def evaluate_risk(analysis: dict, snapshot: dict, previous: dict, now: datetime)
                          "reason_summary": reason, "created_at": iso_utc(now), "quote_time": row.get("quote_time"),
                          "price_label": row.get("price_label"), "value": value, "threshold": threshold,
                          "desktop_notify": settings.get("desktop_notify", True), "notification": "off"}
+                if amount_rule:
+                    event["currency"] = amount_currency
                 new_events.append(event)
                 state["last_alert_at"] = iso_utc(now)
                 pending = False

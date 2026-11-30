@@ -238,6 +238,21 @@
     };
   }
 
+  function riskLines(item) {
+    const risk = item.risk_settings || {}, limits = riskPrices(item);
+    const disabled = risk.enabled === false ? '警戒提醒已关闭' : '';
+    return [
+      {label:'止盈', amount:risk.take_profit_amount, fixed:risk.take_profit_price, limit:limits.profit, tone:'positive'},
+      {label:'止损', amount:risk.stop_loss_amount, fixed:risk.stop_price, limit:limits.stop, tone:'negative'},
+    ].map(rule => {
+      if (finite(rule.amount)) return {...rule, field:rule.label+'金额',
+        value:formatPortfolioMoney(rule.amount, portfolioRiskAmountCurrency(risk)), note:disabled || '按浮动盈亏提醒'};
+      const limit = rule.limit;
+      return {...rule, field:rule.label+'价格', value:finite(limit) ? price(limit, item) : '未设置',
+        tone:finite(limit) ? rule.tone : '', note:finite(limit) ? (finite(rule.fixed) ? '原币固定价' : disabled || '相对当前平均成本') : ''};
+    });
+  }
+
   function valuation(item) {
     const plan = item.plan || {}, low = plan.valuation_low, high = plan.valuation_high;
     if (!finite(low) || !finite(high)) return {label:'未设置估值区间', tone:'', detail:'填写合理估值上下限及依据'};
@@ -311,9 +326,8 @@
   }
 
   function facts(item, compact = false) {
-    const workspace = item.workspace || {}, plan = item.plan || {}, risk = riskPrices(item), zone = valuation(item);
+    const workspace = item.workspace || {}, plan = item.plan || {}, risk = riskLines(item), zone = valuation(item);
     const pe = workspace.pe || {}, peText = pe.not_applicable ? '不适用' : !finite(pe.value) ? '未取得' : pe.value <= 0 ? '不适用（非正PE）' : pe.value.toFixed(2) + ' 倍';
-    const ruleNote = item.risk_settings?.enabled === false ? '警戒提醒已关闭' : '相对当前平均成本';
     const make = (label, value, note = '', source = '') => fact(label, value, compact ? '' : note,
       [value, note, source].filter(Boolean).join(' · '));
     const grid = el('div', 'pw-facts');
@@ -322,8 +336,7 @@
       make('标的用法', plan.usage || '未填写 · 可编辑'),
       make('市盈率（PE）', peText, [pe.basis, pe.as_of ? `资料 ${date(pe.as_of)}` : ''].filter(Boolean).join(' · '), [workspace.pe_source, workspace.pe_source_url].filter(Boolean).join(' · ')),
       make('建仓时间', date(plan.opened_date), !plan.opened_date && item.created_at ? `系统录入 ${date(item.created_at)}，非建仓日期` : ''),
-      make('止盈价格', risk.profit == null ? '未设置' : price(risk.profit, item), risk.profit == null ? '' : item.risk_settings?.take_profit_price != null ? '原币固定价' : ruleNote),
-      make('止损价格', risk.stop == null ? '未设置' : price(risk.stop, item), risk.stop == null ? '' : item.risk_settings?.stop_price != null ? '原币固定价' : ruleNote),
+      ...risk.map(rule => make(rule.field, rule.value, rule.note)),
       make('当前区间 · 估值', zone.label, zone.detail, [plan.valuation_basis, plan.valuation_as_of].filter(Boolean).join(' · ')),
       compact
         ? make('估值依据 / 买入原因', `${plan.valuation_basis || '估值未填写'} · ${plan.buy_reason || '买入原因未填写'}`, '',
@@ -353,9 +366,8 @@
     };
     const holdings = panel('holdings'), numbers = el('div', 'pw-metrics');
     for (const key of ['quantity', 'cost', 'value', 'daily', 'pnl', 'weight']) if (metrics[key]) numbers.append(metrics[key]);
-    const inline = el('div', 'pw-inline'), risk = riskPrices(item), zone = valuation(item);
-    inline.append(el('span', risk.profit == null ? '' : 'positive', `止盈 ${risk.profit == null ? '未设置' : price(risk.profit, item)}`),
-      el('span', risk.stop == null ? '' : 'negative', `止损 ${risk.stop == null ? '未设置' : price(risk.stop, item)}`),
+    const inline = el('div', 'pw-inline'), risk = riskLines(item), zone = valuation(item);
+    inline.append(...risk.map(rule => el('span', rule.tone, `${finite(rule.amount) ? rule.field : rule.label} ${rule.value}`)),
       el('span', 'pw-inline-zone', zone.label));
     inline.title = zone.detail;
     holdings.append(numbers, inline);

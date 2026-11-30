@@ -144,6 +144,56 @@ class PortfolioRiskTests(unittest.TestCase):
                 self.assertTrue(state["states"][f"US:TEST:{kind}"]["pending_alert"])
                 self.assertEqual(len(self.evaluate(state, NOW + timedelta(seconds=301))[1]), 1)
 
+    def test_amount_rules_use_position_pnl_in_the_saved_currency_at_inclusive_limits(self):
+        self.positions[0].update(quantity=100, risk_settings={"enabled": True, "take_profit_amount": 10000,
+                                 "stop_loss_amount": 10000, "amount_currency": "CNY"})
+        self.snapshot["fx_rates"]["USD"] = 8
+        quote = self.snapshot["quotes"][0]
+        for price in (112.49, 87.51):
+            quote["price"] = price
+            self.assertEqual(self.evaluate()[1], [])
+        for price, kind, value in ((112.5, "take_profit_amount", 10000), (87.5, "stop_loss_amount", -10000)):
+            with self.subTest(kind=kind):
+                quote.update(price=price, previous_close=price)
+                analysis = build_portfolio_analysis(self.positions, self.snapshot, [], [], now=NOW,
+                                                    account={"base_currency": "USD"})
+                state, events = evaluate_risk(analysis, self.snapshot, {}, NOW)
+                self.assertEqual([(e["kind"], e["value"], e["currency"]) for e in events], [(kind, value, "CNY")])
+                self.assertEqual(evaluate_risk(analysis, self.snapshot, state, NOW)[1], [])
+        self.snapshot["fx_valid"] = False
+        state, events = self.evaluate()
+        self.assertEqual(events, [])
+        self.assertIn("汇率", state["states"]["US:TEST:stop_loss_amount"]["reason"])
+        self.snapshot["fx_valid"] = True
+        quote["status"] = "stale"
+        state, events = self.evaluate()
+        self.assertEqual(events, [])
+        self.assertEqual(state["states"]["US:TEST:stop_loss_amount"]["reason"], "等待有效报价")
+        quote["status"] = "live"
+        self.positions[0]["average_cost"] = None
+        state, events = self.evaluate()
+        self.assertEqual(events, [])
+        self.assertIn("成本", state["states"]["US:TEST:stop_loss_amount"]["reason"])
+
+    def test_amount_settings_persist_currency_and_enforce_exclusive_modes(self):
+        for fields in ({"take_profit_amount": 100, "take_profit_pct": 10},
+                       {"stop_loss_amount": 100, "stop_price": 90}, {"stop_loss_amount": -100},
+                       {"take_profit_amount": "nan"}, {"take_profit_amount": True}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                normalize_risk_settings(fields)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(json.dumps({"portfolio": {"positions": self.positions, "base_currency": "CNY"}}), encoding="utf-8")
+            store = ConfigStore(path)
+            payload = {"market": "US", "symbol": "TEST", "risk_settings": {"take_profit_amount": 10000, "stop_loss_pct": 10}}
+            saved = store.set_position_risk(payload)["risk_settings"]
+            self.assertEqual((saved["take_profit_amount"], saved["stop_loss_pct"], saved["amount_currency"]), (10000, 10, "CNY"))
+            self.assertEqual(ConfigStore(path).read()["portfolio"]["positions"][0]["risk_settings"], saved)
+            data = store.read()
+            data["portfolio"]["base_currency"] = "USD"
+            store.write(data)
+            self.assertEqual(store.set_position_risk(payload)["risk_settings"]["amount_currency"], "CNY")
+
     def test_percentage_rules_pause_on_bad_cost_or_quote_but_do_not_need_fx(self):
         self.positions[0]["risk_settings"] = normalize_risk_settings({"take_profit_pct": 10, "stop_loss_pct": 5})
         for cost in (None, 0, -1, float("nan"), float("inf"), True):

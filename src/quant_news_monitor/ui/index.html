@@ -1375,12 +1375,14 @@
         <label><span>止损价格（原币）</span><input name="stop_price" type="number" inputmode="decimal" min="0.000001" max="1000000000000" step="any" placeholder="未设置"></label>
         <label title="相对平均成本的上涨幅度，填正数"><span>止盈涨幅（%）</span><input name="take_profit_pct" type="number" inputmode="decimal" min="0.000001" step="any" placeholder="未设置"></label>
         <label title="相对平均成本的下跌幅度，填正数"><span>止损跌幅（%）</span><input name="stop_loss_pct" type="number" inputmode="decimal" min="0.000001" max="100" step="any" placeholder="未设置"></label>
+        <label><span id="position-risk-profit-amount-label">止盈金额</span><input name="take_profit_amount" type="number" inputmode="decimal" min="0.01" max="1000000000000" step="any" placeholder="未设置"></label>
+        <label><span id="position-risk-loss-amount-label">止损金额</span><input name="stop_loss_amount" type="number" inputmode="decimal" min="0.01" max="1000000000000" step="any" placeholder="未设置"></label>
       </div>
       <div class="form-grid two-columns">
         <label><span>仓位下限（%）</span><input name="weight_min_pct" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="未设置"></label>
         <label><span>仓位上限（%）</span><input name="weight_max_pct" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="未设置"></label>
       </div>
-      <p class="form-note">止盈和止损各选一种：填固定价，或填相对平均成本的比例。填写一种会清空同方向的另一项。仓位不含现金，基金以已确认净值检测。</p>
+      <p class="form-note">止盈和止损各选价格、百分比或金额中的一种。金额填正数，例如止损填 10,000，浮亏达到 10,000 即提醒。仓位按持仓市值计算，基金按已确认净值检测。</p>
       <label class="risk-checkbox"><input type="checkbox" name="desktop_notify">Windows 系统弹窗</label>
       <p id="position-risk-channel" class="form-note"></p>
       <p id="position-risk-error" class="negative" role="alert"></p>

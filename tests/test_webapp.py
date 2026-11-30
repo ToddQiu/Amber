@@ -749,6 +749,11 @@ class DashboardServerTests(unittest.TestCase):
         _, dashboard = self.request("/api/dashboard")
         self.assertEqual(dashboard["portfolio"]["positions"][0]["risk_settings"]["weight_max_pct"], 30)
         self.assertIn("risk", dashboard["portfolio"])
+        _, saved = self.request("/api/portfolio/risk", {"market": "US", "symbol": "NVDA",
+                               "risk_settings": {"take_profit_amount": 10000, "stop_loss_amount": 10000}})
+        self.assertEqual(saved["item"]["risk_settings"]["amount_currency"], "CNY")
+        _, dashboard = self.request("/api/dashboard")
+        self.assertEqual(dashboard["portfolio"]["positions"][0]["risk_settings"]["stop_loss_amount"], 10000)
         for values in ({"stop_price": -1}, {"stop_loss_pct": 101}, {"take_profit_pct": -1}, {"weight_min_pct": 50, "weight_max_pct": 30}, {"enabled": "true"}):
             with self.subTest(values=values), self.assertRaises(HTTPError) as error:
                 self.request("/api/portfolio/risk", {"market": "US", "symbol": "NVDA", "risk_settings": values})

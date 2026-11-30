@@ -1458,9 +1458,11 @@ function renderPortfolioPosition(item) {
   return row;
 }
 
-const portfolioRiskFields = ["take_profit_price", "stop_price", "take_profit_pct", "stop_loss_pct", "weight_min_pct", "weight_max_pct"];
-const portfolioRiskNames = {take_profit_price:"止盈价格", stop_price:"止损价格", take_profit_pct:"止盈涨幅", stop_loss_pct:"止损跌幅", weight_min_pct:"仓位下限", weight_max_pct:"仓位上限"};
-const portfolioRiskAlternatives = {take_profit_price:"take_profit_pct", take_profit_pct:"take_profit_price", stop_price:"stop_loss_pct", stop_loss_pct:"stop_price"};
+const portfolioRiskNames = {take_profit_price:"止盈价格", stop_price:"止损价格", take_profit_pct:"止盈涨幅", stop_loss_pct:"止损跌幅",
+  take_profit_amount:"止盈金额", stop_loss_amount:"止损金额", weight_min_pct:"仓位下限", weight_max_pct:"仓位上限"};
+const portfolioRiskFields = Object.keys(portfolioRiskNames);
+const portfolioRiskModes = [["take_profit_price", "take_profit_pct", "take_profit_amount"], ["stop_price", "stop_loss_pct", "stop_loss_amount"]];
+const portfolioRiskAmountCurrency = rules => rules.amount_currency || state.dashboard?.portfolio?.base_currency || "CNY";
 
 function portfolioRiskLabel(item) {
   const rules = item.risk_settings || {};
@@ -1469,10 +1471,13 @@ function portfolioRiskLabel(item) {
   const states = state.dashboard?.portfolio?.risk?.states || {};
   const notes = configured.map(key => {
     const status = states[`${item.market}:${item.symbol}:${key}`];
+    const amount = key.endsWith("_amount"), currency = portfolioRiskAmountCurrency(rules);
     const matched = status?.signature?.[0] === (item.created_at || null) && status?.signature?.[2] === (item.risk_revision || null) && status?.threshold === rules[key]
-      && (!["take_profit_pct", "stop_loss_pct"].includes(key) || status.signature[3] === item.average_cost);
+      && (!(amount || ["take_profit_pct", "stop_loss_pct"].includes(key)) || status.signature[3] === item.average_cost)
+      && (!amount || status.signature[4] === currency);
     const label = !rules.enabled ? "已暂停" : state.dashboard?.portfolio?.runtime?.restored_from_cache ? "等待行情确认" : !matched ? "待检测" : ({triggered:"已触线", recovering:"恢复确认中", watching:"监测中", paused:status.reason || "待更新"})[status.status];
-    return `${portfolioRiskNames[key]} ${rules[key]}${key.endsWith("_price") ? ` ${item.currency}` : "%"} · ${label}`;
+    const value = amount ? formatPortfolioMoney(rules[key], currency) : `${rules[key]}${key.endsWith("_price") ? ` ${item.currency}` : "%"}`;
+    return `${portfolioRiskNames[key]} ${value} · ${label}`;
   });
   return notes.join("；");
 }
@@ -1486,14 +1491,18 @@ function openPositionRisk(item) {
   form.elements.enabled.checked = rules.enabled !== false;
   form.elements.desktop_notify.checked = rules.desktop_notify !== false;
   portfolioRiskFields.forEach(key => form.elements[key].value = rules[key] ?? "");
+  const amountCurrency = portfolioRiskAmountCurrency(rules);
+  document.getElementById("position-risk-profit-amount-label").textContent = `止盈金额（${amountCurrency}）`;
+  document.getElementById("position-risk-loss-amount-label").textContent = `止损金额（${amountCurrency}）`;
   const available = Boolean(state.dashboard?.portfolio?.risk?.system_notifications_available);
   form.elements.desktop_notify.disabled = !available;
   document.getElementById("position-risk-channel").textContent = available
     ? "后台运行时检测；系统勿扰或通知权限可能影响弹窗。同一轮越线只提醒一次，恢复后可再次触发，间隔至少 5 分钟。"
     : "当前环境使用站内提醒与事件中心记录，不提供手机后台推送。后台须持续运行。";
   document.getElementById("position-risk-title").textContent = `${instrumentName(item)} · 警戒线`;
-  const cost = Number.isFinite(item.average_cost) && item.average_cost > 0 ? formatPortfolioUnitPrice(item.average_cost, item.currency, item.market) : "未设置，百分比提醒暂停";
-  document.getElementById("position-risk-quote").textContent = `平均成本 ${cost} · 当前 ${formatPortfolioUnitPrice(item.price, item.currency, item.market)} · 仓位 ${item.weight_pct == null ? "--" : `${Number(item.weight_pct).toFixed(2)}%`} · 报价 ${formatDate(item.quote_time, true)}`;
+  const cost = Number.isFinite(item.average_cost) && item.average_cost > 0 ? formatPortfolioUnitPrice(item.average_cost, item.currency, item.market) : "未设置，百分比和金额提醒暂停";
+  const floating = formatPortfolioMoney(item.pnl_base, state.dashboard?.portfolio?.base_currency || "CNY", true);
+  document.getElementById("position-risk-quote").textContent = `平均成本 ${cost} · 当前 ${formatPortfolioUnitPrice(item.price, item.currency, item.market)} · 浮动盈亏 ${floating} · 仓位 ${item.weight_pct == null ? "--" : `${Number(item.weight_pct).toFixed(2)}%`} · 报价 ${formatDate(item.quote_time, true)}`;
   document.getElementById("position-risk-error").textContent = "";
   document.getElementById("position-risk-dialog").showModal();
 }
@@ -4853,8 +4862,11 @@ function bindForms() {
     document.getElementById("position-risk-error").textContent = "警戒线已清空，保存后生效。";
   });
   document.getElementById("position-risk-form").addEventListener("input", (event) => {
-    const alternate = portfolioRiskAlternatives[event.target.name];
-    if (alternate && event.target.value !== "") event.currentTarget.elements[alternate].value = "";
+    const {name, value} = event.target;
+    const modes = portfolioRiskModes.find(group => group.includes(name));
+    if (modes && value !== "") {
+      for (const alternate of modes) if (alternate !== name) event.currentTarget.elements[alternate].value = "";
+    }
   });
   document.getElementById("position-risk-form").addEventListener("submit", async (event) => {
     event.preventDefault();

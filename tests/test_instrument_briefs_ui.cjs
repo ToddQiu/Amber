@@ -164,7 +164,7 @@ test('risk dialog and button use the same Chinese name as the holding without ch
   const {run, nodes, context} = setup();
   const form = nodes.get('position-risk-form');
   form.reset = () => {};
-  form.elements = Object.fromEntries(['market','symbol','enabled','desktop_notify','take_profit_pct','take_profit_price','stop_loss_pct','stop_price','weight_min_pct','weight_max_pct'].map(key => [key, {}]));
+  form.elements = Object.fromEntries(['market','symbol','enabled','desktop_notify','take_profit_pct','take_profit_price','stop_loss_pct','stop_price','take_profit_amount','stop_loss_amount','weight_min_pct','weight_max_pct'].map(key => [key, {}]));
   let opened = false;
   nodes.get('position-risk-dialog').showModal = () => { opened = true; };
   context.holding = {market:'CN',symbol:'515000.SS',name:'Hwabao WP CSI Technology Top Exchange Traded Fund',currency:'CNY',average_cost:1,risk_settings:{enabled:true,take_profit_pct:10,stop_loss_pct:5}};
@@ -193,7 +193,12 @@ test('risk dialog and button use the same Chinese name as the holding without ch
   assert.equal(form.elements.take_profit_pct.value, '');
   context.holding.average_cost = 0;
   run('openPositionRisk(holding)');
-  assert.match(nodes.get('position-risk-quote').textContent, /百分比提醒暂停/);
+  assert.match(nodes.get('position-risk-quote').textContent, /百分比和金额提醒暂停/);
+  context.holding.risk_settings = {enabled:true, take_profit_amount:10000, stop_loss_amount:10000, amount_currency:'CNY'};
+  run('openPositionRisk(holding)');
+  assert.equal(form.elements.take_profit_amount.value, 10000);
+  assert.equal(form.elements.stop_loss_amount.value, 10000);
+  assert.match(run('portfolioRiskLabel(holding)'), /止盈金额 ¥10,000\.00.*止损金额 ¥10,000\.00/);
 });
 
 test('news, alerts, sentiment, watchlist and holdings share identical code-based briefs', () => {
