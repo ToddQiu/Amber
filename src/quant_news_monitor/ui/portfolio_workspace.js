@@ -254,13 +254,27 @@
   }
 
   function valuation(item) {
-    const plan = item.plan || {}, low = plan.valuation_low, high = plan.valuation_high;
-    if (!finite(low) || !finite(high)) return {label:'未设置估值区间', tone:'', detail:'填写合理估值上下限及依据'};
+    const plan = item.plan || {}, estimate = item.workspace?.valuation;
+    const manual = finite(plan.valuation_low) && finite(plan.valuation_high);
+    const low = manual ? plan.valuation_low : estimate?.low, high = manual ? plan.valuation_high : estimate?.high;
+    const basis = manual ? plan.valuation_basis : estimate?.basis;
+    const asOf = estimate?.as_of;
+    const sourceDate = asOf && (asOf.length === 10 ? asOf : formatDate(asOf, true));
+    const source = manual ? plan.valuation_as_of : [estimate?.source, sourceDate, estimate?.source_url].filter(Boolean).join(' · ');
+    if (!finite(low) || !finite(high)) {
+      const label = estimate?.status === 'unsupported' ? 'PE‑TTM 不适用'
+        : estimate?.status === 'missing' ? 'PE‑TTM 数据不足' : estimate ? '估值数据更新中' : '未设置估值区间';
+      return {label, tone:'', detail:basis || '', basis, source};
+    }
     const detail = `${price(low, item)} – ${price(high, item)}`;
-    if (plan.currency !== item.currency) return {label:'估值币种待核对', tone:'', detail:'原区间币种与当前持仓不一致'};
-    if (!finite(item.price) || ['stale','error','waiting'].includes(item.quote_status)) return {label:'现价待确认', tone:'', detail};
-    return {label:item.price < low ? '低于估值区间' : item.price > high ? '高于估值区间' : '处于估值区间',
-      tone:'', detail};
+    const auto = !manual;
+    const multiple = auto ? `${estimate.low_pe.toFixed(2)}–${estimate.high_pe.toFixed(2)} 倍` : '';
+    const subtitle = estimate?.method === 'sensitivity' ? '±20% 倍数情景' : `同行 ${estimate?.peer_count || 0} 只`;
+    const fields = {tone:'', detail, auto, basis, source, summary:auto ? `${subtitle} · ${multiple}` : ''};
+    if ((manual ? plan.currency : estimate.currency) !== item.currency) return {...fields, label:'估值币种待核对'};
+    if (auto && estimate.method === 'sensitivity') return {...fields, label:'PE‑TTM 情景区间'};
+    if (!finite(item.price) || ['stale','error','waiting','reference'].includes(item.quote_status)) return {...fields, label:'现价待确认'};
+    return {...fields, label:item.price < low ? '低于估值区间' : item.price > high ? '高于估值区间' : '处于估值区间'};
   }
 
   function fact(label, value, note = '', title = '') {
@@ -334,14 +348,15 @@
     grid.append(
       make('行业 / 分类', (window.STockPortfolioResearch?.classificationName(workspace.sector) || workspace.sector) || '未取得 · 可补录', [workspace.sector_source, workspace.sector].filter(Boolean).join(' · '), workspace.sector_source_url || ''),
       make('标的用法', plan.usage || '未填写 · 可编辑'),
-      make('市盈率（PE）', peText, [pe.basis, pe.as_of ? `资料 ${date(pe.as_of)}` : ''].filter(Boolean).join(' · '), [workspace.pe_source, workspace.pe_source_url].filter(Boolean).join(' · ')),
+      make(/TTM/.test(pe.basis || '') ? '市盈率（PE‑TTM）' : '市盈率（PE）', peText, [pe.basis, pe.as_of ? `资料 ${date(pe.as_of)}` : ''].filter(Boolean).join(' · '), [workspace.pe_source, workspace.pe_source_url].filter(Boolean).join(' · ')),
       make('建仓时间', date(plan.opened_date), !plan.opened_date && item.created_at ? `系统录入 ${date(item.created_at)}，非建仓日期` : ''),
       ...risk.map(rule => make(rule.field, rule.value, rule.note)),
-      make('当前区间 · 估值', zone.label, zone.detail, [plan.valuation_basis, plan.valuation_as_of].filter(Boolean).join(' · ')),
+      zone.auto ? fact('估值参考区间', zone.detail, zone.label, [zone.detail, zone.label, zone.basis, zone.source].filter(Boolean).join(' · '))
+        : make('当前区间 · 估值', zone.label, zone.detail, zone.source),
       compact
-        ? make('估值依据 / 买入原因', `${plan.valuation_basis || '估值未填写'} · ${plan.buy_reason || '买入原因未填写'}`, '',
-          `估值依据：${plan.valuation_basis || '未填写'}；买入分析：${plan.entry_analysis || '未填写'}；买入原因：${plan.buy_reason || '未填写'}`)
-        : make('估值依据', plan.valuation_basis || '未填写', plan.valuation_as_of ? `资料 ${date(plan.valuation_as_of)} · ${plan.currency}` : ''),
+        ? make('估值依据 / 买入原因', [zone.summary || zone.basis || '估值未填写', plan.buy_reason].filter(Boolean).join(' · '), '',
+          [zone.basis, zone.source, plan.entry_analysis, plan.buy_reason].filter(Boolean).join(' · '))
+        : make('估值依据', zone.basis || '未填写', zone.source),
     );
     if (!compact) {
       grid.append(make('持仓状态', item.holding_status || '已建仓'),

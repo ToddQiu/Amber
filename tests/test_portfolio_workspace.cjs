@@ -298,6 +298,21 @@ test('valuation handles boundaries, stale prices and changed currencies without 
   context.holding={...holding,currency:'HKD'};assert.equal(run('window.PortfolioWorkspace.valuation(holding).label'),'估值币种待核对');
 });
 
+test('automatic PE-TTM range renders with its evidence and respects an authored range',()=>{
+  const {context,run}=setup();
+  const valuation={status:'ready',method:'peer',low:76,high:94,low_pe:11,high_pe:14,peer_count:8,
+    currency:'USD',source:'TradingView',as_of:'2026-11-27',basis:'同源 EPS × 同行 PE‑TTM'};
+  context.holding={...holding,price:100,workspace:{...holding.workspace,valuation}};
+  assert.equal(run('window.PortfolioWorkspace.valuation(holding).detail'),'90.00 USD – 110.00 USD');
+  context.holding.plan={};
+  const zone=run('window.PortfolioWorkspace.valuation(holding)');
+  assert.equal(zone.label,'高于估值区间');
+  assert.equal(zone.detail,'76.00 USD – 94.00 USD');
+  assert.match(zone.source,/TradingView.*2026-11-27/);
+  context.holding.workspace.valuation={...valuation,method:'sensitivity'};
+  assert.equal(run('window.PortfolioWorkspace.valuation(holding).label'),'PE‑TTM 情景区间');
+});
+
 test('portfolio editor stays in the portfolio and preserves scenarios, evidence and version on save',async()=>{
   const {run,context,body,all,nav}=setup();
   const card={id:'a'.repeat(32),version:3,name:'Micron',target:'US:MU',kind:'stock',stance:'neutral',facts:'事实',

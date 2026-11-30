@@ -153,7 +153,11 @@ def _valuation(row):
     plan = row.get("plan") or {}
     low, high = _number(plan.get("valuation_low")), _number(plan.get("valuation_high"))
     if low is None or high is None:
-        return None
+        automatic = (row.get("workspace") or {}).get("valuation") or {}
+        if automatic.get("status") != "ready":
+            return None
+        method = "情景区间" if automatic["method"] == "sensitivity" else "同行参考区间"
+        return f"PE‑TTM {method} {automatic['low']:.4f}–{automatic['high']:.4f} {automatic['currency']}"
     band = f"{low:g}–{high:g} {plan.get('currency') or ''}".strip()
     if plan.get("currency") != row.get("currency"):
         return band + "；估值币种待核对"
@@ -163,7 +167,7 @@ def _valuation(row):
     return band + "；" + ("低于估值区间" if price < low else "高于估值区间" if price > high else "处于估值区间")
 
 
-def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, peers=(), cards=()):
+def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, peers=(), cards=(), valuations=None):
     """Consume detached inputs only. No fetching, refreshing, file or account writes."""
     portfolio = build_portfolio_analysis(account.get("positions", []), snapshot, [], [],
         now=captured_at, principal_cny=account.get("principal_cny"), account=account)
@@ -191,7 +195,7 @@ def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, p
         target = f"{row['market']}:{row['symbol']}"
         positions[target] = row
         holding = holding_metadata(row, portfolio_id, captured_at)
-        workspace = position_workspace(row, peers, cards)
+        workspace = position_workspace(row, peers, cards, valuations)
         row["workspace"] = workspace
         plan, risk = row.get("plan") or {}, row.get("risk_settings") or {}
         card = next(iter(workspace["cards"]), {})
@@ -211,7 +215,7 @@ def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, p
             "浮动盈亏（计价币）": row.get("pnl_base"), "当日盈亏估算（计价币）": row.get("daily_pnl_base"),
             "估值可用性": "可用" if row.get("valuation_current") else "不可确认/数据不完整",
             "涨跌幅": _percent(row.get("change_pct")), "买入分析": plan.get("entry_analysis"), "标的用法": plan.get("usage"),
-            "当前区间": _valuation(row), "估值依据": plan.get("valuation_basis"),
+            "当前区间": _valuation(row), "估值依据": plan.get("valuation_basis") if plan.get("valuation_low") is not None else (workspace.get("valuation") or {}).get("basis") or plan.get("valuation_basis"),
             "当前 PE": _number((workspace.get("pe") or {}).get("value")),
             "PE 资料时间": _source_date((workspace.get("pe") or {}).get("as_of")),
             "PE 来源": workspace.get("pe_source_url") or workspace.get("pe_source"),
@@ -227,6 +231,9 @@ def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, p
         if quote["price"] is None and profile.get("reference_price") is not None:
             quote.update(price=profile["reference_price"], quote_status="reference", quote_time=None, change_pct=None,
                          quote_source="手工/模板参考价", quote_error="非实时行情；资料日期：" + (profile.get("price_as_of") or "未提供"), source_url=None)
+        workspace = position_workspace(item, peers, (), valuations)
+        automatic = workspace.get("valuation") or {}
+        pe = workspace.get("pe") or {}
         holding_rows.append({
             "持仓编号": f"{portfolio_id}:{target}", "组合名称": name, "证券代码": item["symbol"],
             "标的名称": display_name(item['market'], item['symbol'], item.get('name')), "持仓状态": "待建仓", "个股评级": profile.get("rating"),
@@ -234,9 +241,11 @@ def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, p
             "标的概况": profile.get("business"), "配置理由": source.get("reason"),
             **_quote_fields({**item, **quote}), "计价币种": base, "估值可用性": "待建仓",
             "涨跌幅": _percent(quote.get("change_pct")), "买入分析": source.get("analysis"),
-            "标的用法": profile.get("usage"), "当前区间": profile.get("valuation_range"),
-            "当前 PE": _number(profile.get("current_pe")), "PE 资料时间": _date(profile.get("pe_as_of")),
-            "PE 来源": "手工/模板资料" if profile.get("current_pe") is not None else None,
+            "标的用法": profile.get("usage"), "当前区间": _valuation({**item, "workspace": workspace}) or profile.get("valuation_range"),
+            "估值依据": automatic.get("basis"),
+            "当前 PE": _number(pe.get("value")) if automatic.get("status") == "ready" else _number(profile.get("current_pe")),
+            "PE 资料时间": _source_date(pe.get("as_of")) if automatic.get("status") == "ready" else _date(profile.get("pe_as_of")),
+            "PE 来源": workspace.get("pe_source_url") if automatic.get("status") == "ready" else "手工/模板资料" if profile.get("current_pe") is not None else None,
             "导出时间（北京时间）": captured,
         })
 

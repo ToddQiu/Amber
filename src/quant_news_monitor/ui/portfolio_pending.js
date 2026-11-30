@@ -44,6 +44,12 @@
     facts.append(fact('行情参考', formatPortfolioUnitPrice(currentPrice, item.currency, item.market), quoteNote),
       fact('白名单资料', [profile.rating, profile.sector].filter(Boolean).join(' · ') || '已关联'),
       fact('加入理由', source.reason || '未填写'));
+    const zone = window.PortfolioWorkspace?.valuation({...item, price:quote.price, quote_status:quote.quote_status});
+    if (zone) {
+      const valuation = fact('PE‑TTM 估值', zone.auto ? zone.detail : zone.label, zone.auto ? zone.summary : '');
+      valuation.title = [zone.label, zone.detail, zone.basis, zone.source].filter(Boolean).join(' · ');
+      facts.append(valuation);
+    }
     content.append(facts);
 
     const controls = el('div', 'portfolio-actions');

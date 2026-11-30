@@ -73,7 +73,7 @@ def holding_metadata(position, portfolio_id, now):
             "holding_status": "已建仓", "holding_days": duration if duration >= 0 else None}
 
 
-def position_workspace(position, peers, cards):
+def position_workspace(position, peers, cards, valuations=None):
     target = f"{position['market']}:{position['symbol']}"
     peer = next(iter(sorted((r for r in peers if str(r.get("target", "")).upper() == target),
                             key=lambda r: str(r.get("observed_at", "")), reverse=True)), {})
@@ -88,6 +88,16 @@ def position_workspace(position, peers, cards):
         pe = {}
     if position.get("asset_type") in {"fund", "etf", "etn", "leveraged_etf", "inverse_etf"} or position.get("market") == "FUND":
         pe = {"not_applicable": True}
-    return {"sector": sector, "sector_source": source, "sector_source_url": source_url if not plan.get("sector") else None,
+    result = {"sector": sector, "sector_source": source, "sector_source_url": source_url if not plan.get("sector") else None,
             "pe": pe, "pe_source": peer.get("source"), "pe_source_url": peer.get("source_url"),
             "cards": [r for r in cards if str(r.get("target", "")).strip().upper() == target]}
+    if valuations is not None:
+        from .portfolio_valuation import estimate
+        valuation = result["valuation"] = estimate(position, valuations)
+        if valuation["status"] == "ready":
+            result.update(pe={"value": valuation["pe"], "basis": "PE‑TTM", "as_of": valuation["as_of"]},
+                          pe_source=valuation["source"], pe_source_url=valuation["source_url"])
+        elif valuation["status"] == "unsupported":
+            result.update(pe={"not_applicable": True}, pe_source=valuation.get("source"),
+                          pe_source_url=valuation.get("source_url"))
+    return result
