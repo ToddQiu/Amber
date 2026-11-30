@@ -192,28 +192,54 @@ def lead_news(rows, cutoff):
 
 def cutoff_quote_section(cutoff, assets, indices, portfolio, positions):
     rows = []
-    def add(title, symbol, market, q, status, unit, stamp):
+    def add(title, symbol, market, q, status, unit, stamp, *, delayed_reference=False):
         when, price = _time(stamp), _number(q.get("price"))
         fresh = when is not None and 0 <= (cutoff-when).total_seconds() <= 120
         closed = status in {"closed", "break"} and when is not None and when <= cutoff
-        usable = ((fresh and status == "live" and not q.get("delayed") and not q.get("delay_seconds") or closed)
+        delayed = delayed_reference and status == "delayed" and when is not None and timedelta(0) <= cutoff-when <= timedelta(minutes=30)
+        usable = ((fresh and status == "live" and not q.get("delayed") and not q.get("delay_seconds") or closed or delayed)
                   and price is not None and price > 0 and not q.get("error") and not q.get("restored_from_cache"))
-        state = ("休市末价" if closed else "分钟行情" if q.get("price_kind") == "minute_sample" else "实时") if usable else "实时源缺失"
+        state = ("休市末价" if closed else "延迟参考" if delayed else "分钟行情" if q.get("price_kind") == "minute_sample" else "实时") if usable else "实时源缺失"
         detail = f"{state} · {price:,.4f} {unit}" if usable else state
         if usable:
             if (bps := _number(q.get("change_bps"))) is not None:
                 detail += f" · {bps:+.2f} bp"
             elif (change := _number(q.get("change_pct") if q.get("change_pct") is not None else q.get("change_24h"))) is not None:
                 detail += f" · {change:+.2f}%"
-        rows.append({"title": title, "symbol": symbol, "market": market, "detail": detail,
-                     "price": price if usable else None, "status": state, "as_of": stamp if usable else None,
-                     "source": q.get("source") if usable else "", "url": q.get("source_url") if usable else ""})
+        row = {"title": title, "symbol": symbol, "market": market, "detail": detail,
+               "price": price if usable else None, "status": state, "as_of": stamp if usable else None,
+               "source": q.get("source") if usable else "", "url": q.get("source_url") if usable else ""}
+        if not usable:
+            row["reason"] = ("来源报价时间晚于截稿" if when and when > cutoff else
+                             "只有上次缓存，尚未确认报价" if q.get("restored_from_cache") else
+                             "报价已超出可用时限" if when and not fresh and not (closed or delayed) else
+                             "来源没有提供可用的价格、时间或行情状态")
+        rows.append(row)
+        return row
     for key, name in (("GOLD","黄金"),("BTC","BTC"),("OIL","WTI 近月期货 · NYMEX · USD/桶"),("US5Y","五年期美债收益率")):
         q = (assets.get("current_quotes") or {}).get(key, {})
-        add(name,key,"",q,q.get("quote_status"),q.get("unit") or q.get("currency") or "",q.get("price_time"))
-        if key == "OIL" and rows[-1]["price"] is None and (ref := assets.get("oil_reference")):
-            add(f"{ref['name']} · WTI 参考",ref["symbol"],"US" if ref["symbol"] == "USO" else "",
-                ref,ref.get("quote_status"),ref["unit"],ref.get("price_time"))
+        row = add(name,key,"",q,q.get("quote_status"),q.get("unit") or q.get("currency") or "",q.get("price_time"))
+        if key == "OIL" and row["price"] is None:
+            ref = assets.get("oil_reference")
+            if ref:
+                alternate = add(f"{ref['name']} · WTI 参考",ref["symbol"],"US" if ref["symbol"] == "USO" else "",
+                                ref,ref.get("quote_status"),ref["unit"],ref.get("price_time"))
+                if alternate["price"] is not None:
+                    row.update(status="已采用参考", detail=f"采用 {ref['symbol']} 独立参考")
+                    continue
+                rows.pop()
+            fallback = next((q for q in assets.get("assets", []) if q.get("key") == "OIL"), None)
+            if fallback:
+                status = fallback.get("quote_status")
+                when = _time(fallback.get("price_time"))
+                if status == "closed" and (not when or cutoff-when > timedelta(days=3)):
+                    status = "stale"
+                alternate = add(name, key, "", fallback, status, "USD/桶", fallback.get("price_time"), delayed_reference=True)
+                rows.pop()
+                if alternate["price"] is not None:
+                    row.update(alternate)
+                else:
+                    row["reason"] = alternate["reason"]
     for row in indices.get("quotes", []):
         ref = row.get("reference") or {}
         off = row.get("session_state") in {"closed","break"}

@@ -75,6 +75,20 @@ test('preview prioritizes narrative over count summary while retaining bounded p
   assert.match(css,/\.briefing-preview-narrative\s*\{[^}]*display:\s*block/);
 });
 
+test('partial status opens and closes the selected edition’s data gaps',async()=>{
+  const selected={id:'partial-morning',market:'GLOBAL',kind:'morning',session_date:'2026-11-30',status:'partial'};
+  const h=setup({api:async()=>({...oldSnapshot,reports:[selected]}),reportApi:async id=>({...selected,id,
+    report:{...report,data_gaps:[{item:'港股市场新闻',reason:'来源返回 HTTP 403'}]}})});
+  h.context.window.Briefings.init();await flush();
+  const panel=h.get('briefing-data-gaps');
+  const button=h.get('briefing-latest-title').children.find(n=>n.tag==='button');
+  assert.equal(button.textContent,'部分数据缺失');assert.equal(panel.hidden,true);
+  button.events.click();
+  assert.equal(button['aria-expanded'],'true'); assert.equal(panel.hidden,false);
+  assert.match(h.text('briefing-data-gaps'),/港股市场新闻.*HTTP 403/);
+  button.events.click();assert.equal(panel.hidden,true);
+});
+
 test('frozen quotes retain their actual session date, missing values stay missing and gains/losses use distinct classes',()=>{
   const h=setup();h.render({report:{...report,quotes:[
     {name:'甲',symbol:'0001.HK',session_date:'2026-11-06',close:101,change_pct:1,currency:'HKD',source:'Yahoo',source_url:'https://finance.yahoo.com/',status:'ready'},

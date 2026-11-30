@@ -372,7 +372,50 @@ window.Briefings = (() => {
   }
   function renderSelected({loading = false} = {}) {
     const record=currentRecord();
-    renderPreview(record,{loading,error:detailErrors.get(selected) || ''});renderPdf(record);
+    const error=detailErrors.get(selected) || '';
+    renderDataGaps(record, error);
+    renderPreview(record,{loading,error});renderPdf(record);
+  }
+  function renderDataGaps(record, error = '') {
+    const title=q('briefing-latest-title'), panel=q('briefing-data-gaps');
+    if(!panel)return;
+    const titleKey=JSON.stringify([record?.id,record?.status,record?.late]);
+    if(title.dataset.key!==titleKey){
+      title.dataset.key=titleKey;
+      panel.hidden=true;
+      if(!record){title.textContent='一份报告覆盖A股、美股、港股和韩股';return;}
+      const heading=`${record.session_date} ${names[record.market]}${record.kind==='morning'?'早报':'晚报'} · 第${record.revision || 1}版 · `;
+      title.textContent=heading;
+      if(record.status==='partial'){
+        const toggle=node('button','text-button briefing-gap-toggle','部分数据缺失');
+        toggle.type='button';
+        toggle.setAttribute('aria-controls','briefing-data-gaps');
+        toggle.setAttribute('aria-expanded','false');
+        toggle.addEventListener('click',()=>{
+          panel.hidden=!panel.hidden;
+          toggle.setAttribute('aria-expanded',String(!panel.hidden));
+        });
+        title.append(toggle);
+      }else title.append(statuses[record.status] || record.status);
+      if(record.late)title.append(' · 更新版');
+    }
+    if(record?.status!=='partial')return;
+    const gaps=record.report?.data_gaps;
+    const key=JSON.stringify([record.id,gaps,error]);
+    if(panel.dataset.key===key)return;
+    panel.dataset.key=key;
+    panel.replaceChildren();
+    if(!gaps?.length){
+      panel.append(node('p','',error || (gaps?'本版未记录具体数据缺项。':'正在读取本期数据缺项…')));
+      return;
+    }
+    const list=node('ul','');
+    for(const gap of gaps){
+      const item=node('li','');
+      item.append(node('strong','',gap.item),node('p','',gap.reason));
+      list.append(item);
+    }
+    panel.append(list);
   }
   async function readReport(id, {force = false} = {}) {
     const key=detailKey(chosenMeta(id));
@@ -502,7 +545,6 @@ window.Briefings = (() => {
     const chosen=rows.find(row=>row.id===selected), schedule=snapshot.schedule, running=rows.some(row=>row.market==='GLOBAL'&&['queued','running'].includes(row.status));
     q('briefing-run').disabled=running||saving;
     q('briefing-run').textContent=running?'生成中…':rows.some(row=>row.market==='GLOBAL')?'更新本期':'生成综合报';q('briefing-open').disabled=!chosen;
-    q('briefing-latest-title').textContent=chosen?`${chosen.session_date} ${names[chosen.market]}${kind==='morning'?'早报':'晚报'} · 第${chosen.revision || 1}版 · ${statuses[chosen.status] || chosen.status}${chosen.late?' · 更新版':''}`:'一份报告覆盖A股、美股、港股和韩股';
     const next=kind==='morning'?schedule?.next_morning_at:schedule?.next_close_at;
     q('briefing-status').textContent=chosen?.error || (schedule?.calendar_status==='unavailable'?schedule.calendar_note : `${snapshot.settings?.enabled?'自动已开启':'自动已暂停'}${next?` · 下次 ${stamp(next)} 东八区`:schedule?.calendar_note?` · ${schedule.calendar_note}`:''}${chosen?.news_count!=null?` · ${chosen.news_count} 条新闻`:''}`);
     if(!dirty&&!saving){const form=q('briefing-settings-form');for(const [field,value] of Object.entries(snapshot.settings || {})){if(!form.elements[field])continue;if(['enabled','auto_export_pdf'].includes(field))form.elements[field].checked=Boolean(value);else form.elements[field].value=value;}}

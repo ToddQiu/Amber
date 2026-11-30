@@ -60,6 +60,36 @@ def test_four_markets_without_holdings_and_correct_cross_timezone_sessions(monit
     assert r['narrative']['hypotheses'][0]['event']
 
 
+def test_complete_data_with_rules_is_ready(monitor, monkeypatch):
+    from quant_news_monitor import briefing_global
+    m, _ = monitor
+    monkeypatch.setattr(briefing_global, 'build_us_update', lambda *args: ([{'rows': [], 'summary': '休市'}, {'rows': [], 'summary': '公告源正常'}], False))
+    row = done(m, m.trigger('GLOBAL', 'morning'))
+    assert row['report']['narrative']['mode'] == 'evidence_rules'
+    assert row['status'] == 'ready'
+    assert row['report']['data_gaps'] == []
+
+
+def test_market_news_uses_bing_after_google_failure(monkeypatch):
+    from quant_news_monitor import briefing_global, sources
+    cutoff = instant('2026-11-09T00:31:00+00:00')
+    fetch = Mock(side_effect=[OSError('Google 退避'), [
+        {'title':'港股早报', 'url':'https://example.test/news', 'source':'Test', 'published_at':'2026-11-09T00:20:00Z'},
+        {'title':'未来文章', 'url':'https://example.test/future', 'source':'Test', 'published_at':'2026-11-09T00:32:00Z'},
+    ]])
+    monkeypatch.setattr(sources, '_fetch_rss', fetch)
+    rows = briefing_global.fetch_market_news('HK', cutoff)
+    assert [(r['title'], r['feed']) for r in rows] == [('港股早报', 'Bing News RSS')]
+
+
+def test_wire_failure_uses_named_backup():
+    from quant_news_monitor.briefing_us import _collect_wire, BACKUP_WIRE
+    fetch = Mock(side_effect=[OSError('HTTP 403'), []])
+    data = _collect_wire(fetch, 'GlobeNewswire')
+    assert data['wire_error', 'GlobeNewswire'] == 'HTTP 403'
+    assert data['releases', BACKUP_WIRE] == []
+
+
 def test_market_views_interpret_local_prices_with_partial_evidence_and_no_model():
     report = fixture()
     report['market'] = 'GLOBAL'

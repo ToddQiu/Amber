@@ -47,6 +47,17 @@ def test_oil_fund_reference_keeps_its_own_identity_and_time():
         assert _uso_reference(1) is None
 
 
+def test_cutoff_can_use_delayed_nymex_reference_with_original_time():
+    stamp = (CUTOFF-timedelta(minutes=11)).isoformat()
+    q = dict(key='OIL', price=82.3, quote_status='delayed', price_time=stamp, source='NYMEX', delayed=True)
+    rows = cutoff_quote_section(CUTOFF, {'assets':[q]}, {}, {}, [])['rows']
+    oil = next(r for r in rows if r['symbol'] == 'OIL')
+    assert (oil['price'], oil['status'], oil['as_of']) == (82.3, '延迟参考', stamp)
+    q['price_time'] = (CUTOFF+timedelta(seconds=1)).isoformat()
+    rows = cutoff_quote_section(CUTOFF, {'assets':[q]}, {}, {}, [])['rows']
+    assert next(r for r in rows if r['symbol'] == 'OIL')['price'] is None
+
+
 @pytest.mark.parametrize("symbol,age,usable", [("xyz:CL",10,True),("xyz:BRENTOIL",1,False),
                                               ("xyz:CL",121,False),("xyz:CL",-1,False)])
 def test_perpetual_reference_keeps_venue_trade_identity_and_age(symbol,age,usable):

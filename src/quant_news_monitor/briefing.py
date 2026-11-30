@@ -67,6 +67,40 @@ def _link(value):
     return value if urlsplit(value).scheme in {"http", "https"} else ""
 
 
+def data_gaps(report, *, errors=()):
+    """Describe frozen data gaps, including older reports without a gap list."""
+    gaps = []
+    sources = report.get("sources") or []
+    for row in sources:
+        if row.get("status") not in {"partial", "unavailable", "failed"} or row.get("kind") == "analysis" or row.get("name") in {
+                "叙事研判", "综合叙事研判", "证券/指数收盘"}:
+            continue
+        reason = row.get("note") or "来源未返回可用数据"
+        if reason == "OSError":
+            reason = "来源请求失败，旧版报告未保存具体网络错误"
+        if row.get("name") == "美股分时行情与业绩公告":
+            reason = "；".join(s["summary"] for s in report.get("us_update", []) if s.get("summary")) or reason
+        gaps.append({"item": row["name"], "reason": reason})
+    for quote in report.get("quotes") or []:
+        if quote.get("status") != "ready":
+            gaps.append({"item": f"{quote.get('name') or quote.get('symbol')} · {quote.get('session_date') or '收盘行情'}",
+                         "reason": quote.get("reason") or "未取得有效收盘数据"})
+    snapshot = report.get("cutoff_quotes") or {}
+    rows = snapshot.get("rows") or []
+    has_oil_reference = any("WTI" in str(row.get("title")) and row.get("price") is not None for row in rows)
+    for row in rows:
+        if row.get("price") is None and not (has_oil_reference and row.get("symbol") == "OIL"):
+            gaps.append({"item": f"{row.get('title') or row.get('symbol')} · 截稿报价",
+                         "reason": row.get("reason") or "截稿前没有通过时间与来源校验的报价"})
+    if snapshot.get("error"):
+        gaps.append({"item": "截稿时行情", "reason": snapshot["error"]})
+    for market in report.get("markets") or []:
+        if not market.get("news_count") and not any(s.get("market") == market.get("market") and s.get("status") != "ready" for s in sources):
+            gaps.append({"item": f"{market['name']}市场新闻", "reason": "本期窗口内没有纳入有效报道"})
+    gaps.extend({"item": "报告输入", "reason": reason} for reason in dict.fromkeys(errors))
+    return gaps
+
+
 def relevant_targets(raw):
     """All portfolios plus the explicit whitelist; ordinary watches alone do not schedule."""
     result = {}
@@ -165,6 +199,8 @@ def closing_quote(target, session, previous, chart):
               "as_of": _iso(session.close), "status": "unavailable", "reason": "未取得对应交易日的有效收盘价"}
     quote_clock = _time(chart.get("source_quote_at"))
     result["source_quote_at"] = _iso(quote_clock) if quote_clock else None
+    if target.get("market") == "CN" and target.get("symbol") == "204007.SS" and chart.get("instrument_type") == "REPO":
+        result.update(name="GC007 · 七天国债逆回购年化利率", price_kind="repo_rate")
     if chart.get("stale") or chart.get("_startup_cache") or current and (current.get("partial") or current.get("complete") is False):
         result["reason"] = "来源标记为旧快照或未完成日K，未当作收盘数据"
         return result
@@ -395,6 +431,8 @@ class BriefingMonitor:
         if row is None:
             raise ValueError("报告不存在")
         report = json.loads(row["payload"]) if row["payload"] else None
+        if report is not None and row["status"] == "partial" and "data_gaps" not in report:
+            report["data_gaps"] = data_gaps(report)
         for item in (report or {}).get("news", []):
             if item.get("signal") == "unknown" and item.get("analysis") == "证据或分析时点不足，方向待核实":
                 item["analysis"] = _preliminary_news(item)
@@ -481,7 +519,8 @@ class BriefingMonitor:
             try:
                 snapshot = self.quote_snapshot_provider(now) if self.quote_snapshot_provider else None
             except Exception:
-                snapshot = {"title":"截稿时行情", "summary":"截稿时未能读取实时源。", "rows":[]}
+                snapshot = {"title":"截稿时行情", "summary":"截稿时未能读取实时源。", "rows":[],
+                            "error":"生成时读取行情快照失败"}
             from .briefing_sentiment import capture
             sentiment = capture(self.sentiment_snapshot_provider, now)
             self._executor.submit(copy_context().run, self._run, report_id, market, kind, day, now, snapshot, sentiment)

@@ -8,9 +8,10 @@ from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from itertools import zip_longest
 from urllib.parse import urlencode
+from xml.etree.ElementTree import ParseError
 from zoneinfo import ZoneInfo
 
-from .briefing import INDEXES, MAX_NEWS, MAX_QUOTES, _iso, _time, focus_signals, relevant_targets, select_news
+from .briefing import INDEXES, MAX_NEWS, MAX_QUOTES, _iso, _time, data_gaps, focus_signals, relevant_targets, select_news
 from .briefing_editorial import build_sections, index_commentary
 from .briefing_front import lead_news, morning_news_picks, portfolio_moves, selected_books
 from .briefing_market_detail import build_market_detail
@@ -29,15 +30,37 @@ QUERIES = {
     "HK": ("(港股 OR 恒生指數 OR 恒生科技 OR 港交所公告 OR 香港新股 OR H股配售) when:4d", "zh-HK", "HK", "HK:zh-Hant"),
     "KR": ('(KOSPI OR "Korea stocks" OR "Bank of Korea" OR "Korea IPO" OR "Korea semiconductor") when:4d', "en-US", "US", "US:en"),
 }
+BING_QUERIES = {"CN": "A股 股市", "HK": "港股 恒生指數", "US": "US stock market", "KR": "KOSPI South Korea stocks"}
 
 
 def fetch_market_news(market, now):
     from .sources import _fetch_rss
     query, language, country, edition = QUERIES[market]
-    url = "https://news.google.com/rss/search?" + urlencode({"q": query, "hl": language, "gl": country, "ceid": edition})
-    rows = _fetch_rss(url, "Google News RSS", 8, cache_seconds=1)
+    feeds = {
+        "Google News RSS": "https://news.google.com/rss/search?" + urlencode({"q": query, "hl": language, "gl": country, "ceid": edition}),
+        "Bing News RSS": "https://www.bing.com/news/search?" + urlencode({"q": BING_QUERIES[market], "format": "rss", "setlang": language}),
+    }
+    failures = []
+    for source, url in feeds.items():
+        try:
+            rows = _fetch_rss(url, source, 7, cache_seconds=300)
+        except (OSError, ParseError, ValueError) as error:
+            code = getattr(error.__cause__, "code", None)
+            failures.append(f"{source}：HTTP {code}，来源拒绝或暂缓请求" if code else f"{source}：{error}")
+            continue
+        output = _market_news_rows(rows, market, now, source)
+        if output:
+            return output
+        failures.append(f"{source}：窗口内无可用报道")
+    raise OSError("；".join(failures))
+
+
+def _market_news_rows(rows, market, now, feed):
+    from .sources import _with_bing_url_publisher
     output = []
     for row in rows[:60]:
+        if feed == "Bing News RSS":
+            row = _with_bing_url_publisher(row, feed)
         published = _time(row.get("published_at"))
         if published is None:
             try:
@@ -46,13 +69,13 @@ def fetch_market_news(market, now):
                     continue
             except (TypeError, ValueError):
                 continue
-        if published > now:
+        if not now - timedelta(days=4) < published <= now or not row.get("url") or not row.get("title"):
             continue
         output.append({"market": market, "symbol": "", "title": row.get("title"),
                        "news_summary": row.get("summary"), "source": row.get("source"), "url": row.get("url"),
                        "published_at": _iso(published), "discovered_at": _iso(datetime.now(timezone.utc)),
                        "public_at_source": True, "event_key": row.get("url"),
-                       "event_type": "other", "evidence_status": "unverified", "market_background": True})
+                       "event_type": "other", "evidence_status": "unverified", "market_background": True, "feed": feed})
     return output
 
 
@@ -102,12 +125,13 @@ def build_global(monitor, kind, day, cutoff, snapshot=None, sentiment=None):
             try:
                 rows = future.result()
                 collected.extend(rows)
+                feeds = "、".join(dict.fromkeys(row["feed"] for row in rows if row.get("feed")))
                 collection.append({"name": f"{MARKETS[market]['name']}市场新闻", "market": market,
                                    "status": "ready" if rows else "partial", "as_of": _iso(monitor.now()),
-                                   "note": f"新采集{len(rows)}条标题/摘要；保留发布时间，未冒充全文核验"})
+                                   "note": f"{feeds + ' · ' if feeds else ''}取得 {len(rows)} 条标题或摘要" if rows else "来源未提供可用报道"})
             except Exception as error:
                 collection.append({"name": f"{MARKETS[market]['name']}市场新闻", "market": market,
-                                   "status": "failed", "as_of": None, "note": type(error).__name__})
+                                   "status": "failed", "as_of": None, "note": str(error)[:400] or type(error).__name__})
     except TimeoutError:
         pass
     finally:
@@ -144,6 +168,7 @@ def build_global(monitor, kind, day, cutoff, snapshot=None, sentiment=None):
         sections.append(section)
     target_jobs.sort(key=lambda job: (job[0]["market"], job[0]["symbol"]) not in selected)
     quotes = monitor._quotes((quote_jobs + target_jobs)[:MAX_QUOTES])
+    quote_omitted = len(quote_jobs) + len(target_jobs) - len(quotes)
     us_close = sessions["US"][0] if "US" in sessions else None
     bases = {row["symbol"]: row["close"] for row in quotes if row["market"] == "US" and row.get("close")
              and us_close and row["session_date"] == us_close.date.isoformat()}
@@ -190,9 +215,10 @@ def build_global(monitor, kind, day, cutoff, snapshot=None, sentiment=None):
               "focus": focus_signals(targets, news), "events": events, "earnings": context.get("earnings") or [],
               "review": {"status": "unavailable", "items": [], "note": "跨时区按各市场交易日复盘，不将不同收盘日合成单一方向命中率。"},
               "sources": collection + [{"name": "证券/指数收盘", "status": "ready" if available == len(quotes) else "partial",
-                                       "as_of": _iso(cutoff), "note": f"有效{available}/{len(quote_jobs)+len(target_jobs)}项，逐项保留真实交易日和来源"}],
+                                       "as_of": _iso(cutoff), "note": f"有效 {available}/{len(quotes)} 项" + (f"，另有 {quote_omitted} 项超出本期上限" if quote_omitted else "")}],
               "limitations": limitations,
-              "coverage": {"target_total": len(targets), "quote_total": len(quote_jobs)+len(target_jobs), "quote_available": available,
+              "coverage": {"target_total": len(targets), "quote_total": len(quote_jobs)+len(target_jobs), "quote_checked": len(quotes),
+                           "quote_omitted": quote_omitted, "quote_available": available,
                            "news_total": total, "market_total": 4}}
     report["front_page"] = _front_page(report, headlines, portfolio_moves(books, context.get("portfolio_snapshot") or {}, quotes, cutoff))
     if sentiment:
@@ -246,10 +272,11 @@ def build_global(monitor, kind, day, cutoff, snapshot=None, sentiment=None):
     report["generated_at"] = _iso(monitor.now())
     report["narrative_review"]["tracking"] = freeze_narrative_tracking(report, monitor.calendar)
     report["sources"].append({"name": "美股分时行情与业绩公告", "status": "partial" if us_partial else "ready",
-                              "as_of": _iso(cutoff), "note": "各条行情和公告均附来源时间"})
-    report["sources"].append({"name": "综合叙事研判", "status": "ready" if narrative.get("mode") == "model" else "partial",
+                              "as_of": _iso(cutoff), "note": "；".join(section["summary"] for section in us_update)})
+    report["sources"].append({"name": "综合叙事研判", "status": "ready", "kind": "analysis",
                               "as_of": report["generated_at"], "note": "模型基于四地同一份证据推演" if narrative.get("mode") == "model" else "按各市场已有行情与报道形成初步判断"})
-    status = "partial" if errors or us_partial or any(s["status"] != "ready" for s in collection) or available != report["coverage"]["quote_total"] or any(not s["news_count"] for s in sections) or narrative.get("status") != "ready" else "ready"
+    report["data_gaps"] = data_gaps(report, errors=[e for e in errors if not e.startswith("新闻刷新尚未完成")])
+    status = "partial" if report["data_gaps"] else "ready"
     return report, status
 
 

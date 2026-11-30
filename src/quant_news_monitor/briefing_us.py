@@ -22,6 +22,8 @@ WIRES = {
         "subjectcode/13-Earnings Releases and Operating Results/feedTitle/GlobeNewswire - Earnings Releases and Operating Results"),
     "PR Newswire": "https://www.prnewswire.com/rss/financial-services-latest-news/earnings-list.rss",
 }
+BACKUP_WIRE = "Business Wire"
+BACKUP_WIRE_URL = "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEF9YXA=="
 LISTING = re.compile(r"(?i:\b(?:NASDAQ(?:GS|GM|CM| (?:global select|global|capital) market)?|NYSE(?: American| Arca)?))\s*®?\s*:\s*([A-Z][A-Z0-9.-]{0,9})\b")
 RESULT = re.compile(r"\b(?:reports?|announces?|releases?|posts?)\b.{0,130}\b(?:results|earnings|net income|financial statements)\b", re.I)
 PREVIEW = re.compile(
@@ -31,8 +33,10 @@ PREVIEW = re.compile(
 
 
 def fetch_releases(source):
-    root = ElementTree.fromstring(news_http.fetch(WIRES[source], timeout=7, ttl=0))
-    if root.find("channel") is None:
+    url = BACKUP_WIRE_URL if source == BACKUP_WIRE else WIRES[source]
+    root = ElementTree.fromstring(news_http.fetch(url, timeout=7, ttl=300))
+    channel = root.find("channel")
+    if channel is None or (source == BACKUP_WIRE and channel.findtext("title") != "Business Wire Earnings News"):
         raise ValueError("业绩公告源未返回 RSS")
     output = []
     for entry in root.findall("./channel/item"):
@@ -113,14 +117,19 @@ def collect_us_inputs(monitor, symbols):
     pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="briefing-us")
     jobs, data = {}, {}
     for source in WIRES:
-        jobs[pool.submit(monitor.release_fetcher, source)] = ("releases", source)
+        jobs[pool.submit(_collect_wire, monitor.release_fetcher, source)] = ("releases", source)
     for symbol in symbols:
         jobs[pool.submit(monitor.chart_fetcher, "US", symbol, "5d", mode="intraday", timeout_seconds=6)] = ("chart", symbol)
         jobs[pool.submit(monitor.session_quote_fetcher, symbol, 4)] = ("tick", symbol)
     try:
         for job in as_completed(jobs, timeout=18):
             try:
-                data[jobs[job]] = job.result()
+                kind, name = jobs[job]
+                value = job.result()
+                if kind == "releases":
+                    data.update(value)
+                else:
+                    data[kind, name] = value
             except Exception:
                 continue
     except TimeoutError:
@@ -128,6 +137,20 @@ def collect_us_inputs(monitor, symbols):
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     return data
+
+
+def _collect_wire(fetch, source):
+    try:
+        return {("releases", source): fetch(source)}
+    except (OSError, ValueError, ElementTree.ParseError) as error:
+        code = getattr(error.__cause__, "code", None)
+        result = {("wire_error", source): f"HTTP {code}" if code else str(error) or type(error).__name__}
+    if source == "GlobeNewswire":
+        try:
+            result["releases", BACKUP_WIRE] = fetch(BACKUP_WIRE)
+        except (OSError, ValueError, ElementTree.ParseError) as error:
+            result["wire_error", BACKUP_WIRE] = str(error) or type(error).__name__
+    return result
 
 
 def build_us_update(calendar, last, cutoff, symbols, closes, data):
@@ -182,7 +205,7 @@ def build_us_update(calendar, last, cutoff, symbols, closes, data):
             label += "暂无报价 " + "、".join(missing)
         notes.append(label)
     phase_section["summary"] = f"截稿 {cutoff.astimezone(BJ):%m/%d %H:%M:%S} 北京时间。以 {last.date} 美股常规收盘为涨跌基准。" + "。".join(notes)
-    sources = [source for source in WIRES if ("releases", source) in data]
+    sources = [source for source in (*WIRES, BACKUP_WIRE) if ("releases", source) in data]
     by_story = {}
     for source in sources:
         for row in _released(data["releases", source], source, last.close, cutoff):
@@ -196,6 +219,12 @@ def build_us_update(calendar, last, cutoff, symbols, closes, data):
     release_section["summary"] = f"自 {last.close.astimezone(BJ):%m/%d %H:%M} 北京时间美股收盘以来，"
     if sources:
         release_section["summary"] += f"{'、'.join(sources)} 最新公告中有 {len(releases)} 条可核对的美股业绩披露。"
-    if missing_sources := [s for s in WIRES if s not in sources]:
-        release_section["summary"] += "本次未能读取 " + "、".join(missing_sources) + "。"
-    return sections, partial or len(sources) != len(WIRES)
+    missing_sources = [s for s in WIRES if s not in sources]
+    if missing_sources:
+        release_section["summary"] += "本次未能读取 " + "、".join(f"{s}（{data.get(('wire_error', s), '请求未完成')}）" for s in missing_sources) + "。"
+    if BACKUP_WIRE in sources:
+        release_section["summary"] += f"{BACKUP_WIRE} 为备用公告源，按实际发布的公告列示。"
+    elif (reason := data.get(("wire_error", BACKUP_WIRE))):
+        release_section["summary"] += f"备用公告源 {BACKUP_WIRE} 请求失败（{reason}）。"
+    uncovered = [source for source in missing_sources if source != "GlobeNewswire" or BACKUP_WIRE not in sources]
+    return sections, partial or bool(uncovered)
