@@ -507,6 +507,10 @@ class BriefingMonitor:
                 row = db.execute("SELECT * FROM briefing_reports WHERE market=? AND kind=? AND session_date=? ORDER BY revision DESC LIMIT 1", (market, kind, day)).fetchone()
                 if row and (row["status"] in {"queued", "running"} or row["status"] != "failed" and not refresh):
                     return {"accepted": False, "report_id": row["id"], "status": row["status"]}
+                from .briefing_us import freeze_overnight_references
+                overnight_ticks = freeze_overnight_references(self.session_quote_fetcher, now) if market == "GLOBAL" else {}
+                if overnight_ticks:
+                    now = self.now()
                 revision = row["revision"] + 1 if row and row["status"] != "failed" else row["revision"] if row else 1
                 if row and row["status"] != "failed":
                     row = None
@@ -521,6 +525,8 @@ class BriefingMonitor:
             except Exception:
                 snapshot = {"title":"截稿时行情", "summary":"截稿时未能读取实时源。", "rows":[],
                             "error":"生成时读取行情快照失败"}
+            if overnight_ticks:
+                snapshot = {**(snapshot or {}), "overnight_ticks": overnight_ticks}
             from .briefing_sentiment import capture
             sentiment = capture(self.sentiment_snapshot_provider, now)
             self._executor.submit(copy_context().run, self._run, report_id, market, kind, day, now, snapshot, sentiment)

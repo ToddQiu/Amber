@@ -172,7 +172,9 @@ def build_global(monitor, kind, day, cutoff, snapshot=None, sentiment=None):
     us_close = sessions["US"][0] if "US" in sessions else None
     bases = {row["symbol"]: row["close"] for row in quotes if row["market"] == "US" and row.get("close")
              and us_close and row["session_date"] == us_close.date.isoformat()}
-    us_update, us_partial = build_us_update(monitor.calendar, us_close, cutoff, us_symbols, bases, us_inputs.result())
+    snapshot = dict(snapshot) if snapshot else None
+    overnight_ticks = snapshot.pop("overnight_ticks", None) if snapshot else None
+    us_update, us_partial = build_us_update(monitor.calendar, us_close, cutoff, us_symbols, bases, us_inputs.result(), overnight_ticks=overnight_ticks)
     releases = [dict(market="US", symbol=row["symbol"], title=row["title"], source=row["source"], url=row["url"],
                      news_summary=row["detail"], published_at=row["as_of"], discovered_at=_iso(monitor.now()),
                      public_at_source=True, event_key=row["url"], event_type="earnings") for row in us_update[1]["rows"]]

@@ -11,7 +11,7 @@ from .briefing import _iso, _link, _number, _time
 from .market_sessions import CalendarUnavailable
 from .news_transport import news_http
 from .sources import _parse_entry
-from .us_sessions import boats_realtime
+from .us_sessions import boats_realtime, overnight_period
 
 
 NY = ZoneInfo("America/New_York")
@@ -153,7 +153,31 @@ def _collect_wire(fetch, source):
     return result
 
 
-def build_us_update(calendar, last, cutoff, symbols, closes, data):
+def freeze_overnight_references(fetch, now):
+    """Read the live-only Blue Ocean marks before setting the report cutoff."""
+    if not overnight_period(now.timestamp()):
+        return {}
+    pool = ThreadPoolExecutor(max_workers=len(REFERENCES), thread_name_prefix="briefing-night")
+    jobs = {pool.submit(fetch, symbol, 3): symbol for symbol in REFERENCES}
+    result = {}
+    try:
+        for job in as_completed(jobs, timeout=4):
+            symbol = jobs[job]
+            try:
+                quote_row = job.result()
+            except (OSError, ValueError):
+                continue
+            if quote_row.get("symbol") == symbol and quote_row.get("currency") == "USD" and boats_realtime(quote_row):
+                result[symbol] = {k: quote_row.get(k) for k in ("symbol", "quoteSourceName", "marketState",
+                    "overnightMarketTime", "overnightMarketPrice")}
+    except TimeoutError:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return result
+
+
+def build_us_update(calendar, last, cutoff, symbols, closes, data, *, overnight_ticks=None):
     phase_section = {"title": "美股分时行情", "rows": []}
     release_section = {"title": "美股已发布财报", "rows": []}
     sections = [phase_section, release_section]
@@ -178,6 +202,10 @@ def build_us_update(calendar, last, cutoff, symbols, closes, data):
             if tick.get("symbol") != symbol or tick.get("currency") != "USD":
                 tick = {}
             obs = _latest_sample(chart, tick, phase, start, end, cutoff)
+            if phase == "overnight" and (frozen := (overnight_ticks or {}).get(symbol)):
+                frozen_obs = _latest_sample({}, frozen, phase, start, end, cutoff)
+                if frozen_obs and (not obs or frozen_obs[0] > obs[0]):
+                    obs = (*frozen_obs[:2], "Yahoo Finance / Blue Ocean ATS", *frozen_obs[3:])
             if not obs:
                 missing.append(symbol)
                 continue

@@ -63,7 +63,7 @@ def test_four_markets_without_holdings_and_correct_cross_timezone_sessions(monit
 def test_complete_data_with_rules_is_ready(monitor, monkeypatch):
     from quant_news_monitor import briefing_global
     m, _ = monitor
-    monkeypatch.setattr(briefing_global, 'build_us_update', lambda *args: ([{'rows': [], 'summary': '休市'}, {'rows': [], 'summary': '公告源正常'}], False))
+    monkeypatch.setattr(briefing_global, 'build_us_update', lambda *args, **kwargs: ([{'rows': [], 'summary': '休市'}, {'rows': [], 'summary': '公告源正常'}], False))
     row = done(m, m.trigger('GLOBAL', 'morning'))
     assert row['report']['narrative']['mode'] == 'evidence_rules'
     assert row['status'] == 'ready'
@@ -88,6 +88,22 @@ def test_wire_failure_uses_named_backup():
     data = _collect_wire(fetch, 'GlobeNewswire')
     assert data['wire_error', 'GlobeNewswire'] == 'HTTP 403'
     assert data['releases', BACKUP_WIRE] == []
+
+
+def test_overnight_quote_uses_frozen_trade_when_next_poll_is_after_cutoff():
+    from quant_news_monitor.briefing_us import build_us_update, freeze_overnight_references
+    at = instant('2026-11-09T10:15:23+08:00')
+    calendar = FixtureCalendar()
+    def fetch(symbol, timeout):
+        return {'symbol':symbol, 'currency':'USD', 'quoteSourceName':'BOATS Real Time Price',
+                'overnightMarketTime':(at-timedelta(seconds=4)).timestamp(), 'overnightMarketPrice':102}
+    frozen = freeze_overnight_references(fetch, at)
+    newer = {**fetch('QQQ', 1), 'overnightMarketTime':(at+timedelta(seconds=1)).timestamp(), 'overnightMarketPrice':999}
+    sections, partial = build_us_update(calendar, calendar.last_completed('US', at), at, {'QQQ':'ETF'}, {'QQQ':100},
+                                       {('tick','QQQ'):newer}, overnight_ticks=frozen)
+    row = next(r for r in sections[0]['rows'] if r['phase'] == 'overnight')
+    assert row['price'] == 102 and row['at_cutoff'] and row['source'].endswith('Blue Ocean ATS')
+    assert instant(row['as_of']) == at-timedelta(seconds=4)
 
 
 def test_market_views_interpret_local_prices_with_partial_evidence_and_no_model():
