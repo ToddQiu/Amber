@@ -108,3 +108,40 @@ class AdminWorkspaceTests(unittest.TestCase):
         headers['X-STock-Shared-Book'] = 'default'
         self.assertEqual(self.request('/api/portfolio/snapshot?book_workspace=member:someone-else', overrides=headers)[0], 400)
 
+    def test_portfolio_whitelists_share_mh_records_only_with_the_allowed_book(self):
+        accounts = self.server.accounts
+        group = accounts.create_group('MH')
+        member = accounts.activate('Harry', 'password-for-test', ticket=accounts.invite('Harry', group))
+        chengdu = self.state.config_store.save_portfolio('成都持仓')['id']
+        wenzhou = self.state.config_store.save_portfolio('温州实盘')['id']
+        accounts.share_book(group, chengdu, True, 'edit')
+        accounts.share_book(group, wenzhou, True, 'view')
+        shared = self.server.member_state(member).config_store
+        for symbol in ('AMZN', 'AAPL'):
+            shared.save_stock_whitelist({'market': 'US', 'symbol': symbol, 'name': symbol,
+                                         'analysis': '公司研究', 'reason': '备选标的'})
+        shared.set_value('portfolio_whitelists', {
+            chengdu: {'region': '成都', 'symbols': ['US:AMZN']},
+            wenzhou: {'region': '温州', 'symbols': ['US:AAPL']},
+        })
+        _, _, private = self.member('Todd')
+        # A personal member may hold an independent book grant without access to the MH list.
+        todd = next(row['id'] for row in accounts.members() if row['name'].lower() == 'todd')
+        accounts.grant(todd, wenzhou, 'edit')
+        session = {'Authorization': None, 'Cookie': '__Host-stock_session=' + accounts.session(member)}
+        for book, region, symbol, can_trade in ((chengdu, '成都', 'AMZN', True), (wenzhou, '温州', 'AAPL', False)):
+            route = '/api/portfolio/whitelist?' + urlencode({'portfolio_id': book})
+            status, _, raw = self.request(route)
+            self.assertEqual(status, 200, raw)
+            admin = json.loads(raw)
+            self.assertEqual(admin['region'], region)
+            self.assertEqual([row['symbol'] for row in admin['items']], [symbol])
+            self.assertTrue(admin['can_trade'])
+            status, _, raw = self.request(route, overrides=session | {'X-STock-Shared-Book': book})
+            self.assertEqual(status, 200, raw)
+            self.assertEqual(json.loads(raw), admin | {'can_trade': can_trade})
+            self.assertEqual(json.loads(self.request(route, overrides=private)[2])['items'], [])
+        route = '/api/portfolio/whitelist'
+        self.assertEqual(json.loads(self.request(route, overrides=private | {'X-STock-Shared-Book': wenzhou})[2])['items'], [])
+        self.assertEqual(json.loads(self.request(route)[2])['items'], [])
+

@@ -73,7 +73,8 @@ class WhitelistTests(unittest.TestCase):
         self.assertEqual(self.store.path.read_bytes(), before)
 
     def test_http_add_resolves_identity_edit_works_offline_and_remove_preserves_monitor(self):
-        server = DashboardServer(('127.0.0.1',0), SimpleNamespace(config_store=self.store))
+        server = DashboardServer(('127.0.0.1',0), SimpleNamespace(
+            config_store=self.store, config_path=self.store.path, briefing_monitor=SimpleNamespace()))
         worker = threading.Thread(target=server.serve_forever,daemon=True); worker.start()
         def request(method='GET', body=None, suffix=''):
             url = f'http://127.0.0.1:{server.server_port}/api/watchlist/whitelist{suffix}'

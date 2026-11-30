@@ -56,14 +56,14 @@
     if (!container.children.length) container.append(emptyState('股票池为空'));
     if (focused) [...container.querySelectorAll('[data-watch-action]')].find(n => n.dataset.watchAction === focused)?.focus({preventScroll:true});
   }
-  function renderWhitelist(data) {
-    const container = document.getElementById('stock-whitelist-list'), rows = data.stock_whitelist || [];
+  function renderWhitelist(data, container = document.getElementById('stock-whitelist-list'), {canTrade = true, canEdit = true} = {}) {
+    const rows = data.stock_whitelist || [];
     const signature = JSON.stringify([rows, Boolean(data._startup_cache), data.portfolio?.id, data.portfolio?.name,
-      (data.portfolio?.positions || []).map(item => `${item.market}:${item.symbol}`)]);
+      canTrade, canEdit, (data.portfolio?.positions || []).map(item => `${item.market}:${item.symbol}`)]);
     if (container.dataset.signature === signature) return;
     container.dataset.signature = signature; container.replaceChildren();
     if (!rows.length) {
-      container.append(emptyState('白名单还没有标的', '点击“加入白名单”，记下你的分析和加入理由。'));
+      container.append(emptyState('白名单还没有标的', canEdit ? '点击“加入白名单”，记下你的分析和加入理由。' : ''));
       return;
     }
     for (const item of rows) {
@@ -101,8 +101,8 @@
         if (current) openPositionAdjust(current, 'buy'); else openPositionDialog(item);
       }, 'text-button');
       buy.title = `登记到“${data.portfolio?.name || '当前组合'}”，带入已有分析和理由`;
-      tools.append(buy);
-      tools.append(action('查看 / 编辑', () => open(item, {whitelist:true}), 'text-button'));
+      if (canTrade) tools.append(buy);
+      if (canEdit) tools.append(action('查看 / 编辑', () => open(item, {whitelist:true}), 'text-button'));
       row.append(tools); container.append(row);
     }
   }
@@ -228,5 +228,5 @@
       finally { lock(false); }
     });
   }
-  window.StockWatchlist = {render, open, bind, setPart};
+  window.StockWatchlist = {render, renderWhitelist, open, bind, setPart};
 })();

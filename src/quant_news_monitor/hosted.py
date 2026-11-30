@@ -44,7 +44,7 @@ RELEASE_NOTICE = {
 SHARED_GET = frozenset({
     "/api/dashboard", "/api/runtime", "/api/investment", "/api/investment/export", "/api/news/instrument", "/api/research/cards", "/api/research/etf",
     *("/api/portfolio/"+p for p in (
-        "snapshot", "details", "records", "chart", "backtests", "research", "export.xlsx", "dividend-announcements",
+        "snapshot", "details", "records", "chart", "backtests", "research", "export.xlsx", "dividend-announcements", "whitelist",
         "instrument-analysis", "instrument-analysis.pdf", "instrument-analysis/portfolio.pdf")),
 })
 SHARED_REPORTS = frozenset({
@@ -529,6 +529,8 @@ class HostedHandler(DashboardHandler):
             self._release_notice()
         elif path == "/api/options/workspace":
             self._options_workspace()
+        elif path == "/api/portfolio/whitelist":
+            self._portfolio_whitelist()
         elif path.split("/")[1] == "account":
             self._account()
         else:
@@ -544,6 +546,37 @@ class HostedHandler(DashboardHandler):
             self._account()
         else:
             super().do_POST()
+
+    def _portfolio_whitelist(self):
+        if not self._trusted_request():
+            return
+        accounts, user = self.server.accounts, self.server._request.user
+        book = parse_qs(urlsplit(self.path).query).get("portfolio_id", ["default"])[0]
+        group = (next((row["id"] for row in accounts.groups() if row["name"] == "MH"), None)
+                 if user == "stock" else accounts.shared_workspace_group(user))
+        role = accounts.group_books(group).get(book) if group is not None else None
+        if (not role or self._book_workspace or book == "default"
+                or (user != "stock" and self._shared_book != book)):
+            self._send_json({"region": None, "items": []})
+            return
+        store = ConfigStore(self.server.owner_state.config_path.parent / "groups" / str(group) / "config.json")
+        if not store.path.is_file():
+            self._send_json({"region": None, "items": []})
+            return
+        data = store.read()
+        entry = data.get("portfolio_whitelists", {}).get(book)
+        if not entry:
+            self._send_json({"region": None, "items": []})
+            return
+        keys = set(entry["symbols"])
+        from .models import utc_now
+        from .stock_profile import watch_quote
+        snapshot = self.server.owner_state.portfolio_monitor.snapshot(book)
+        now = utc_now()
+        rows = [{**row, "quote": watch_quote(snapshot, row, now=now)} for row in data.get("stock_whitelist", [])
+                if f"{row['market']}:{row['symbol']}" in keys]
+        self._send_json({"region": entry["region"], "items": rows,
+                         "can_trade": user == "stock" or self._shared_role == "edit"})
 
     def _release_notice(self):
         if not self._trusted_request():

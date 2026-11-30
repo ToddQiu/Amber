@@ -11,17 +11,58 @@
   commandbar.remove();
   while (portfolio.firstChild) original.append(portfolio.firstChild);
   const tabs = document.createElement('div'); tabs.className='investment-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','组合栏目');
-  const sections = [['holdings','我的资产'],['analysis','组合分析'],['exposure','ETF穿透'],['trades','交易记录']];
-  tabs.innerHTML = sections.map(([id,label])=>`<button type="button" role="tab" id="investment-tab-${id}" data-section="${id}" aria-controls="${id==='holdings'?'investment-original':id==='analysis'?'portfolio-insights':'investment-assets'}" aria-selected="${id==='holdings'}" aria-pressed="${id==='holdings'}" tabindex="${id==='holdings'?0:-1}">${label}</button>`).join('');
+  const sections = [['holdings','我的资产','investment-original'], ['analysis','组合分析','portfolio-insights'],
+    ['exposure','ETF穿透','investment-assets'], ['trades','交易记录','investment-assets'],
+    ['whitelist','白名单','investment-whitelist']];
+  tabs.innerHTML = sections.map(([id,label,panel])=>`<button type="button" role="tab" id="investment-tab-${id}" data-section="${id}" aria-controls="${panel}" aria-selected="${id==='holdings'}" aria-pressed="${id==='holdings'}" tabindex="${id==='holdings'?0:-1}" ${id==='whitelist'?'hidden':''}>${label}</button>`).join('');
   original.setAttribute('role','tabpanel'); original.setAttribute('aria-labelledby','investment-tab-holdings');
   const root = document.createElement('section'); root.className='investment-surface'; root.hidden=true; root.id='investment-assets';
   root.setAttribute('role','tabpanel');
+  const whitelistTab = tabs.querySelector('[data-section="whitelist"]');
+  const whitelistPanel = el('section','panel');
+  whitelistPanel.id = 'investment-whitelist';
+  whitelistPanel.hidden = true;
+  whitelistPanel.setAttribute('role','tabpanel');
+  whitelistPanel.setAttribute('aria-labelledby',whitelistTab.id);
+  const whitelistHeading = el('header','stock-whitelist-heading');
+  const whitelistTitle = el('h3');
+  const whitelistList = el('div');
+  whitelistHeading.append(whitelistTitle);
+  whitelistPanel.append(whitelistHeading,whitelistList);
+  let whitelist = null, whitelistRequest = null;
   const navigation = document.createElement('div'); navigation.className='investment-navigation';
   const converters = document.createElement('div'); converters.className='portfolio-fx-converters'; converters.setAttribute('aria-label','人民币汇率换算器');
   converters.innerHTML = [['HKD','港币','人民币'],['USD','美元','人民币'],['CNY_HKD','人民币','港币']].map(([code,label,target])=>`<section class="portfolio-fx-converter" data-fx="${code}"><label for="portfolio-fx-${code}">${label} → ${target} <span data-fx-rate>暂无汇率</span></label><div><input id="portfolio-fx-${code}" type="text" inputmode="decimal" value="1.00" aria-label="${label}换算${target}金额"><span aria-hidden="true">=</span><output for="portfolio-fx-${code}" aria-live="polite">--</output></div></section>`).join('');
   navigation.append(tabs,converters);
-  portfolio.append(commandbar,navigation,original,root);
+  portfolio.append(commandbar,navigation,original,root,whitelistPanel);
+  function renderWhitelist() {
+    whitelistTab.hidden = !whitelist?.region;
+    whitelistPanel.hidden = M.tab !== 'whitelist' || !whitelist?.region;
+    if (whitelistPanel.hidden) return;
+    whitelistTitle.textContent = `${whitelist.region}白名单 · ${whitelist.items.length} 项`;
+    window.StockWatchlist.renderWhitelist({stock_whitelist:whitelist.items, portfolio:state.dashboard?.portfolio},
+      whitelistList, {canTrade:whitelist.can_trade, canEdit:false});
+  }
+  async function loadWhitelist(refresh = false) {
+    if (!document.documentElement.dataset.hostedUser || state.currentView !== 'portfolio' ||
+        portfolioContext.id === 'default' || whitelistRequest || (!refresh && whitelist)) return;
+    const request = api('/api/portfolio/whitelist');
+    whitelistRequest = request;
+    try {
+      const result = await request;
+      if (whitelistRequest !== request) return;
+      whitelist = result;
+      if (M.tab === 'whitelist' && !whitelist.region) selectSection('holdings');
+      else renderWhitelist();
+    } catch (error) {
+      if (refresh && whitelistRequest === request) showToast(error.message, 'error');
+    } finally {
+      if (whitelistRequest === request) whitelistRequest = null;
+    }
+  }
   function renderFx() {
+    renderWhitelist();
+    loadWhitelist();
     const snapshot=state.dashboard?.portfolio||{};
     converters.querySelectorAll('[data-fx]').forEach(group=>{
       const code=group.dataset.fx,reverse=code==='CNY_HKD',raw=snapshot.fx_rates?.[reverse?'HKD':code],input=group.querySelector('input');
@@ -234,7 +275,8 @@
   }
   function render() {
     window.PortfolioTrades?.unmount();
-    const p=current()?.plan;original.hidden=M.tab!=='holdings';root.hidden=['holdings','analysis'].includes(M.tab);
+    const p=current()?.plan;original.hidden=M.tab!=='holdings';root.hidden=['holdings','analysis','whitelist'].includes(M.tab);
+    renderWhitelist();
     const insights=document.getElementById('portfolio-insights');if(insights)insights.hidden=M.tab!=='analysis';
     root.setAttribute('aria-labelledby','investment-tab-'+M.tab);
     tabs.querySelectorAll('button').forEach(b=>{const chosen=b.dataset.section===M.tab;b.setAttribute('aria-pressed',String(chosen));b.setAttribute('aria-selected',String(chosen));b.tabIndex=chosen?0:-1;});
@@ -308,11 +350,16 @@
   }
   root.addEventListener('input',event=>{if(event.target.matches('[data-search]')){M.search=event.target.value;M.page=0;const focus=event.target.selectionStart;renderExposure(current()?.plan);const input=root.querySelector('[data-search]');input.focus();try{input.setSelectionRange(focus,focus);}catch(_){}}});
   root.addEventListener('focusout',()=>setTimeout(updateExposure,0));
-  function selectSection(id) {if(!sections.some(([key])=>key===id))return;M.tab=id;render();if(id==='exposure')syncPortfolio();}
+  function selectSection(id) {
+    if (!sections.some(([key])=>key===id) || (id==='whitelist' && whitelistTab.hidden)) return;
+    M.tab=id;render();
+    if(id==='exposure')syncPortfolio();
+    if(id==='whitelist')loadWhitelist(true);
+  }
   window.Investment = {selectSection, renderFx, syncPortfolio, updateFunds};
   tabs.addEventListener('click',event=>{const button=event.target.closest('[data-section]');if(button)selectSection(button.dataset.section);});
   tabs.addEventListener('keydown',event=>{
-    const keys=sections.map(([id])=>id),index=keys.indexOf(M.tab);let next;
+    const keys=[...tabs.querySelectorAll('button:not([hidden])')].map(button=>button.dataset.section),index=keys.indexOf(M.tab);let next;
     if(event.key==='ArrowRight')next=keys[(index+1)%keys.length];
     if(event.key==='ArrowLeft')next=keys[(index+keys.length-1)%keys.length];
     if(event.key==='Home')next=keys[0];if(event.key==='End')next=keys.at(-1);
@@ -322,6 +369,6 @@
     if(event.target.matches('[data-cancel-import]'))dialog.close();
     if(event.target.matches('[data-confirm-import]')){event.target.disabled=true;try{const row=await api('/api/investment/import',{method:'POST',body:M.preview});M.items=M.items.filter(r=>r.plan.id!==row.plan.id);M.items.unshift(row);M.id=row.plan.id;M.tab='plan';M.includeArchived=row.plan.archived;dialog.close();render();}catch(e){dialog.querySelector('[data-import-error]').textContent=e.message;event.target.disabled=false;}}
   });
-  window.addEventListener('portfolio-change',()=>{M.sourceGeneration++;M.extraFunds={};M.fundChecks={};M.exposureSignature='';M.items=[];M.id='';M.tab='holdings';M.mode='actual';M.preview=null;dialog.close();render();load();});
+  window.addEventListener('portfolio-change',()=>{whitelist=null;whitelistRequest=null;whitelistList.replaceChildren();delete whitelistList.dataset.signature;M.sourceGeneration++;M.extraFunds={};M.fundChecks={};M.exposureSignature='';M.items=[];M.id='';M.tab='holdings';M.mode='actual';M.preview=null;dialog.close();render();load();});
   render();renderFx();load();
 })();
