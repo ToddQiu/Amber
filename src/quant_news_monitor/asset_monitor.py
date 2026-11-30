@@ -1033,9 +1033,29 @@ def _oil_perpetual_reference(timeout):
     price = float(trade["px"])
     if not math.isfinite(price) or price <= 0 or not 0 <= (utc_now() - stamp).total_seconds() <= 120:
         return None
-    return {"symbol":symbol, "name":"xyz:CL 原油永续", "price":price, "unit":"USD/桶",
-            "quote_status":"live", "price_time":iso_utc(stamp), "source":"trade.xyz / Hyperliquid",
-            "source_url":"https://app.hyperliquid.xyz/trade/xyz:CL"}
+    quote = {"symbol":symbol, "name":"xyz:CL 原油永续", "price":price, "unit":"USD/桶",
+             "quote_status":"live", "price_time":iso_utc(stamp), "source":"trade.xyz / Hyperliquid",
+             "source_url":"https://app.hyperliquid.xyz/trade/xyz:CL"}
+    # Use the same perpetual's rolling baseline, independent of NYMEX futures or USO.
+    context_request = urllib.request.Request(request.full_url,
+        data=json.dumps({"type": "metaAndAssetCtxs", "dex": "xyz"}).encode(),
+        headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(context_request, timeout=timeout) as response:
+            metadata, contexts = json.load(response)
+        universe = metadata["universe"]
+        if len(universe) == len(contexts):
+            for market, context in zip(universe, contexts):
+                if market["name"] == symbol:
+                    previous = float(context["prevDayPx"])
+                    if math.isfinite(previous) and previous > 0:
+                        change = _percent_change(price, previous)
+                        if math.isfinite(change):
+                            quote["change_24h"] = change
+                    break
+    except (OSError, ValueError, TypeError, KeyError):
+        pass  # The latest trade remains usable when the change is unavailable.
+    return quote
 
 
 def _fetch_oil_market_data(timeout_seconds: int) -> AssetMarketData:

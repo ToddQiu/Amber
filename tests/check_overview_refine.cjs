@@ -8,7 +8,7 @@ const fixture=JSON.parse(execFileSync(path.join(root,'.venv/Scripts/python.exe')
   'import sys,json;sys.path.insert(0,"tests");from test_startup_snapshots import ui_fixture;print(json.dumps(ui_fixture(),ensure_ascii=False))'],{cwd:root,encoding:'utf8'}));
 const now=new Date().toISOString();
 fixture.assets.current_quotes={BTC:{key:'BTC',price:60000,change_24h:.84,price_time:now,quote_status:'live'},GOLD:{key:'GOLD',price:3539,change_24h:-1,price_time:now,quote_status:'live'}};
-fixture.assets.oil_reference={symbol:'xyz:CL',name:'xyz:CL 原油永续',price:83.76,unit:'USD/桶',price_time:now,source:'trade.xyz / Hyperliquid',quote_status:'live'};
+fixture.assets.oil_reference={symbol:'xyz:CL',name:'xyz:CL 原油永续',price:83.76,change_24h:-1.25,unit:'USD/桶',price_time:now,source:'trade.xyz / Hyperliquid',quote_status:'live'};
 const reports=['morning','close'].map(kind=>({id:kind,market:'GLOBAL',kind,session_date:'2026-11-22',created_at:now,status:'ready',revision:1,news_count:5,pdf:{status:'ready',filename:'测试报.pdf'},report:{market:'GLOBAL',kind,session_date:'2026-11-22',generated_at:now,window:{timezone:'Asia/Shanghai',start:now,end:now},summary:'隔离界面测试，不代表真实行情。',news:Array.from({length:5},(_,i)=>({title:`重点新闻 ${i+1}`,url:'https://example.test/news',analysis:'检查正文滚动、排版与引用展示。',published_at:now,source:'测试来源'})),focus:[],sources:[],limitations:[]}}));
 const briefings={reports,markets:[],schedule:{next_morning_at:now},settings:{enabled:true,auto_export_pdf:true,morning_time:'08:30',close_time:'18:00'}};
 (async()=>{
@@ -47,7 +47,9 @@ const briefings={reports,markets:[],schedule:{next_morning_at:now},settings:{ena
     await page.waitForFunction(()=>document.getElementById('briefing-pdf-view').hidden===false);
     assert.equal(await page.locator('#page-title').isVisible(),false);
     assert.equal(await page.locator('.oil-quote-basis').count(),0);
-    assert.match(await page.locator('.freshness-quote[data-asset="OIL"]').innerText(),/WTI · xyz:CL.*83\.76.*实时/s);
+    const oil=page.locator('.freshness-quote[data-asset="OIL"]');
+    assert.match(await oil.innerText(),/WTI · xyz:CL.*[-−]1\.25%.*实时/s);
+    assert.doesNotMatch(await oil.innerText(),/83\.76|USD/);
     assert.equal(await page.locator('.overview-market-heading').count(),0);
     for(const id of ['briefing-history','briefing-open','briefing-evidence'])assert.equal(await page.locator('#'+id).isVisible(),false,id);
     for(const [width,height] of [[1920,1080],[1366,768],[1280,600],[390,844]]){

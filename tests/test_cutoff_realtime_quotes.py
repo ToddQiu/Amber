@@ -62,13 +62,22 @@ def test_cutoff_can_use_delayed_nymex_reference_with_original_time():
                                               ("xyz:CL",121,False),("xyz:CL",-1,False)])
 def test_perpetual_reference_keeps_venue_trade_identity_and_age(symbol,age,usable):
     trades = [{"coin":symbol, "time":int((CUTOFF.timestamp()-age)*1000), "px":"81.25"}]
+    contexts = [{"universe": [{"name":"xyz:BRENTOIL"}, {"name":"xyz:CL"}]},
+                [{"prevDayPx":"85"}, {"prevDayPx":"80"}]]
+    def response(request, **_):
+        request_body = json.loads(request.data)
+        if request_body == {"type":"recentTrades", "coin":"xyz:CL"}:
+            return io.BytesIO(json.dumps(trades).encode())
+        assert request_body == {"type":"metaAndAssetCtxs", "dex":"xyz"}
+        return io.BytesIO(json.dumps(contexts).encode())
     with patch("quant_news_monitor.asset_monitor.utc_now",return_value=CUTOFF), patch(
-        "urllib.request.urlopen",return_value=io.BytesIO(json.dumps(trades).encode())):
+        "urllib.request.urlopen",side_effect=response):
         ref = _oil_perpetual_reference(1)
     if not usable:
         assert ref is None
         return
     rows = cutoff_quote_section(CUTOFF,{"oil_reference":ref},{},{},[])["rows"]
+    assert ref["change_24h"] == pytest.approx(1.5625)
     assert next(r for r in rows if r["symbol"] == "xyz:CL")["price"] == 81.25
     assert next(r for r in rows if r["symbol"] == "OIL")["price"] is None
 

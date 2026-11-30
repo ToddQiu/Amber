@@ -282,10 +282,7 @@ function renderFreshnessStatus() {
     row.dataset.asset=key; label.type="button"; label.addEventListener("click",()=>setView("assets"));
     const changeNode = el("strong", `freshness-change ${change == null || change === 0 ? "neutral" : change > 0 ? "positive" : "negative"}`, changeText);
     changeNode.title=key === "US5Y" ? "较前收的收益率变化；1 bp = 0.01 个百分点" : asset?.change_pct != null ? "较前收涨跌幅" : "近24小时报价涨跌幅";
-    if (reference && change == null) {
-      changeNode.textContent = `${formatAssetPrice(reference)} ${reference.unit}`;
-      changeNode.title = `${reference.name} 最近成交价`;
-    }
+    if (reference && change == null) changeNode.title = "涨跌幅暂无数据";
     changeNode.setAttribute("aria-label", `${label.textContent} ${changeNode.title} ${changeNode.textContent}`);
     row.append(label, changeNode, el("span", `freshness-quote-status${asset?.quote_status === "stale" || !asset ? " status-warning" : ""}`, status), el("time", "", asset?.price_time ? formatDate(asset.price_time, true) : "--"));
     quoteRows.append(row);

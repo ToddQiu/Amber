@@ -77,6 +77,21 @@ test('unchanged value with stale timestamp still becomes missing and recovers on
   run('state.assets.current_quotes.BTC.price_time=new Date().toISOString();renderFreshnessStatus()');assert.match(quote.textContent,/2.00%/);assert.doesNotMatch(quote.textContent,/实时源缺失/);
 });
 
+test('WTI overview links the reference quote but only displays its percentage change',()=>{
+  const {run,nodes}=setup();
+  run(`state.assets.oil_reference={symbol:'xyz:CL',name:'xyz:CL 原油永续',price:83.76,
+    price_time:new Date().toISOString(),unit:'USD/桶',quote_status:'live'};renderFreshnessStatus()`);
+  const row=nodes.get('overview-freshness').querySelector('[data-asset="OIL"]');
+  const change=row.querySelector('.freshness-change');
+  assert.equal(change.textContent,'--');
+  assert.equal(change.title,'涨跌幅暂无数据');
+  run('state.assets.oil_reference.change_24h=-1.25;renderFreshnessStatus()');
+  assert.equal(change.textContent,'-1.25%');
+  assert.equal(change.title,'近24小时报价涨跌幅');
+  assert.ok(change.classList.contains('negative'));
+  assert.doesNotMatch(row.textContent,/83\.76|USD/);
+});
+
 test('holding focus ignores hidden event changes but updates visible facts and brief with scroll retained',()=>{
   const {run,nodes,context}=setup();
   run(`instrumentBriefNode=item=>el('small','',instrumentBrief(item).text);globalThis.items=Array.from({length:4},(_,i)=>({market:'CN',symbol:'000001',title:'事件'+i,source:'公告',published_at:'2026-11-29T00:00:00Z'}));state.dashboard.portfolio.positions=[{market:'CN',symbol:'000001',name:'平安银行',quantity:100}];renderHoldingFocus(items)`);
