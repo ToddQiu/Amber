@@ -90,7 +90,7 @@
           <span class="nav-icon" data-ui-icon="house" aria-hidden="true"></span><span>总览</span>
         </button>
         <button class="nav-item" data-view-target="portfolio" type="button">
-          <span class="nav-icon" data-ui-icon="wallet" aria-hidden="true"></span><span>持仓组合</span>
+          <span class="nav-icon" data-ui-icon="wallet" aria-hidden="true"></span><span>组合列表</span>
         </button>
         <details class="nav-market" id="nav-market">
           <summary class="nav-item" aria-controls="market-nav"><span class="nav-icon" data-ui-icon="chart-no-axes-combined" aria-hidden="true"></span><span>市场监测</span></summary>
@@ -202,7 +202,7 @@
               </div>
               <div class="briefing-pdf-row">
                 <span id="briefing-pdf-status" role="status"></span>
-                <button id="briefing-pdf-export" class="text-button" type="button" disabled>生成PDF</button>
+                <button id="briefing-pdf-export" class="text-button" type="button" disabled title="需在设置 → 分析与来源中填写 API Key 后才能生成">生成PDF</button>
                 <a id="briefing-pdf-view" hidden target="_blank" rel="noopener noreferrer">查看PDF</a>
                 <a id="briefing-pdf-download" hidden>另存PDF</a>
               </div>
@@ -252,7 +252,7 @@
             </section>
             <div class="overview-holdings-row">
             <section class="overview-holdings compass-focus" aria-labelledby="holdings-events-title">
-              <div class="panel-header"><h2 id="holdings-events-title">持仓重点变化</h2><button class="text-button" data-view-target="portfolio" type="button">持仓组合 <span data-ui-icon="arrow-right" aria-hidden="true"></span></button></div>
+              <div class="panel-header"><h2 id="holdings-events-title">持仓重点变化</h2><button class="text-button" data-view-target="portfolio" type="button">组合列表 <span data-ui-icon="arrow-right" aria-hidden="true"></span></button></div>
               <div id="holdings-events" tabindex="0" role="region" aria-labelledby="holdings-events-title"></div>
             </section>
             <section class="panel pulse-panel">

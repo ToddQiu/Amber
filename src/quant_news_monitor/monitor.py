@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
 
 from .analyzers import Analyzer, RuleAnalyzer
 from .config import AppConfig
-from .models import Alert, NewsItem, utc_now
+from .models import Alert, NewsItem, canonical_news_url, utc_now
 from .sources import NewsSource
 from .stock_mentions import matches_stock
 from .storage import NewsStore, append_alert
@@ -20,6 +21,22 @@ class RunSummary:
     analyzed: int
     alerts: tuple[Alert, ...]
     errors: tuple[str, ...]
+
+
+def _dedupe_key(item: NewsItem) -> tuple[str, str, str]:
+    """Cross-source duplicate key: same headline + same article + same day.
+
+    The store dedupes by fingerprint, which still differs per symbol and per
+    redirect URL, so one story (e.g. Nvidia) collected for several symbols or
+    from Google/Yahoo/Bing shows up repeatedly. Grouping here keeps the first
+    copy and drops the rest; nothing is invented, only repeats are removed.
+    """
+    title = re.sub(r"\s+", " ", item.title.casefold()).strip()
+    url = canonical_news_url(item.url) or ""
+    if not title and not url:
+        return ("", "", item.fingerprint)
+    day = item.published_at.date().isoformat() if item.published_at else ""
+    return (title, url, day)
 
 
 class NewsMonitor:
@@ -53,10 +70,24 @@ class NewsMonitor:
                 source = futures[future]
                 try:
                     collected.extend(future.result())
-                    for warning in getattr(source,"errors",()):
-                        errors.append(f"数据源 {source.name} 部分失败: {warning}")
+                    warnings = list(getattr(source, "errors", ()))
+                    if warnings:
+                        # One line per source: 69 per-symbol warnings used to
+                        # flood the header banner (74 items). Full detail
+                        # stays on source.errors / the diagnostics page.
+                        errors.append(f"数据源 {source.name} 部分失败（{len(warnings)} 项）: {warnings[0]}")
                 except Exception as exc:
                     errors.append(f"数据源 {source.name} 失败: {type(exc).__name__}: {exc}")
+
+        seen: set[tuple[str, str, str]] = set()
+        unique: list[NewsItem] = []
+        for item in collected:
+            key = _dedupe_key(item)
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+        collected = unique
 
         now = utc_now()
         cutoff = now - timedelta(hours=self.config.lookback_hours)

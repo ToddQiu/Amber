@@ -4374,6 +4374,12 @@ function openPositionDialog(item = null) {
   if (portfolioContext.switching || portfolioContext.writes) { showToast("正在切换或保存组合，请稍后再登记", "error"); return; }
   const form = document.getElementById("position-form");
   form.reset();
+  // Default the trade date to today: an empty <input type="date"> used to
+  // render as 0/0/0 and the required field then blocked saving.
+  if (form.elements.opening_date) {
+    const local = new Date();
+    form.elements.opening_date.value = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
+  }
   if (form.elements.request_id) form.elements.request_id.value = window.crypto?.randomUUID?.() || `opening-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   form.dataset.openSequence = String(Number(form.dataset.openSequence || 0) + 1);
   form._whitelistPrefill = {key:"", inherited:{}, touched:new Set()};
@@ -4509,8 +4515,10 @@ async function exportPortfolioSnapshot() {
     return;
   }
   const identifier = portfolioContext.id;
+  const originalLabel = button.innerHTML;
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
+  button.textContent = "正在生成复盘…";
   try {
     const response = await fetch(`/api/portfolio/export.xlsx?portfolio_id=${encodeURIComponent(identifier)}`, {cache: "no-store"});
     if (!response.ok) {
@@ -4522,6 +4530,7 @@ async function exportPortfolioSnapshot() {
   } catch (error) {
     showToast(error.message || "复盘导出失败，请稍后重试", "error");
   } finally {
+    button.innerHTML = originalLabel;
     button.disabled = false;
     button.removeAttribute("aria-busy");
   }
@@ -4636,7 +4645,7 @@ function setView(view, { refresh = true } = {}) {
     "korea-stocks": ["韩国核心股", "三星 / 海力士"],
     indices: ["自选指数 · 全球市场", "指数监测"],
     sentimentrader: ["日频资金情绪", "SentimenTrader"],
-    portfolio: ["团队持仓", "持仓组合"],
+    portfolio: ["组合列表", "持仓组合"],
     trump: ["政策事件雷达", "Trump X 动态"],
     watchlist: ["监测范围", "股票池"],
     settings: ["本地配置", "系统设置"],
@@ -4837,6 +4846,9 @@ function bindForms() {
     const button = document.getElementById("portfolio-principal-save");
     const principal = validatePrincipal();
     if (principal === null) { input.reportValidity(); return; }
+    const savedPrincipal = state.dashboard?.portfolio?.account?.principal;
+    if (savedPrincipal != null && Number(savedPrincipal) !== principal
+        && !window.confirm(`确认把本金从 ${formatPortfolioPrincipal(savedPrincipal)} 改为 ${formatPortfolioPrincipal(principal)} 吗？`)) return;
     state.portfolioPrincipalSaving = true;
     input.disabled = button.disabled = true;
     try {

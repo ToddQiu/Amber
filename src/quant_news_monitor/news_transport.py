@@ -35,11 +35,17 @@ def retry_delay(headers, *, fallback: float = 300, now: float | None = None) -> 
 class NewsHttpClient:
     """Only for public news: bounded cache, conditional requests and provider backoff."""
 
-    def __init__(self, *, clock=time.monotonic, opener=None):
+    def __init__(self, *, clock=time.monotonic, opener=None, min_host_interval_seconds: float = 0.35):
         self.clock, self.opener = clock, opener
+        # Minimum gap between request *starts* to one host. A 69-symbol
+        # watchlist used to fire parallel bursts at news.google.com and hit
+        # 429s; spacing starts keeps one detection round under the limit.
+        self.min_host_interval_seconds = max(0.0, float(min_host_interval_seconds))
         self._lock = threading.RLock()
         self._entries = {}
         self._hosts = {}
+        self._host_locks: dict[str, threading.Lock] = {}
+        self._host_last_start: dict[str, float] = {}
 
     def fetch(self, url: str, *, timeout: int, ttl: int = 15, headers=None, max_bytes: int = 2_000_000) -> bytes:
         with self._lock:
@@ -59,7 +65,23 @@ class NewsHttpClient:
                 with self._lock:
                     blocked_until = max(entry["next"], self._hosts.get(host,0))
                 if now < blocked_until:
+                    # The provider is backing off, but a previous good payload
+                    # is still usable: serve it stale instead of failing the
+                    # whole detection round. Article timestamps are kept, so
+                    # readers still see dated news, not fresh-looking data.
+                    if entry["payload"] is not None:
+                        entry["stale_served"] = entry.get("stale_served", 0) + 1
+                        return entry["payload"]
                     raise OSError(f"{host} 请求退避中，约 {int(blocked_until-now)+1} 秒后重试")
+                # Space out request starts to this host (holds only the
+                # per-host pacing lock, so other hosts are unaffected).
+                with self._lock:
+                    host_lock = self._host_locks.setdefault(host, threading.Lock())
+                with host_lock:
+                    wait = self._host_last_start.get(host, 0.0) + self.min_host_interval_seconds - self.clock()
+                    if wait > 0:
+                        time.sleep(wait)
+                    self._host_last_start[host] = self.clock()
                 request_headers = {"User-Agent":"QuantNewsMonitor/0.1 (+local research tool)",**(headers or {})}
                 if entry["etag"]: request_headers["If-None-Match"] = entry["etag"]
                 if entry["modified"]: request_headers["If-Modified-Since"] = entry["modified"]
@@ -83,6 +105,9 @@ class NewsHttpClient:
                             with self._lock: self._hosts[host] = max(self._hosts.get(host,0),self.clock()+delay)
                         elif exc.code in {401,403}: delay = 900
                     entry["next"] = self.clock()+delay
+                    if entry["payload"] is not None:
+                        entry["stale_served"] = entry.get("stale_served", 0) + 1
+                        return entry["payload"]
                     raise OSError(f"{host} 暂不可用（{type(exc).__name__}），{int(delay)} 秒后重试") from exc
         finally:
             with self._lock: entry["busy"] -= 1

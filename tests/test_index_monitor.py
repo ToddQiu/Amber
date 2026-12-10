@@ -34,8 +34,11 @@ def payload(definition, now=NOW):
 def sample(definition, now=NOW):
     tencent = {"symbol": definition["symbol"], "price": 110, "previous_close": 100, "change_pct": 10,
                "quote_time": now.isoformat(), "day_high": 112, "day_low": 99}
+    # The quote path tries CNBC first during US hours; keep these fixture
+    # tests hermetic (and time-of-day independent) by making CNBC unavailable.
     with patch("quant_news_monitor.index_monitor._request_json", return_value=payload(definition, now)), \
-            patch("quant_news_monitor.index_monitor.fetch_tencent_quote", return_value=tencent):
+            patch("quant_news_monitor.index_monitor.fetch_tencent_quote", return_value=tencent), \
+            patch("quant_news_monitor.public_quotes.cnbc_us_price", side_effect=ValueError("CNBC unavailable in tests")):
         return _fetch_index_quote(definition, 1)
 
 
@@ -205,6 +208,12 @@ class IndexMonitorTests(unittest.TestCase):
 
 
 class IndexSourceTests(unittest.TestCase):
+    def setUp(self):
+        # See sample(): CNBC must stay out of these fixture tests.
+        patch("quant_news_monitor.public_quotes.cnbc_us_price",
+              side_effect=ValueError("CNBC unavailable in tests")).start()
+        self.addCleanup(patch.stopall)
+
     def test_parser_rejects_wrong_symbol_etf_bad_currency_price_and_time(self):
         definition = INDEX_DEFINITIONS[3]
         for field, value in (("symbol", "EWY"), ("instrumentType", "ETF"), ("currency", "KRW"),

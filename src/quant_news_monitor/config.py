@@ -46,12 +46,20 @@ class AppConfig:
 
     @property
     def news_interval_seconds(self) -> int:
-        return self.poll_interval_seconds or self.poll_interval_minutes * 60
+        raw = self.poll_interval_seconds or self.poll_interval_minutes * 60
+        return max(MIN_NEWS_POLL_SECONDS, raw)
 
 
 def _resolve(base: Path, value: str) -> Path:
     path = Path(value)
     return path if path.is_absolute() else (base / path).resolve()
+
+
+# News detection must not hammer free RSS endpoints: a 60-second poll over
+# a 69-symbol watchlist fires hundreds of requests per round. Five minutes is
+# the floor for the news cycle; the per-source feed cache (see runtime) is at
+# least ten minutes, so a round mostly reuses cached feeds.
+MIN_NEWS_POLL_SECONDS = 300
 
 
 member_credentials = ContextVar("hosted_member_credentials", default=None)

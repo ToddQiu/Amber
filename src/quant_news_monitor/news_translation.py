@@ -19,14 +19,20 @@ from pathlib import Path
 
 MODEL_VERSION = "opus-mt-en-zh-q8-sentencepiece-checked-v3"
 
+# Translation backlog caps. Every render enqueues titles + summaries and one
+# worker translates them one by one; without a cap the queue grows without
+# bound (637 pending observed) and fresh headlines wait behind stale ones.
+MAX_PENDING_TRANSLATIONS = 400
+MAX_PENDING_BEFORE_SUMMARY_SKIP = 200
+
 
 def numeric_facts(text: str) -> Counter:
     scales = {"trillion": "1e12", "billion": "1e9", "million": "1e6", "thousand": "1e3",
               "万亿": "1e12", "亿": "1e8", "億": "1e8", "万": "1e4", "萬": "1e4", "千": "1e3"}
     facts = Counter()
-    for match in re.finditer(r"(\d+(?:[, ]\d{3})*(?:\.\d+)?)\s*(trillion|billion|million|thousand|万亿|亿|億|万|萬|千|%)?", text, re.I):
+    for match in re.finditer(r"(\d+(?:[, ]\d{3})*(?:\.\d+)?)\s*(trillion|billion|million|thousand|万亿|亿|億|万|萬|千|percent|per cent|%)?", text, re.I):
         value = Decimal(match[1].replace(",", "").replace(" ", "")) * Decimal(scales.get((match[2] or "").lower(), "1"))
-        unit = "%" if match[2] == "%" else "number"
+        unit = "%" if (match[2] or "").lower() in {"%", "percent", "per cent"} else "number"
         before, after = text[max(0, match.start()-1):match.start()], text[match.end():match.end()+3]
         if before == "$" or after.startswith("美元"):
             unit = "USD"
@@ -35,9 +41,25 @@ def numeric_facts(text: str) -> Counter:
 
 
 def translation_is_safe(original: str, translated: str) -> bool:
-    return (bool(re.search(r"[\u3400-\u9fff]", translated))
-            and numeric_facts(original) == numeric_facts(translated)
-            and not re.search(r"(.{3,16})\1{2,}", translated))
+    if not re.search(r"[\u3400-\u9fff]", translated):
+        return False
+    if numeric_facts(original) != numeric_facts(translated):
+        return False
+    if re.search(r"(.{3,16})\1{2,}", translated):
+        return False
+    # Degenerate model output: one character (or a two-character unit) stamped
+    # over and over, e.g. "黄黄黄". The old check only caught repeats of
+    # 3-16 character blocks, so single-character stutter passed as safe.
+    if re.search(r"([\u3400-\u9fff])\1{2,}", translated):
+        return False
+    if re.search(r"([\u3400-\u9fff]{2})\1{2,}", translated):
+        return False
+    # Length collapse: a long English headline rendered as a couple of
+    # characters means the model dropped most of the content.
+    latin_words = len(re.findall(r"[A-Za-z]+", original))
+    if latin_words >= 8 and len(translated) < max(4, latin_words * 2 // 3):
+        return False
+    return True
 
 
 _USD_AMOUNT = r"\$(?:\d{1,3}(?:,\d{3})+|\d{1,10})(?:\.\d{1,8})? (?:million|billion|trillion|thousand)"
@@ -169,6 +191,14 @@ class NewsTranslator:
             if self._failed_until.get(key, 0) > time.monotonic():
                 return None, "unavailable"
             if key not in self._pending:
+                # Bound the backlog: past the cap, summaries (priority > 0)
+                # are skipped and titles wait instead of growing the queue
+                # without bound. lookup() returns "waiting" either way, so
+                # the UI keeps showing the English original.
+                if len(self._pending) >= MAX_PENDING_TRANSLATIONS:
+                    return None, "waiting"
+                if priority > 0 and len(self._pending) >= MAX_PENDING_BEFORE_SUMMARY_SKIP:
+                    return None, "waiting"
                 try:
                     self._sequence += 1
                     self._jobs.put_nowait((priority, self._sequence, key, text))

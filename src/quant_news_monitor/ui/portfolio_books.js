@@ -154,14 +154,24 @@
   function render(data) {
     books = data.portfolios || [{id:'default', name:'默认组合', base_currency:data.portfolio?.base_currency, summary:data.portfolio?.summary || {}}];
     const visible = [...(data.shared_portfolios || []), ...books];
+    // Several empty books can share the name "默认组合"; disambiguate them
+    // in the list so three identical cards no longer look like a bug.
+    const nameCounts = new Map();
+    for (const book of visible) nameCounts.set(book.name, (nameCounts.get(book.name) || 0) + 1);
+    const nameSeen = new Map();
+    for (const book of visible) {
+      const seen = (nameSeen.get(book.name) || 0) + 1;
+      nameSeen.set(book.name, seen);
+      book.display_name = nameCounts.get(book.name) > 1 ? `${book.name} ${seen}` : book.name;
+    }
     const ids = new Set(visible.map(portfolioBookKey));
     for (const [id, row] of cards) if (!ids.has(id)) { row.remove(); cards.delete(id); }
     visible.forEach(book => {
       const key = portfolioBookKey(book);
       let row = cards.get(key); if (!row) { row = card(book); cards.set(key, row); }
       const s = book.summary, currency = book.base_currency || 'CNY';
-      row.querySelector('h3').textContent = book.name;
-      row.querySelector('.portfolio-book-open').setAttribute('aria-label', '打开组合 ' + book.name);
+      row.querySelector('h3').textContent = book.display_name || book.name;
+      row.querySelector('.portfolio-book-open').setAttribute('aria-label', '打开组合 ' + (book.display_name || book.name));
       row.querySelector('.portfolio-book-count').textContent = `${s.position_count || 0} 项持仓 · ${currency}` + (book.role ? ' · ' + sharedRoleLabel(book) : '');
       row.querySelector('.portfolio-book-value').textContent = formatPortfolioMoney(s.net_assets_base, currency, true);
       const daily = row.querySelector('.portfolio-book-daily');
