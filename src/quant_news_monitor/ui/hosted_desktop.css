@@ -22,4 +22,16 @@
 .sidebar-download a { width: 100%; font-size: 13px; }
 .sidebar-download small { font-size: 11px; }
 .desktop-shell .desktop-download { display: none; }
-@media (max-width: 900px) { .sidebar-download { display: none; } }
+.desktop-updater {
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid #d9e1ec;
+  border-radius: 8px;
+  background: #f8fafd;
+  font-size: 12px;
+}
+.desktop-updater-head { font-weight: 600; color: #24282f; margin-bottom: 8px; }
+.desktop-updater-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.desktop-updater-actions button { font-size: 12px; padding: 5px 10px; min-height: 30px; }
+.desktop-updater-status { display: block; margin-top: 6px; color: #596579; font-size: 11px; line-height: 1.5; }
+@media (max-width: 900px) { .sidebar-download, .desktop-updater { display: none; } }

@@ -6,12 +6,12 @@ function fixture(){
     navigateTo:options=>calls.push(['navigate',options]),navigateBack:options=>calls.push(['back',options]),switchTab:options=>calls.push(['tab',options]),
     setClipboardData:options=>calls.push(['clipboard',options]),setNavigationBarTitle:()=>{},showShareMenu:()=>{},stopPullDownRefresh:()=>{},
     env:{USER_DATA_PATH:'/test-only'},getFileSystemManager:()=>({writeFile:options=>calls.push(['file',options])})};
-  for(const key of Object.keys(require.cache))if(key.includes(path.join('miniprogram','services')))delete require.cache[key];
+  for(const key of Object.keys(require.cache))if(key.includes(path.join('legacy','miniprogram','services')))delete require.cache[key];
   return {storage,requests,calls,modals};
 }
 function loadPage(name,options={}){
   let definition;global.Page=value=>{definition=value;};
-  const filename=path.resolve(__dirname,'../miniprogram/pages/'+name+'/index.js');delete require.cache[filename];require(filename);
+  const filename=path.resolve(__dirname,'../legacy/miniprogram/pages/'+name+'/index.js');delete require.cache[filename];require(filename);
   const page={...definition,data:JSON.parse(JSON.stringify(definition.data)),setData(values){
     for(const [key,value]of Object.entries(values)){
       const parts=key.replace(/\[(\d+)\]/g,'.$1').split('.');let target=this.data;

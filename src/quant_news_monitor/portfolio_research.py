@@ -127,6 +127,8 @@ def _verify_history_session_gaps(history, market, *, now=None):
     now = now or datetime.now(timezone.utc)
     days = set()
     for point in history.get("points", []):
+        if not isinstance(point, dict):
+            continue
         value = point.get("close")
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
             continue
@@ -518,8 +520,8 @@ class PortfolioResearch:
             # A numerically complete legacy scanner snapshot still lacks dated
             # statements. Upgrade it once without waiting out the six-hour TTL.
             if cached and own.get("market") == "CN":
-                supplied = (own.get("financial_supplement") or {}).get("fields") or []
-                cached = set(FINANCIAL_FIELDS).issubset(supplied)
+                supplement = own.get("financial_supplement")
+                cached = isinstance(supplement, dict) and bool(supplement.get("status") or supplement.get("fields"))
             if 0 <= age < interval and (previous.get("state") == "error" or cached and previous.get("state") == "ready"):
                 return False
         return self.refresh(target)

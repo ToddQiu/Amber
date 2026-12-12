@@ -142,8 +142,10 @@ class HostedAccounts:
             db.execute("UPDATE members SET salt=?,verifier=? WHERE id=?", (salt,password_hash(new,salt),member))
             db.execute("DELETE FROM sessions WHERE member=?", (member,))
 
-    def session(self, member):
-        token = secrets.token_urlsafe(32)
+    def session(self, member, *, client="web"):
+        if client not in {"web", "mini"}:
+            raise ValueError("Unknown session client")
+        token = ("mini_" if client == "mini" else "") + secrets.token_urlsafe(32)
         with closing(self.connect()) as db, db:
             db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
             db.execute("INSERT INTO sessions VALUES(?,?,?)", (digest(token), member, int(time.time())+7*86400))

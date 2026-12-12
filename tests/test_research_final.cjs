@@ -24,11 +24,12 @@ test('strict correlation requires adjusted series and honors 60/120 windows',()=
 
 test('ETF pair overlap rejects partial, negative, unresolved and derivative weights',()=>{
  const positions=['A','B'].map(symbol=>({market:'US',symbol,value:100}));
- const fund={holdings:[{key:'US:AAPL',type:'stock',weight:60},{key:'CASH:USD',type:'cash',weight:40}]};
+ const fund={as_of:'2026-11-30',holdings:[{key:'US:AAPL',type:'stock',weight:60},{key:'CASH:USD',type:'cash',weight:40}]};
  const valid=C.lookthrough(positions,{A:fund,B:fund},{basis:'total',cash_base:200});
  assert.equal(valid.pairs[0].overlap,60);assert.equal(valid.rows.find(r=>r.target==='US:AAPL').weight,30);
- for(const holding of [{key:'US:AAPL',weight:10},{key:'FUT:A',type:'future',weight:100},{key:'US:AAPL',weight:-10},{name:'unresolved',weight:100}])assert.equal(C.lookthrough(positions,{A:fund,B:{holdings:[holding]}}).pairs[0].overlap,null);
- assert.match(C.lookthrough([{market:'US',symbol:'E',value:1,asset_type:'ETF'}]).unknown[0],/未覆盖/);
+ for(const holding of [{key:'US:AAPL',weight:10},{key:'FUT:A',type:'future',weight:100},{key:'US:AAPL',weight:-10},{name:'unresolved',weight:100}])assert.equal(C.lookthrough(positions,{A:fund,B:{as_of:'2026-11-30',holdings:[holding]}}).pairs[0].overlap,null);
+ assert.equal(C.lookthrough(positions,{A:fund,B:{...fund,as_of:'2026-11-29'}}).pairs[0].overlap,null);
+ assert.match(C.lookthrough([{market:'US',symbol:'E',value:1,asset_type:'ETF'}]).unknown[0],/底层数据缺失/);
 });
 
 test('industry metrics require matching financial periods and latest peer evidence wins',()=>{
@@ -70,7 +71,7 @@ test('propagation quality rejects changing coverage and same-platform comparison
 });
 
 test('phone author metadata, immutable revisions and portfolio-specific drafts persist',()=>{
- const {storage}=fixture(),w=require('../miniprogram/services/workspace'),books=require('../miniprogram/services/portfolio_books'),service=require('../miniprogram/services/portfolio_research');
+ const {storage}=fixture(),w=require('../legacy/miniprogram/services/workspace'),books=require('../legacy/miniprogram/services/portfolio_books'),service=require('../legacy/miniprogram/services/portfolio_research');
  w.saveAccount({cash:0,owner:'Analyst',strategy:'Growth',benchmark:'US:SPY',top5_limit:70});assert.equal(w.read().account.owner,'Analyst');assert.equal(w.read().account.top5_limit,70);
  storage.set(books.key('signal.portfolio-research.v1'),{histories:{'US:AAPL':{points:points()},'US:SPY':{points:points()}},events:[event()]});
  const first=service.freeze('US:AAPL',judgment),second=service.freeze('US:AAPL',{...judgment,parent_id:first.id,note:'Revision'});
@@ -81,7 +82,7 @@ test('phone author metadata, immutable revisions and portfolio-specific drafts p
 });
 
 test('phone daily parser keeps raw OHLC and independent adjusted close',()=>{
- fixture();const q=require('../miniprogram/services/quotes');
+ fixture();const q=require('../legacy/miniprogram/services/quotes');
  const timestamps=points(3).map(p=>Math.floor(Date.parse(p.time)/1000));
  const payload={chart:{error:null,result:[{meta:{symbol:'AAPL',currency:'USD',dataGranularity:'1d',regularMarketPrice:100,regularMarketTime:timestamps[2]},timestamp:timestamps,indicators:{quote:[{open:[100,100,100],high:[101,101,101],low:[99,99,99],close:[100,100,100],volume:[100,100,100]}],adjclose:[{adjclose:[50,50,50]}]}}]}};
  const chart=q.parseYahoo(payload,'US:AAPL','daily');assert.equal(chart.points[2].close,100);assert.equal(chart.points[2].adjusted_close,50);

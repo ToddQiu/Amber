@@ -1,0 +1,71 @@
+<view class="page">
+  <view class="page-head"><view><view class="small-brand">STock</view><view class="muted">{{session.workspace_name}}</view></view><view class="pill">{{session.display_name}}</view></view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view class="status-row muted"><view class="status-dot {{error?'warning':''}}"/><text>{{loading?'同步中…':(synced?'同步于 '+synced:'等待连接')}}</text></view>
+
+  <view wx:if="{{form}}" class="card form">
+    <view class="card-title">{{form.title}}</view><view wx:if="{{form.scope}}" class="muted">{{form.scope.label}}</view>
+    <label wx:for="{{form.fields}}" wx:key="key">{{item.label}}
+      <textarea wx:if="{{item.type==='textarea'}}" value="{{item.value}}" data-index="{{index}}" bindinput="input" maxlength="2000"/>
+      <input wx:else type="{{item.type==='digit'?'digit':'text'}}" password="{{item.type==='password'}}" value="{{item.value}}" data-index="{{index}}" bindinput="input" maxlength="256"/>
+    </label>
+    <checkbox-group wx:if="{{form.kind==='trade'&&form.action==='sell'}}" bindchange="confirmCosts"><label><checkbox value="confirmed" checked="{{form.confirmed}}"/>已核对均价成本，未计入的买入费用已填写。未确认时已实现净盈亏保持待核。</label></checkbox-group>
+    <view class="toolbar"><button bindtap="cancel" disabled="{{saving}}">取消</button><button class="primary" bindtap="save" loading="{{saving}}" disabled="{{saving}}">保存到云端</button></view>
+  </view>
+
+  <block wx:elif="{{view==='overview'}}">
+    <view class="section-title">市场情绪</view>
+    <view class="metrics"><view class="card"><view class="muted">综合市场情绪</view><view class="score {{mood.tone}}">{{mood.score}}</view><view>{{mood.label}}</view><view class="footnote">{{mood.time}}</view></view>
+      <view class="card"><view class="muted">CNN 恐惧与贪婪</view><view class="score">{{cnn.score}}</view><view>{{cnn.label}}</view><view class="footnote">{{cnn.time}}</view></view></view>
+    <view class="section-title">我的组合</view><view wx:for="{{books}}" wx:key="key" class="card" data-key="{{item.key}}" bindtap="openBook">
+      <view class="row-head"><view class="card-title">{{item.label}}</view><text>›</text></view><view class="muted">{{item.count}} 项持仓 · {{item.base_currency}}</view><view class="metric-value">{{item.valueText}}</view><view class="muted">组合市值</view>
+    </view>
+    <view class="section-title">最新消息</view><view wx:for="{{news}}" wx:key="key" class="card"><view class="card-title">{{item.title}}</view><view class="footnote">{{item.source}} · {{item.time}}</view><view class="prose">{{item.detail}}</view><view wx:if="{{item.url}}" class="link" data-url="{{item.url}}" bindtap="copySource">复制原文链接</view></view>
+    <view wx:if="{{!news.length}}" class="empty">暂无消息，向下拉动刷新</view>
+  </block>
+
+  <block wx:elif="{{view==='portfolio'}}">
+    <block wx:if="{{!selected}}"><view class="page-head"><view class="title">持仓组合</view><button bindtap="newBook">新建组合</button></view>
+      <view wx:for="{{books}}" wx:key="key" class="card" data-key="{{item.key}}" bindtap="openBook"><view class="row-head"><view class="card-title">{{item.label}}</view><text>›</text></view><view class="muted">{{item.count}} 项 · {{item.base_currency}} {{item.role==='view'?'· 只读':''}}</view><view class="metric-value">{{item.valueText}}</view><view class="muted">组合市值</view></view>
+      <view wx:if="{{!books.length&&!loading}}" class="empty">暂无组合，可以新建一个</view>
+    </block>
+    <block wx:else><view class="toolbar"><button bindtap="backBooks">‹ 全部组合</button><button bindtap="toggleLedger">{{ledger?'查看持仓':'成交流水'}}</button></view><view class="title">{{selected.label}}</view>
+      <view class="metrics"><view wx:for="{{summary}}" wx:key="label" class="metric"><view class="muted">{{item.label}} · {{portfolio.base_currency}}</view><view class="metric-value {{item.tone}}">{{item.value}}</view><view class="{{item.tone}}">{{item.percent}}</view></view></view>
+      <view wx:if="{{portfolio.summary.recorded_valued_count}}" class="footnote">含 {{portfolio.summary.recorded_valued_count}} 项登记估值，日期与来源见各项目。</view>
+      <view wx:if="{{selected.role!=='view'}}" class="toolbar"><button class="primary" bindtap="addPosition">登记建仓</button><button bindtap="editAccount">本金／现金</button><button wx:if="{{!selected.shared}}" bindtap="renameBook">组合名称</button></view>
+      <block wx:if="{{ledger}}"><view class="section-title">建仓 · 加仓 · 减仓 · 期初导入</view>
+        <view wx:for="{{trades}}" wx:key="key" class="card"><view class="row-head"><view class="card-title">{{item.name||item.symbol}}</view><view class="pill">{{item.type}}</view></view><view class="muted">{{item.date}}</view><view>数量 {{item.quantityText}} · 单价 {{item.priceText}} {{item.currency}}</view><view class="muted">费用 {{item.feeText}} · {{item.reason}}</view></view><view wx:if="{{!trades.length}}" class="empty">暂无已登记流水</view>
+      </block>
+      <block wx:else><input class="search" placeholder="搜索名称、代码或行业" value="{{query}}" bindinput="query"/>
+        <view wx:for="{{rows}}" wx:key="key" class="card"><view class="row-head"><view><view class="card-title">{{item.name}}</view><view class="symbol">{{item.market}} · {{item.symbol}}</view></view><view>{{item.quantityText}} 份／股</view></view>
+          <view class="footnote">{{item.classification}}</view><view class="position-metrics"><view><view class="muted">成本 · {{item.costCurrency}}</view><view class="value">{{item.costText}}</view></view><view><view class="muted">市值 · {{item.base}}</view><view class="value">{{item.valueText}}</view></view>
+            <view><view class="muted">当日盈亏</view><view class="value {{item.dailyTone}}">{{item.dailyText}}</view><view class="{{item.dailyTone}}">{{item.dailyPct}}</view></view><view><view class="muted">浮动盈亏</view><view class="value {{item.pnlTone}}">{{item.pnlText}}</view><view class="{{item.pnlTone}}">{{item.pnlPct}}</view></view></view>
+          <view class="footnote">行情 {{item.quoteTime}} · {{item.quote_error||item.quote_note||''}}</view>
+          <view wx:if="{{selected.role!=='view'}}" class="toolbar"><button data-key="{{item.key}}" data-action="buy" bindtap="trade">加仓</button><button data-key="{{item.key}}" data-action="sell" bindtap="trade">减仓／清仓</button></view>
+        </view>
+        <view wx:for="{{recorded}}" wx:key="id" class="card"><view class="card-title">{{item.name}}</view><view class="muted">{{item.symbol||item.broker_code}} · 登记估值</view><view class="position-metrics"><view><view class="muted">数量／成本</view><view>{{item.quantityText}} / {{item.costText}}</view></view><view><view class="muted">市值 · {{portfolio.base_currency}}</view><view class="value">{{item.valueText}}</view></view></view><view class="footnote">{{item.time}} · {{item.included_in_market_value?'已计入组合市值':'尚未计入市值'}}</view></view>
+        <view wx:if="{{pending.length}}" class="section-title">待建仓</view><view wx:for="{{pending}}" wx:key="symbol" class="card"><view class="card-title">{{item.name||item.symbol}}</view><view class="muted">{{item.market}} · {{item.symbol}} · 成本未登记</view></view>
+      </block>
+    </block>
+  </block>
+
+  <block wx:elif="{{view==='market'}}"><view class="section-title">跨资产行情</view><view wx:for="{{assets}}" wx:key="key" class="card"><view class="row-head"><view class="card-title">{{item.name||item.key}}</view><view class="{{item.tone}}">{{item.change}}</view></view><view class="metric-value">{{item.value}} <text class="muted">{{item.unit}}</text></view><view class="footnote">{{item.source}} · {{item.time}}</view><view class="muted">{{item.quote_note||item.error||''}}</view></view>
+    <view class="section-title">指数监测</view><view wx:for="{{indices}}" wx:key="id" class="card"><view class="row-head"><view class="card-title">{{item.name}}</view><view class="{{item.tone}}">{{item.change}}</view></view><view class="metric-value">{{item.value}}</view><view class="footnote">{{item.statusText}} · {{item.time}}</view></view><view wx:if="{{!assets.length&&!indices.length&&!loading}}" class="empty">云端行情尚未返回</view>
+  </block>
+
+  <block wx:elif="{{view==='research'}}">
+    <view wx:if="{{report}}" class="card"><view class="toolbar"><button bindtap="closeReport">‹ 返回列表</button></view><view class="title">{{report.title}}</view><view class="footnote">{{report.time}}</view><view class="prose">{{report.summary}}</view>
+      <view wx:for="{{report.sentiment}}" wx:key="title" class="metric"><view>{{item.title}}</view><view class="footnote">{{item.detail}}</view></view>
+      <view class="toolbar"><button class="primary" bindtap="pdf">打开完整 PDF</button><button bindtap="exportPdf">生成 PDF</button></view>
+      <view class="section-title">本期数据来源</view><view wx:for="{{report.sources}}" wx:key="name" class="footnote">{{item.name}} · {{item.status}} · {{item.as_of}}<view>{{item.note}}</view></view>
+    </view>
+    <block wx:else><view class="section-title">早报／晚报</view><view wx:for="{{reports}}" wx:key="id" class="card" data-id="{{item.id}}" bindtap="openReport"><view class="card-title">{{item.label}}</view><view class="footnote">{{item.time}}</view><view class="muted">{{item.status==='ready'?'已就绪':item.status==='partial'?'部分数据缺失':item.status==='failed'?'生成失败':'生成中'}}</view></view><view wx:if="{{!reports.length&&!loading}}" class="empty">暂无报告</view>
+      <view class="section-title">工作台白名单</view><view wx:for="{{whitelist}}" wx:key="symbol" class="card"><view class="card-title">{{item.name||item.symbol}}</view><view class="muted">{{item.market}} · {{item.symbol}}</view><view class="prose">{{item.analysis||item.reason||''}}</view></view>
+    </block>
+  </block>
+
+  <block wx:elif="{{view==='settings'}}"><view class="section-title">账号与同步</view><view class="card"><view class="card-title">{{session.display_name}}</view><view>{{session.workspace_name}}</view><view class="divider"/><view class="prose">网页、桌面和小程序使用同一份云端记录。修改在云端保存后，其他端刷新即可看到。</view><view class="footnote">STock {{version}}</view></view>
+    <view class="toolbar"><button wx:if="{{!session.is_admin}}" bindtap="changePassword">修改密码</button><button class="danger" bindtap="logout">退出登录</button></view>
+    <view class="section-title">旧版手机记录</view><view class="card"><view class="muted">原手机本地资料仍保留，未自动覆盖云端持仓。</view><button bindtap="legacyBackup">导出旧版本地备份</button></view>
+  </block>
+</view>

@@ -25,8 +25,8 @@ function setup(){
   const context=vm.createContext({URL,URLSearchParams,Date,Intl,console,state:{currentView:'overview'},el:(...args)=>new Element(...args),uiIcon:()=>new Element('svg'),
     document:{activeElement:null,querySelector(selector){const id=selector.match(/data-index="([^"]+)"/)?.[1];return [...nodes.values()].flatMap(walk).find(n=>n.dataset.index===id)?.querySelector('.index-chart');},getElementById(id){if(!nodes.has(id))nodes.set(id,new Element('div'));return nodes.get(id);}}});
   const run=code=>vm.runInContext(code,context);
-  const app=fs.readFileSync(path.join(ui,'app.js'),'utf8');
-  run(app.slice(app.indexOf('function minuteChartButton('),app.indexOf('function assetMetric(')));
+  const assets=fs.readFileSync(path.join(ui,'assets_view.js'),'utf8');
+  run(assets.slice(assets.indexOf('function minuteChartButton('),assets.indexOf('function assetMetric(')));
   run(fs.readFileSync(path.join(ui,'indices.js'),'utf8'));
   run('initIndexMonitor=()=>{};updateIndexScroll=()=>{};');
   return {run,context,nodes};
@@ -296,8 +296,8 @@ test('STAR50 accepts only its exact Tencent index source',()=>{
 });
 
 test('futures chart values keep point units without borrowing INDEX identity',()=>{
-  const {run}=setup(),app=fs.readFileSync(path.join(ui,'app.js'),'utf8');
-  run(app.slice(app.indexOf('function formatPortfolioChartValue('),app.indexOf('function formatChartVolume(')));
+  const {run}=setup(),chart=fs.readFileSync(path.join(ui,'portfolio_chart.js'),'utf8');
+  run(chart.slice(chart.indexOf('function formatPortfolioChartValue('),chart.indexOf('function formatChartVolume(')));
   assert.equal(run('formatPortfolioChartValue(25500.25,{instrument_type:"FUTURE",unit:"points",currency:"USD"})'),'25,500.25 点');
   assert.equal(run('formatPortfolioChartValue(25500.25,{instrument_type:"FUTURE",unit:"points"},false)'),'25,500.25');
 });

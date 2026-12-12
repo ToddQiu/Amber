@@ -4,8 +4,10 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import sys
 import tarfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "legacy" / "scripts"))
 from build_github_pages import ROOT, build
 
 

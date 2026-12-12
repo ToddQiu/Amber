@@ -121,21 +121,34 @@ class NewsTranslator:
         self._state = "waiting"
         self._error = None
         self.enabled = enabled
+        self._consumers: set[str] = set()
         if not enabled:
             self._state = "disabled"
         self._sequence = 0
 
     def start(self):
-        if self.enabled and (self._thread is None or not self._thread.is_alive()):
+        if (self.enabled or self._consumers) and (self._thread is None or not self._thread.is_alive()):
             self._thread = threading.Thread(target=self._run, name="news-chinese", daemon=True)
             self._thread.start()
+
+    def set_consumer_enabled(self, consumer_key: str, enabled: bool) -> None:
+        with self._lock:
+            if enabled:
+                self._consumers.add(consumer_key)
+                if self._state == "disabled":
+                    self._state = "waiting"
+            else:
+                self._consumers.discard(consumer_key)
+                if not self.enabled and not self._consumers:
+                    self._state = "disabled"
+        self.start()
 
     def set_enabled(self, enabled):
         with self._lock:
             if self.enabled == enabled:
                 return
             self.enabled = enabled
-            self._state = "waiting" if enabled else "disabled"
+            self._state = "waiting" if (enabled or self._consumers) else "disabled"
         self.start()
 
     def shutdown(self):
@@ -150,10 +163,10 @@ class NewsTranslator:
                     "pending": len(self._pending), "cached": len(self._cache),
                     "engine": "本机英译中 · 机器翻译", "original_preserved": True}
 
-    def lookup(self, text: str, *, priority=0, market=""):
+    def lookup(self, text: str, *, priority=0, market="", force: bool = False):
         if not needs_translation(text):
             return text, "original"
-        if not self.enabled:
+        if not self.enabled and not force:
             return None, "disabled"
         if len(text) > 1600:
             return None, "too_long"
@@ -177,7 +190,7 @@ class NewsTranslator:
                     return None, "waiting"
         return None, "pending"
 
-    def decorate(self, value):
+    def decorate(self, value, *, force: bool = False):
         result = copy.deepcopy(value)
 
         def visit(item):
@@ -191,7 +204,7 @@ class NewsTranslator:
                 for field in ("title", "summary", "news_summary", "evidence_title", "text"):
                     text = item.get(field)
                     if isinstance(text, str) and text:
-                        translated, status = self.lookup(text, priority=0 if field == "title" else 10, market=item.get("market", ""))
+                        translated, status = self.lookup(text, priority=0 if field == "title" else 10, market=item.get("market", ""), force=force)
                         item[field + "_zh"] = translated
                         item[field + "_translation_status"] = status
                         if field == "title":
@@ -276,7 +289,7 @@ class NewsTranslator:
     def _run(self):
         retry_at = 0
         while not self._stop.is_set():
-            if not self.enabled:
+            if not self.enabled and not self._consumers:
                 self._state = "disabled"
                 self._close_worker()
                 self._stop.wait(0.5)

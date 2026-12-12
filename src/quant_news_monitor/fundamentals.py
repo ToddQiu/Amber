@@ -95,10 +95,7 @@ class FundamentalMonitor:
             self._rows[value["symbol"]] = {**value, "collected_at": row["observed_at"], "input_version_id": row["id"], "cached": True}
             age = (utc_now() - parse_datetime(row["observed_at"])).total_seconds()
             self._due[value["symbol"]] = time.monotonic() + max(0, REFRESH_SECONDS - age)
-        with ledger.session() as db:
-            schedules = db.execute("SELECT payload FROM input_versions WHERE kind='fundamental_schedule' "
-                                   "AND id IN (SELECT MAX(id) FROM input_versions WHERE kind='fundamental_schedule' GROUP BY identity)").fetchall()
-        states = [json.loads(row["payload"]) for row in schedules]
+        states = ledger.latest_payloads("fundamental_schedule")
         explicit_catalog_state = any(state["symbol"] == "__catalog__" for state in states)
         for state in states:
             symbol = state["symbol"]
@@ -147,6 +144,31 @@ class FundamentalMonitor:
                 return False
         self._wake.set()
         return True
+
+    def runtime_status(self):
+        """Return fundamental monitor runtime counts without cloning every item payload."""
+        targets = self.targets()
+        with self._lock:
+            counts = {status: 0 for status in ("available", "stale", "unsupported", "waiting", "error")}
+            for symbol in targets:
+                status = (self._rows.get(symbol) or {}).get("status", "waiting")
+                if status in counts:
+                    counts[status] += 1
+            return {
+                "enabled": bool(self.config.read().get("fundamentals_enabled", False)),
+                "refresh_in_progress": self.refreshing,
+                "last_checked_at": self.last_checked_at,
+                "error": self.error,
+                "interval_seconds": REFRESH_SECONDS,
+                "coverage": {"total": len(targets), **counts},
+                "max_workers": MAX_WORKERS,
+                "batch_size": BATCH_SIZE,
+                "due_count": len(self._due_targets()),
+                "retry_after_seconds": max(0, math.ceil(self._not_before - time.monotonic())),
+                "catalog_error": self._catalog_error,
+                "catalog_retry_after_seconds": max(0, math.ceil(self._catalog_not_before - time.monotonic())),
+                "scope": "美股公司与 AI 产业上市公司；非上市机构、基金及 A/H/K 财报暂未覆盖",
+            }
 
     def snapshot(self):
         targets = self.targets()

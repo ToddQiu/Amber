@@ -260,6 +260,11 @@ class EarningsCalendar:
 
     def query(self, *, search="", days="30", scope="liquid", sort="date", include_unknown=False,
               offset=0, limit=100, today=None):
+        return self.query_with_config(self.config_store, search=search, days=days, scope=scope, sort=sort,
+                                      include_unknown=include_unknown, offset=offset, limit=limit, today=today)
+
+    def query_with_config(self, config_store, *, search="", days="30", scope="liquid", sort="date", include_unknown=False,
+                          offset=0, limit=100, today=None):
         if str(days) not in {"7", "30", "90", "all"} or scope not in {"liquid", "all", "watchlist", "portfolio"} or sort not in {"date", "dollar", "name"}:
             raise ValueError("财报日历筛选无效")
         offset, limit = int(offset), int(limit)
@@ -268,7 +273,7 @@ class EarningsCalendar:
         today = today or utc_now().astimezone(NY).date()
         with self._lock:
             items = copy.deepcopy(self._cache["items"])
-        raw = self.config_store.read()
+        raw = config_store.read()
         watch = {symbol_key(item["symbol"]) for item in raw.get("watchlist", []) if item.get("market") == "US"}
         from .portfolio_book import all_positions
         held = {symbol_key(item["symbol"]) for item in all_positions(raw) if item.get("market") == "US"}
@@ -315,8 +320,11 @@ class EarningsCalendar:
                 "method": "热门核心公司、持仓/股票池，以及最新价格×最新成交量或30日均量至少1亿美元的公司；日期为公开来源预计，非公司确认。"}
 
     def annotations(self, *, today=None):
+        return self.annotations_with_config(self.config_store, today=today)
+
+    def annotations_with_config(self, config_store, *, today=None):
         # Full coverage, independent of the calendar page's filters and pagination.
-        result = self.query(days="all", scope="all", include_unknown=True, limit=10000, today=today)
+        result = self.query_with_config(config_store, days="all", scope="all", include_unknown=True, limit=10000, today=today)
         fields = ("market", "symbol", "earnings_date", "session", "date_status")
         items = [{**{key: item.get(key) for key in fields},
                   "sources": [{"name": source.get("name"), "date": source.get("date")} for source in item.get("sources", [])]}

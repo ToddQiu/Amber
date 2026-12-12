@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PAGE_FILES = ('index.html', 'styles.css', 'app.js', 'core.mjs')
 SOURCE_EXTENSIONS = {'.py', '.json', '.html', '.css', '.js', '.svg'}
 SECRET_PATTERNS = (
@@ -27,7 +27,7 @@ def scan_text(text: str, label: str) -> None:
 def publication_files() -> dict[str, bytes]:
     files = {}
     for name in PAGE_FILES:
-        files['docs/' + name] = (ROOT / 'pages' / name).read_bytes()
+        files['docs/' + name] = (ROOT / 'legacy/pages' / name).read_bytes()
     ui = ROOT / 'src/quant_news_monitor/ui'
     for name in ('logo.svg', 'icons.svg'):
         files['docs/' + name] = (ui / name).read_bytes()
@@ -38,15 +38,15 @@ def publication_files() -> dict[str, bytes]:
     files['docs/company-data.json'] = catalog_path.read_bytes()
     files['docs/.nojekyll'] = b''
     files['.nojekyll'] = b''
-    files['README.md'] = (ROOT / 'pages/README.md').read_bytes()
+    files['README.md'] = (ROOT / 'legacy/pages/README.md').read_bytes()
     files['.gitignore'] = b'config.json\n.env*\ndata/\noutput/\noutputs/\n.venv/\n__pycache__/\n*.py[cod]\n*.db*\n*.log\nnode_modules/\ndeploy/secrets/\n.hosted-runtime/\nSTock-research-notes*.json\n'
     for path in (ROOT / 'src').rglob('*'):
         if path.is_file() and path.suffix in SOURCE_EXTENSIONS and '__pycache__' not in path.parts:
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for name in ('app.py', 'monitor.py', 'pyproject.toml'):
         files[name] = (ROOT / name).read_bytes()
-    for name in (*('pages/' + name for name in (*PAGE_FILES, 'README.md')),
-                 'scripts/build_github_pages.py', 'tests/test_pages_core.mjs',
+    for name in (*('legacy/pages/' + name for name in (*PAGE_FILES, 'README.md')),
+                 'legacy/scripts/build_github_pages.py', 'legacy/tests/test_pages_core.mjs',
                  '.dockerignore', 'deploy/Dockerfile', 'deploy/compose.yaml', 'deploy/Caddyfile',
                  'deploy/README.md', 'deploy/VERIFICATION.md',
                  'deploy/manage.py', 'deploy/install-docker.sh', 'deploy/Launch-STock.ps1',

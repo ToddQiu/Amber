@@ -25,6 +25,13 @@ class FakeResponse:
 
 
 class PortfolioChartTests(unittest.TestCase):
+    def setUp(self):
+        import quant_news_monitor.portfolio_chart as portfolio_chart
+        portfolio_chart._PROVIDER_RETRY_UNTIL.clear()
+
+    def tearDown(self):
+        import quant_news_monitor.portfolio_chart as portfolio_chart
+        portfolio_chart._PROVIDER_RETRY_UNTIL.clear()
     def test_daily_provider_quote_clock_is_separate_from_candle_opening(self):
         from datetime import datetime, timezone
         payload = self.minute_payload()
@@ -83,20 +90,20 @@ class PortfolioChartTests(unittest.TestCase):
                 payload = self.minute_payload(definition["symbol"])
                 payload["chart"]["result"][0]["meta"].update(instrumentType="INDEX", dataGranularity=interval)
                 kospi_minute = definition["id"] == "kospi" and mode == "intraday"
-                star_minute = definition["id"] == "star50" and mode == "intraday"
+                eastmoney_code = {"star50": "000688", "shanghai": "000001"}.get(definition["id"]) if mode == "intraday" else None
                 if kospi_minute:
                     payload = {"code": "KOSPI", "periodType": "day", "priceInfos": [
                         {"localDateTime": "20261029090000", "openPrice": 100, "highPrice": 103,
                          "lowPrice": 99, "currentPrice": 102, "accumulatedTradingVolume": 100}]}
-                if star_minute:
-                    payload = {"rc": 0, "data": {"code": "000688", "market": 1,
+                if eastmoney_code:
+                    payload = {"rc": 0, "data": {"code": eastmoney_code, "market": 1,
                                "klines": ["2026-11-09 10:30,100,102,103,99,100"]}}
                 with self.subTest(symbol=definition["symbol"], mode=mode), patch(
                         "quant_news_monitor.portfolio_chart._request_json", return_value=payload) as request:
                     result = fetch_portfolio_chart(definition["market"], definition["symbol"], mode=mode)
                     self.assertEqual(result["symbol"], definition["symbol"])
                     self.assertEqual(result["interval"], interval)
-                    self.assertIn("/index/KOSPI?periodType=day" if kospi_minute else "secid=1.000688" if star_minute else "includePrePost=false", request.call_args.args[0])
+                    self.assertIn("/index/KOSPI?periodType=day" if kospi_minute else f"secid=1.{eastmoney_code}" if eastmoney_code else "includePrePost=false", request.call_args.args[0])
                     self.assertGreater(len(result["candles"]), 0)
         for wrong in ("ETF", "EQUITY", None):
             payload = self.minute_payload("000688.SS")

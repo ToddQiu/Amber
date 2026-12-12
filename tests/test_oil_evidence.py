@@ -23,7 +23,6 @@ class OilEvidenceTests(unittest.TestCase):
             ("EIA reports crude oil inventories fell by 3 million barrels", "US crude oil stocks decreased in the latest weekly EIA report.", 1),
             ("US crude oil stocks fell by 3 million barrels", "EIA released its weekly petroleum report.", 1),
             ("US crude oil stocks rose by 3 million barrels", "EIA released its weekly petroleum report.", -1),
-            ("Oil prices rise but crude inventories rise", "EIA reports a weekly crude oil stock build.", -1),
             # A price rally does not turn an asserted physical stock build bullish.
             ("Oil prices rise but crude inventories rise", "EIA reports a weekly crude oil stock build.", -1),
             ("Crude oil inventories rise by 3 million barrels", "EIA reports a weekly crude oil stock build.", -1),

@@ -6,7 +6,7 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 
-from scripts.sync_mini_research import collect, render
+from legacy.scripts.sync_mini_research import collect, render
 
 
 class PublicResearchExportTests(unittest.TestCase):

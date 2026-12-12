@@ -11,7 +11,7 @@ test('mini merges financial tabs, links calendar selection and keeps original de
   page.pickerChange(event({key:'daysIndex'},'3'));
   page.open(event({index:0}));assert.equal(page.data.financialSymbol,page.data.rows[0].symbol);
   page.openEarning();assert.match(calls.at(-1)[1].url,/kind=earning/);
-  const ref=require('../miniprogram/static/research_reference'),known=ref.fundamentals[0];
+  const ref=require('../legacy/miniprogram/static/research_reference'),known=ref.fundamentals[0];
   const index=page.data.financialSymbols.indexOf(known.symbol);page.financialChange(event({},String(index)));
   assert.equal(page.data.financial.available,true);assert.equal(page.data.financial.symbol,known.symbol);
   page.openFinancial();assert.match(calls.at(-1)[1].url,/kind=fundamental/);

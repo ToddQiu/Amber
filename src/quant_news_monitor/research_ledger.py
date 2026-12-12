@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import sqlite3
 import uuid
@@ -42,7 +43,28 @@ CREATE TABLE IF NOT EXISTS forecast_entries (
 CREATE TABLE IF NOT EXISTS forecast_outcomes (
  forecast_id TEXT PRIMARY KEY REFERENCES forecasts(id), recorded_at TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS rolling_cache (
+ kind TEXT NOT NULL, identity TEXT NOT NULL, version INTEGER NOT NULL,
+ observed_at TEXT NOT NULL, published_at TEXT, payload TEXT NOT NULL,
+ sha256 TEXT NOT NULL, first_received_at TEXT NOT NULL,
+ PRIMARY KEY(kind, identity)
+);
+CREATE INDEX IF NOT EXISTS rolling_cache_kind ON rolling_cache(kind, observed_at DESC);
 """
+ROLLING_CACHE_BASE_KINDS = frozenset({
+    "portfolio_research",
+    "portfolio_company_status",
+    "portfolio_performance",
+    "portfolio_analysis_inputs",
+    "trump_public_schedule",
+    "fundamental_schedule",
+})
+
+
+def is_rolling_cache_kind(kind: str) -> bool:
+    return str(kind or "").split(":", 1)[0] in ROLLING_CACHE_BASE_KINDS
+
+
 HORIZONS = {"15m": 900, "1h": 3600, "24h": 86400}
 QUOTE_MAX_AGE = 120
 ENTRY_GRACE = 120
@@ -134,6 +156,38 @@ class ResearchLedger:
         observed = iso_utc(now or utc_now())
         encoded = canonical(payload)
         checksum = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        if is_rolling_cache_kind(kind):
+            with self.session() as db:
+                db.execute("BEGIN IMMEDIATE")
+                existing = db.execute("SELECT * FROM rolling_cache WHERE kind=? AND identity=?", (kind, identity)).fetchone()
+                if existing is not None:
+                    cur = dict(existing)
+                else:
+                    legacy = db.execute(
+                        "SELECT v.version, v.observed_at, v.published_at, v.payload, v.sha256, "
+                        "(SELECT MIN(p.observed_at) FROM input_versions p WHERE p.kind=v.kind AND p.identity=v.identity) AS first_received_at "
+                        "FROM input_versions v WHERE v.kind=? AND v.identity=? ORDER BY v.id DESC LIMIT 1",
+                        (kind, identity),
+                    ).fetchone()
+                    cur = dict(legacy) if legacy is not None else None
+                if expected_version is not None and (cur["version"] if cur else 0) != expected_version:
+                    raise ValueError("研究已被更新，请重新打开最新版本后保存")
+                if cur and cur["sha256"] == checksum:
+                    return {"id": 0, "kind": kind, "identity": identity, "version": cur["version"],
+                            "observed_at": cur["observed_at"], "published_at": cur.get("published_at"),
+                            "payload": cur.get("payload", encoded), "sha256": checksum}
+                version = cur["version"] + 1 if cur else 1
+                first_received = cur["first_received_at"] if cur else observed
+                db.execute(
+                    "INSERT INTO rolling_cache(kind,identity,version,observed_at,published_at,payload,sha256,first_received_at) "
+                    "VALUES(?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(kind,identity) DO UPDATE SET "
+                    "version=excluded.version, observed_at=excluded.observed_at, "
+                    "published_at=excluded.published_at, payload=excluded.payload, sha256=excluded.sha256",
+                    (kind, identity, version, observed, published_at, encoded, checksum, first_received),
+                )
+                return {"id": 0, "kind": kind, "identity": identity, "version": version,
+                        "observed_at": observed, "published_at": published_at, "payload": encoded, "sha256": checksum}
         with self.session() as db:
             db.execute("BEGIN IMMEDIATE")
             latest = db.execute("SELECT * FROM input_versions WHERE kind=? AND identity=? ORDER BY id DESC LIMIT 1", (kind, identity)).fetchone()
@@ -265,11 +319,173 @@ class ResearchLedger:
         return {**self._forecast_row(row), "inputs": json.loads(row["inputs"]), "input_observed_at": row["observed_at"]}
 
     def inputs(self, kind: str = "all", limit: int = 50, offset: int = 0) -> dict:
+        if kind != "all" and is_rolling_cache_kind(kind):
+            with self.session() as db:
+                total = db.execute("SELECT COUNT(*) FROM rolling_cache WHERE kind=?", (kind,)).fetchone()[0]
+                if total > 0:
+                    rows = db.execute(
+                        "SELECT 0 AS id, kind, identity, version, observed_at, published_at, payload, sha256, first_received_at, 0 AS analysis_count "
+                        "FROM rolling_cache WHERE kind=? ORDER BY observed_at DESC LIMIT ? OFFSET ?",
+                        (kind, max(1, min(limit, 200)), max(0, offset)),
+                    ).fetchall()
+                    return {"items": [{**dict(r), "payload": json.loads(r["payload"])} for r in rows], "total": total}
         where, args = (" WHERE v.kind=?", [kind]) if kind != "all" else ("", [])
         with self.session() as db:
             total = db.execute("SELECT COUNT(*) FROM input_versions v"+where, args).fetchone()[0]
             rows = db.execute("SELECT v.*, (SELECT MIN(observed_at) FROM input_versions p WHERE p.kind=v.kind AND p.identity=v.identity) AS first_received_at, (SELECT COUNT(*) FROM analysis_records a WHERE a.input_id=v.id) AS analysis_count FROM input_versions v"+where+" ORDER BY v.id DESC LIMIT ? OFFSET ?", (*args,max(1,min(limit,200)),max(0,offset))).fetchall()
         return {"items": [{**dict(r), "payload": json.loads(r["payload"])} for r in rows], "total": total}
+
+    def latest_payloads(self, kind: str) -> list[dict]:
+        """Return the latest parsed payload per identity for rolling or immutable kinds."""
+        with self.session() as db:
+            rows = []
+            seen: set[str] = set()
+            if is_rolling_cache_kind(kind):
+                for row in db.execute("SELECT identity, payload FROM rolling_cache WHERE kind=?", (kind,)).fetchall():
+                    seen.add(row["identity"])
+                    rows.append(json.loads(row["payload"]))
+            legacy = db.execute(
+                "SELECT identity, payload FROM input_versions WHERE kind=? "
+                "AND id IN (SELECT MAX(id) FROM input_versions WHERE kind=? GROUP BY identity)",
+                (kind, kind),
+            ).fetchall()
+            for row in legacy:
+                if row["identity"] not in seen:
+                    rows.append(json.loads(row["payload"]))
+            return rows
+
+    def compact_rolling_cache(self) -> dict:
+        """Crash-safe copy-compact: rebuild DB into a sibling file without bloated rolling cache history."""
+        if not self.path.is_file():
+            raise FileNotFoundError(self.path)
+        orig_stat = self.path.stat()
+        before_bytes = orig_stat.st_size
+        compact_path = self.path.with_name(self.path.name + ".compact")
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            candidate = Path(str(compact_path) + suffix)
+            candidate.unlink(missing_ok=True)
+
+        bases = tuple(sorted(ROLLING_CACHE_BASE_KINDS))
+        placeholders = ",".join("?" for _ in bases)
+        base_cond = f"(CASE WHEN instr(kind, ':') > 0 THEN substr(kind, 1, instr(kind, ':') - 1) ELSE kind END) IN ({placeholders})"
+        keep_cond = (
+            f"NOT ({base_cond}) "
+            "OR id IN (SELECT input_id FROM analysis_records) "
+            "OR id IN (SELECT input_id FROM forecasts)"
+        )
+
+        migrated = 0
+        src: sqlite3.Connection | None = None
+        dst: sqlite3.Connection | None = None
+        try:
+            ResearchLedger(compact_path)
+            src = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+            src.row_factory = sqlite3.Row
+            dst = sqlite3.connect(compact_path, timeout=30)
+            dst.execute("PRAGMA foreign_keys=ON")
+
+            src_total_inputs = src.execute("SELECT COUNT(*) FROM input_versions").fetchone()[0]
+            kept_expected = 0
+            with dst:
+                cursor = src.execute(
+                    f"SELECT id,kind,identity,version,observed_at,published_at,payload,sha256 "
+                    f"FROM input_versions WHERE {keep_cond} ORDER BY id",
+                    bases,
+                )
+                while batch := cursor.fetchmany(500):
+                    kept_expected += len(batch)
+                    dst.executemany(
+                        "INSERT INTO input_versions(id,kind,identity,version,observed_at,published_at,payload,sha256) "
+                        "VALUES(?,?,?,?,?,?,?,?)",
+                        [tuple(row) for row in batch],
+                    )
+
+                has_src_cache = src.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rolling_cache'"
+                ).fetchone() is not None
+                if has_src_cache:
+                    cache_cur = src.execute(
+                        "SELECT kind,identity,version,observed_at,published_at,payload,sha256,first_received_at FROM rolling_cache"
+                    )
+                    while batch := cache_cur.fetchmany(500):
+                        dst.executemany(
+                            "INSERT OR IGNORE INTO rolling_cache(kind,identity,version,observed_at,published_at,payload,sha256,first_received_at) "
+                            "VALUES(?,?,?,?,?,?,?,?)",
+                            [tuple(row) for row in batch],
+                        )
+
+                groups = src.execute(
+                    f"SELECT kind, identity, MAX(id) AS max_id, MIN(id) AS min_id FROM input_versions WHERE {base_cond} GROUP BY kind, identity",
+                    bases,
+                ).fetchall()
+                for grp in groups:
+                    latest = src.execute(
+                        "SELECT version, observed_at, published_at, payload, sha256 FROM input_versions WHERE id=?",
+                        (grp["max_id"],),
+                    ).fetchone()
+                    first_row = src.execute("SELECT observed_at FROM input_versions WHERE id=?", (grp["min_id"],)).fetchone()
+                    if latest and first_row:
+                        cur = dst.execute(
+                            "INSERT OR IGNORE INTO rolling_cache(kind,identity,version,observed_at,published_at,payload,sha256,first_received_at) "
+                            "VALUES(?,?,?,?,?,?,?,?)",
+                            (grp["kind"], grp["identity"], latest["version"], latest["observed_at"],
+                             latest["published_at"], latest["payload"], latest["sha256"], first_row["observed_at"]),
+                        )
+                        migrated += cur.rowcount
+
+                expected_counts = {}
+                for table, cols in (
+                    ("analysis_records", "id,input_id,target,started_at,completed_at,engine,metadata,output,dedupe_key"),
+                    ("forecasts", "id,asset,horizon,input_id,created_at,due_at,cohort,payload"),
+                    ("forecast_entries", "forecast_id,observed_at,payload"),
+                    ("forecast_outcomes", "forecast_id,recorded_at,status,payload"),
+                ):
+                    t_cur = src.execute(f"SELECT {cols} FROM {table}")
+                    count = 0
+                    qmarks = ",".join("?" for _ in cols.split(","))
+                    while batch := t_cur.fetchmany(500):
+                        count += len(batch)
+                        dst.executemany(f"INSERT INTO {table}({cols}) VALUES({qmarks})", [tuple(row) for row in batch])
+                    expected_counts[table] = count
+
+            integrity = dst.execute("PRAGMA integrity_check").fetchone()[0]
+            fk_errors = dst.execute("PRAGMA foreign_key_check").fetchall()
+            if integrity != "ok" or fk_errors:
+                raise RuntimeError(f"Compacted database verification failed: integrity={integrity}, fk={fk_errors}")
+            if dst.execute("SELECT COUNT(*) FROM input_versions").fetchone()[0] != kept_expected:
+                raise RuntimeError("Compacted input_versions row count mismatch")
+            for table, expected in expected_counts.items():
+                if dst.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] != expected:
+                    raise RuntimeError(f"Compacted {table} row count mismatch")
+
+            src.close()
+            src = None
+            dst.close()
+            dst = None
+
+            os.chmod(compact_path, orig_stat.st_mode & 0o777)
+            if hasattr(os, "chown"):
+                try:
+                    os.chown(compact_path, orig_stat.st_uid, orig_stat.st_gid)
+                except PermissionError:
+                    pass
+            os.replace(compact_path, self.path)
+            after_bytes = self.path.stat().st_size
+            return {
+                "migrated": migrated,
+                "deleted_rows": max(0, src_total_inputs - kept_expected),
+                "kept_input_rows": kept_expected,
+                "before_bytes": before_bytes,
+                "after_bytes": after_bytes,
+                "integrity_ok": True,
+            }
+        except Exception:
+            if src is not None:
+                src.close()
+            if dst is not None:
+                dst.close()
+            compact_path.unlink(missing_ok=True)
+            raise
 
     def input_detail(self, identifier: int) -> dict:
         with self.session() as db:

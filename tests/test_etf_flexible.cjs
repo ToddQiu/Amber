@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const {fixture,loadPage}=require('./mini_harness.cjs');
-const etf=require('../miniprogram/services/etf');
+const etf=require('../legacy/miniprogram/services/etf');
 function market(symbol='QQQ',count=65){return {meta:{symbol,instrumentType:'ETF'},timestamp:Array.from({length:count},(_,i)=>1700000000+i*86400),indicators:{adjclose:[{adjclose:Array.from({length:count},(_,i)=>100+i)}]}};}
 
 test('editable ETF selection normalizes, deduplicates, bounds and rejects malformed codes',()=>{
@@ -25,7 +25,7 @@ test('custom ETF overlap uses selected symbols, not the former four-fund list',(
   assert.equal(rows.length,1);assert.equal(rows[0].weights.SOXX,20);assert.deepEqual(etf.etfOverlap(fund(20),fund(10)),{weight:10,count:1});
 });
 test('mini ETF refresh reads only the selected public ticker and keeps private data local',async()=>{
-  const {requests}=fixture(),w=require('../miniprogram/services/workspace');
+  const {requests}=fixture(),w=require('../legacy/miniprogram/services/workspace');
   w.change(value=>{value.principal=12345;});const before=w.read();
   const page=loadPage('research');page.visible=true;page.setData({tab:'etf',fundSymbols:['QQQ']});
   const pending=page.refresh();assert.equal(requests.length,1);
@@ -35,7 +35,7 @@ test('mini ETF refresh reads only the selected public ticker and keeps private d
   assert.deepEqual(w.read(),before);page.onUnload();
 });
 test('mini accepts custom import and remembers editable comparison without losing saved holdings',()=>{
-  fixture();const w=require('../miniprogram/services/workspace'),files=require('../miniprogram/services/files');
+  fixture();const w=require('../legacy/miniprogram/services/workspace'),files=require('../legacy/miniprogram/services/files');
   const fund=files.parseHoldings('公司,代码,权重\nTest,AAA,12','QQQ','2026-10-15');
   w.change(data=>{data.funds.QQQ=fund;});
   const page=loadPage('research');page.setData({tab:'etf',etfDraft:'QQQ, SOXX'});page.etfApply();

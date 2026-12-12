@@ -61,13 +61,16 @@ test('PDF viewer stays isolated and hidden in QA, and limits follow-up navigatio
   await assert.rejects(openReportPdf({BrowserWindow:Window,appUrl:base,url:'https://example.com/report.pdf'}),/Untrusted/);
 });
 
-test('preload exposes fixed window actions, not the Electron IPC transport', async () => {
-  const calls=[],listeners=new Map();let bridge;
+test('preload exposes fixed window and updater actions, not the Electron IPC transport', async () => {
+  const calls=[],listeners=new Map();const bridges={};
   const ipcRenderer={invoke:async(...args)=>{calls.push(args);return {maximized:false,focused:true};},on:(channel,fn)=>listeners.set(channel,fn),removeListener:(channel,fn)=>{if(listeners.get(channel)===fn)listeners.delete(channel);}};
   vm.runInNewContext(fs.readFileSync(path.join(root,'desktop/preload.cjs'),'utf8'),{
-    require:name=>{assert.equal(name,'electron');return {ipcRenderer,contextBridge:{exposeInMainWorld:(name,value)=>{assert.equal(name,'stockWindow');bridge=value;}}};},
+    require:name=>{assert.equal(name,'electron');return {ipcRenderer,contextBridge:{exposeInMainWorld:(name,value)=>{bridges[name]=value;}}};},
   });
+  const bridge=bridges.stockWindow;
   assert.deepEqual(Object.keys(bridge).sort(),['close','getState','minimize','onStateChanged','reconnect','toggleMaximize'].sort());
+  assert.deepEqual(Object.keys(bridges.stockDesktop).sort(),['checkUpdate','downloadUpdate','getVersion','installUpdate','version'].sort());
+  assert.equal(bridges.stockDesktop.version,'1.2.0');
   await bridge.minimize();await bridge.toggleMaximize();await bridge.getState();await bridge.close();
   assert.deepEqual(calls.map(row=>row[1]),['minimize','toggle-maximize','state','close']);
   assert.ok(calls.every(row=>row[0]==='stock:window-action'));
@@ -123,6 +126,7 @@ test('packaged startup uses cloud without a local backend and retries before sho
     './portable-backend.cjs': {startBackend:async () => {throw Error('local backend must never start');}},
     './window-policy.cjs': require('../desktop/window-policy.cjs'),
     './report-window.cjs': {openReportPdf},
+    [path.join(root,'desktop','updater.cjs')]: require('../desktop/updater.cjs'),
   };
   vm.runInNewContext(fs.readFileSync(path.join(root,'desktop/main.cjs'),'utf8'), {
     require:name => modules[name] || require(name), __dirname:path.join(root,'desktop'),

@@ -78,7 +78,7 @@ class OverviewDensityTests(unittest.TestCase):
 
     def test_controls_and_existing_modules_still_exist(self):
         for identifier in ["overview-compass", "overview-freshness", "sentiment-sort",
-                           "threshold-label", "runtime-strip", "detail-dialog",
+                           "threshold-label", "header-clock", "detail-dialog",
                            "research-backtest-panel", "backtest-tutorial-panel"]:
             self.assertIn(identifier, self.document.nodes)
 
@@ -91,20 +91,17 @@ class OverviewDensityTests(unittest.TestCase):
 
     def test_runtime_status_sits_above_compass_without_explanatory_copy(self):
         nodes = self.document.nodes
-        self.assertEqual(nodes["runtime-strip"][1], nodes["overview-compass"][1])
-        self.assertIn("overview-navigation", nodes["runtime-strip"][1][-1][1]["class"].split())
-        self.assertLess(list(nodes).index("runtime-strip"), list(nodes).index("overview-compass"))
+        self.assertIn("overview-navigation", nodes["overview-compass"][1][-1][1]["class"].split())
         self.assertNotIn("runtime-copy", nodes)
-        self.assertEqual(nodes["runtime-title"][1][-1][1]["role"], "status")
-        self.assertIn("local-clock", nodes)
+        self.assertEqual(nodes["indices-caption"][0]["role"], "status")
+        self.assertIn("header-clock", nodes)
 
     def test_connection_status_is_inside_header_not_above_main_content(self):
-        attrs, parents = self.document.nodes["connection-strip"]
-        self.assertEqual(attrs["role"], "status")
+        attrs, parents = self.document.nodes["sidebar-status-dot"]
+        self.assertEqual(attrs["role"], "button")
         self.assertTrue(any(tag == "header" and "topbar" in attr.get("class", "").split()
                             for tag, attr in parents))
         self.assertFalse(any(tag == "main" for tag, _ in parents))
-        self.assertIn("connection-retry", self.document.nodes)
 
     def test_desktop_extra_height_goes_to_feeds_not_header_workspace(self):
         css = (Path(__file__).parents[1] / "src/quant_news_monitor/ui/workbench.css").read_text(encoding="utf-8")

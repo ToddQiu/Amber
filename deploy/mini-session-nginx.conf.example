@@ -1,0 +1,15 @@
+# Merge at Nginx http scope, alongside the existing stock_login zone.
+# GET identity checks are not rate-limited as login attempts.
+map $request_method $stock_mini_login_key {
+    default "";
+    POST $binary_remote_addr;
+}
+limit_req_zone $stock_mini_login_key zone=stock_mini_login:1m rate=10r/m;
+
+# Merge inside STock's existing HTTPS server block before enabling hosted_mini.
+location = /api/mini/session {
+    limit_req zone=stock_mini_login burst=15 nodelay;
+    limit_req_status 429;
+    proxy_pass http://127.0.0.1:18080;
+}
+# The existing server-level Host forwarding and TLS configuration still apply.

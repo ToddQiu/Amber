@@ -58,7 +58,7 @@ test('missing UI explains disclosure gap instead of showing zero overlap',()=>{
  vm.runInContext(source.slice(source.indexOf('  function renderExposure(){'),source.indexOf('  function setPortfolio('))+'\nrenderExposure();',ctx);
  assert.match(html,/底层数据未齐，暂不能判断重叠/);
  assert.doesNotMatch(html,/0 项已知重叠|缺少可用样本/);
- const mini=require('../miniprogram/services/etf');
+ const mini=require('../legacy/miniprogram/services/etf');
  const derivative={weight_basis:'notional_exposure',holdings:[{key:'US:X',type:'stock',weight:300}]};
  assert.equal(mini.etfStatistics(derivative),null);assert.equal(mini.etfOverlap(derivative,derivative),null);
 });

@@ -50,6 +50,10 @@ async function fixture(t, viewport = {width:1440, height:1000}, mobile = false) 
   });
   await page.goto(base);
   await page.addScriptTag({path:path.join(ui, 'app.js')});
+  await page.addScriptTag({path:path.join(ui, 'portfolio_chart.js')});
+  await page.addScriptTag({path:path.join(ui, 'korea_stocks.js')});
+  await page.addScriptTag({path:path.join(ui, 'assets_view.js')});
+  await page.addScriptTag({path:path.join(ui, 'settings_view.js')});
   await page.addStyleTag({path:path.join(ui, 'annotations.css')});
   await page.addScriptTag({path:path.join(ui, 'annotations.js')});
   await page.evaluate(() => {

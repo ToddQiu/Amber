@@ -316,12 +316,14 @@ class TrumpMonitor:
                 cached = db.execute("SELECT id,payload,observed_at FROM input_versions WHERE kind='trump' AND identity LIKE 'public:%' "
                                     "AND id IN (SELECT MAX(id) FROM input_versions WHERE kind='trump' GROUP BY identity) "
                                     "ORDER BY published_at DESC LIMIT ?", (TRUMP_POST_LIMIT,)).fetchall()
-                schedules = db.execute("SELECT payload FROM input_versions WHERE kind='trump_public_schedule' "
-                                       "AND id IN (SELECT MAX(id) FROM input_versions WHERE kind='trump_public_schedule' GROUP BY identity)").fetchall()
             for row in cached:
                 post = json.loads(row["payload"])
                 self._posts[post["id"]] = {**post, "input_version_id": row["id"], "collected_at": row["observed_at"], "cached": True}
-            self._public_sources = {state["feed_url"]: state for row in schedules if (state := json.loads(row["payload"]))}
+            self._public_sources = {
+                state["feed_url"]: state
+                for state in self.ledger.latest_payloads("trump_public_schedule")
+                if state
+            }
             # Apply the new cadence to healthy cached schedules, never shorten error backoff.
             for state in self._public_sources.values():
                 if not state.get("error") and not state.get("failures") and state.get("last_checked_at"):
@@ -381,6 +383,33 @@ class TrumpMonitor:
             self._last_updated_at = None
             self._not_before = 0.0
         self.trigger_refresh()
+
+    def runtime_status(self) -> dict[str, Any]:
+        """Return runtime status fields without deep-copying every stored post."""
+        with self._lock:
+            source = self.credentials.source()
+            return {
+                "username": TRUMP_USERNAME,
+                "configured": source != "none",
+                "credential_source": source,
+                "status": self._status,
+                "message": self._message,
+                "connected": self._status == "connected",
+                "refresh_in_progress": self._refreshing,
+                "poll_interval_seconds": self.public_interval_seconds if self.public_enabled else self.poll_interval_seconds,
+                "source_mode": "public_rss" if self.public_enabled else "x_api",
+                "public_enabled": self.public_enabled,
+                "public_sources": copy.deepcopy(list(self._public_sources.values())),
+                "real_time": False,
+                "freshness_note": "公开来源按发布节奏更新；本地检查不等于外部实时请求。",
+                "next_check_at": iso_utc(utc_now() + timedelta(seconds=max(0, self._next_refresh_at - time.monotonic()))),
+                "last_checked_at": self._last_checked_at,
+                "last_updated_at": self._last_updated_at,
+                "post_count": min(len(self._posts), TRUMP_POST_LIMIT),
+                "errors": list(self._errors),
+                "rate_limit_remaining": self._rate_limit_remaining,
+                "rate_limit_reset_at": self._rate_limit_reset_at,
+            }
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:

@@ -47,7 +47,7 @@ test('help covers every input and retains clear model limitations',()=>{
   assert.match(L.tutorial,/期末9万美元.*-10%.*-18.18%/);assert.match(L.help.hold_days[1],/自然日/);
 });
 test('desktop and mini execution kernels remain identical',()=>{
-  assert.equal(fs.readFileSync(path.join(__dirname,'../src/quant_news_monitor/ui/backtest_core.js'),'utf8'),fs.readFileSync(path.join(__dirname,'../miniprogram/services/backtest_core.js'),'utf8'));
+  assert.equal(fs.readFileSync(path.join(__dirname,'../src/quant_news_monitor/ui/backtest_core.js'),'utf8'),fs.readFileSync(path.join(__dirname,'../legacy/miniprogram/services/backtest_core.js'),'utf8'));
 });
 test('standalone backtest navigation follows research and old workspace stays reachable',()=>{
   const html=fs.readFileSync(path.join(__dirname,'../src/quant_news_monitor/ui/index.html'),'utf8');

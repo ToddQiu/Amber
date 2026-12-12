@@ -71,7 +71,7 @@ test('event draft is explicit, preserves manual work and freezes only its select
  assert.throws(()=>C.freeze('US:AAPL',history(),[event({status:'cancelled'})],draft,now),/已失效/);
 });
 test('mini uses shared linkage, preserves manual drafts on refresh and archives selected evidence',()=>{
- const env=fixture();wx.pageScrollTo=()=>{};const at=Date.now(),books=require('../miniprogram/services/portfolio_books');
+ const env=fixture();wx.pageScrollTo=()=>{};const at=Date.now(),books=require('../legacy/miniprogram/services/portfolio_books');
  const e=event({date:iso(at+7*DAY).slice(0,10),observed_at:iso(at-DAY)});
  env.storage.set(books.key('signal.portfolio-research.v1'),{histories:{'US:AAPL':history(1,at),'US:SPY':history(0,at)},events:[e],peers:[],posts:[],errors:[]});
  const page=loadPage('portfolio-research');page.render();assert.equal(page.data.eventLinks.length,1);
@@ -79,6 +79,6 @@ test('mini uses shared linkage, preserves manual drafts on refresh and archives 
  assert.equal(page.data.tab,3);assert.match(page.data.note,/^User analysis/);assert.equal(page.data.event_key,C.eventKey(e));
  const note=page.data.note;page.render();assert.equal(page.data.note,note);page.saveDraft();
  const reopened=loadPage('portfolio-research');assert.equal(reopened.data.event_key,C.eventKey(e));reopened.render();reopened.freeze();
- const saved=require('../miniprogram/services/portfolio_research').read().records;assert.equal(saved.length,1);assert.equal(saved[0].inputs.events.length,1);assert.equal(saved[0].event_key,C.eventKey(e));
+ const saved=require('../legacy/miniprogram/services/portfolio_research').read().records;assert.equal(saved.length,1);assert.equal(saved[0].inputs.events.length,1);assert.equal(saved[0].event_key,C.eventKey(e));
  reopened.newJudgment();assert.equal(reopened.data.event_key,'');
 });

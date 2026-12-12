@@ -15,6 +15,14 @@ contextBridge.exposeInMainWorld("stockWindow", Object.freeze({
   },
 }));
 
+contextBridge.exposeInMainWorld("stockDesktop", Object.freeze({
+  version: "1.2.0",
+  getVersion: () => ipcRenderer.invoke("stock:update-action", { action: "version" }),
+  checkUpdate: () => ipcRenderer.invoke("stock:update-action", { action: "check" }),
+  downloadUpdate: release => ipcRenderer.invoke("stock:update-action", { action: "download", release }),
+  installUpdate: (installerPath, sha256) => ipcRenderer.invoke("stock:update-action", { action: "install", installerPath, sha256 }),
+}));
+
 // Login, account administration and the offline screen also need window controls.
 if (typeof window !== 'undefined') window.addEventListener('DOMContentLoaded', () => {
   if (document.getElementById('window-controls')) return;

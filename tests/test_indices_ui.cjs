@@ -66,7 +66,7 @@ test('indices UI contract, responsive layout and error recovery', async t => {
       const state={currentView:'overview'};
       function setView(view){state.currentView=view;}
       function openPortfolioChart(item,mode){window.openedChart={item,mode};}
-      ${readFileSync(resolve(ui,'app.js'),'utf8').split('function minuteChartButton(')[1].split('function assetMetric(')[0].replace(/^/, 'function minuteChartButton(')}
+      ${readFileSync(resolve(ui,'assets_view.js'),'utf8').split('function minuteChartButton(')[1].split('function assetMetric(')[0].replace(/^/, 'function minuteChartButton(')}
       async function api(path) {const r=await fetch(path),d=await r.json();if(!r.ok)throw Error(d.error);return d;}
       </script><script src="/indices.js"></script>`);
   });

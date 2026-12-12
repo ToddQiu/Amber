@@ -2,17 +2,22 @@
 from html import escape
 from urllib.parse import urlencode
 
-DESKTOP_DOWNLOAD_URL = "/downloads/STock-Setup-1.1.0-x64.exe"
+from .desktop_release import desktop_release_metadata
+
+DESKTOP_DOWNLOAD_URL = "/downloads/STock-Setup-1.2.0-x64.exe"
 
 
 def desktop_download(sidebar=False):
+    release = desktop_release_metadata()
+    url = release["download_path"]
+    version = release["version"]
     icon = ('<svg width="20" height="20" viewBox="0 0 24 24" fill="none" '
             'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
             'stroke-linejoin="round" aria-hidden="true">'
             '<path d="M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5"/></svg>')
     variant = "sidebar-download" if sidebar else "signin-download"
-    return (f'<div class="desktop-download {variant}"><a href="{DESKTOP_DOWNLOAD_URL}" download>'
-            f'{icon}<span>下载桌面版</span></a><small>Windows 10/11 · 64 位 · v1.1.0</small></div>')
+    return (f'<div class="desktop-download {variant}"><a href="{e(url)}" download>'
+            f'{icon}<span>下载桌面版</span></a><small>Windows 10/11 · 64 位 · v{e(version)}</small></div>')
 
 
 def e(value):

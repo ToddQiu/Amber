@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -80,7 +80,10 @@ def test_soxx_chart_extended_change_uses_latest_regular_close():
                 currentTradingPeriod={
                     "regular": {"start": stamp("2026-11-06T09:30:00-05:00"), "end": stamp("2026-11-06T16:00:00-05:00")},
                     "post": {"start": stamp("2026-11-06T16:00:00-05:00"), "end": stamp("2026-11-06T20:00:00-05:00")}})
-    with patch("quant_news_monitor.portfolio_chart._request_json", return_value=payload):
+    with patch("quant_news_monitor.portfolio_chart._request_json", return_value=payload), patch(
+        "quant_news_monitor.us_sessions.utc_now",
+        return_value=datetime.fromisoformat("2026-11-06T16:05:00-05:00").astimezone(timezone.utc),
+    ):
         chart = fetch_portfolio_chart("US", "SOXX", mode="intraday")
     assert chart["stats"]["previous_close"] == 104
     assert chart["stats"]["change_pct"] == round((106 / 104 - 1) * 100, 4)

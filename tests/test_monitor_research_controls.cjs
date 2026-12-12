@@ -15,7 +15,7 @@ function fixture(file) {
 }
 test('index selection follows saved order, explicit empty is not replaced by defaults',()=>{
   const {run}=fixture('indices.js');
-  assert.equal(run('selectedIndices().length'),4);
+  assert.equal(run('selectedIndices().length'),5);
   run('indicesState.data={catalog:[{id:"dow",symbol:"^DJI"},{id:"sox",symbol:"^SOX"}],selected_ids:["sox","dow"]}');
   assert.equal(run('selectedIndices().map(d=>d.symbol).join()'),'^SOX,^DJI');
   run('indicesState.data.selected_ids=[]');assert.equal(run('selectedIndices().length'),0);
@@ -47,9 +47,10 @@ test('stale index cards omit redundant warnings while retaining quote age and mi
     const card=run(`indexCard(indicesDefinitions[0],{${marker},price:123,quote_time:"2026-10-24T00:00:00Z",error:"offline"})`);
     const nodes=all(card);
     assert.equal(nodes.some(n=>n.className.startsWith('index-status')),false);
-    assert.match(nodes.find(n=>n.className==='index-value').title,/上次报价时间 · 首尔/);
-    assert.equal(nodes.some(n=>n.className==='index-error'),false);
-    assert.ok(nodes.some(n=>n.className==='index-number'&&n.textContent==='123.00'));
+    assert.match(nodes.find(n=>n.className==='index-value').title,/上次报价时间 · 上海/);
+    assert.match(nodes.find(n=>n.className==='index-value').title,/来源暂不可用，等待重试/);
+    assert.equal(nodes.some(n=>n.className==='index-error'&&n.textContent==='来源暂不可用，等待重试。'),true);
+    assert.ok(nodes.some(n=>n.className==='index-number'&&n.textContent==='--'));
   }
   const missing=all(run('indexCard(indicesDefinitions[0],{status:"unavailable",error:"offline"})'));
   assert.ok(missing.some(n=>n.className==='index-error'&&n.textContent==='来源暂不可用，等待重试。'));

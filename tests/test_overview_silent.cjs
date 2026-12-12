@@ -39,7 +39,7 @@ function setup(){
   const nodes=new Map();document={activeElement:null,addEventListener(){},createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),getElementById(id){if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);},querySelectorAll:()=>[]};
   const context=vm.createContext({console,Date,URLSearchParams,document,window:{PortfolioBooks:{open:id=>{context.opened=id;}}}});
   const run=code=>vm.runInContext(code,context);
-  for(const file of ['app.js','workbench.js'])run(fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui',file),'utf8'));
+  for(const file of ['app.js','portfolio_chart.js','korea_stocks.js','assets_view.js','settings_view.js','workbench.js'])run(fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui',file),'utf8'));
   run(`uiIcon=()=>el('svg');renderDataDiagnostics=()=>{};setView=()=>{};
     state.dashboard={portfolio:{id:'wz',name:'温州实盘',positions:[],summary:{position_count:1,base_valuation_complete:true,valuation_current:true,total_pnl_pct:1,total_pnl_base:10,total_market_value_base:1010,daily_pnl_complete:true,daily_pnl_base:5,principal_base:1000,net_assets_base:1010}}};
     state.assets={current_quotes:{BTC:{price:100,change_24h:2,price_time:new Date().toISOString(),quote_status:'live'}}};`);

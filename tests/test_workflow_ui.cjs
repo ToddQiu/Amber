@@ -33,6 +33,8 @@ function setup() {
   });
   const run = code => vm.runInContext(code, context);
   run(readFileSync(resolve(__dirname, '../src/quant_news_monitor/ui/app.js'), 'utf8'));
+  run(readFileSync(resolve(__dirname, '../src/quant_news_monitor/ui/korea_stocks.js'), 'utf8'));
+  run(readFileSync(resolve(__dirname, '../src/quant_news_monitor/ui/assets_view.js'), 'utf8'));
   return {calls, timers, nodes, run};
 }
 const response = value => ({ok: true, status: 200, json: async () => value});

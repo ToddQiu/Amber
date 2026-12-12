@@ -91,6 +91,7 @@ class BriefingHTTPTests(unittest.TestCase):
             refresh.assert_called_once_with(2025)
 
     def test_opening_analysis_selects_and_ensures_requested_year(self):
+        self.state.config_store.add_position({'market': 'US', 'symbol': 'MU', 'name': 'Micron', 'quantity': 1, 'average_cost': 10})
         research = self.state.get_portfolio_research('default')
         research.performance = {'year': 2026, 'histories': {}, 'errors': []}
         research.performances[2025] = {'year': 2025, 'histories': {'US:MU': {'points': []}}, 'errors': []}
@@ -102,7 +103,7 @@ class BriefingHTTPTests(unittest.TestCase):
             ensure.assert_called_once_with(2025)
             ensure.reset_mock()
             self.assertEqual(self.request('/api/portfolio/research')[1]['performance']['year'], 2026)
-            ensure.assert_not_called()
+            ensure.assert_called_once_with(None)
         self.assertEqual(self.request('/api/portfolio/research?year=invalid')[0], 400)
         self.assertEqual(self.request('/api/portfolio/research?year=1999')[0], 400)
 

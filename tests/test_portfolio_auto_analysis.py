@@ -80,13 +80,15 @@ def test_collector_persists_rolling_inputs_and_preserves_last_good_history_on_fa
                'points': [{'time': f'2026-11-{i:02}', 'close': i+100, 'adjusted_close': i+100} for i in range(1, 14)]}
     with patch('quant_news_monitor.portfolio_research.fetch_performance_history', return_value=history):
         research._collect_performance(2026)
+    expected_history = {**history, 'verified_session_gaps': [], 'verified_session_gap_source': ''}
     saved = research.snapshot()
-    assert saved['histories']['US:MS'] == history
+    assert saved['histories']['US:MS'] == expected_history
     assert saved['performance']['targets'] == ['US:MS']
     with patch('quant_news_monitor.portfolio_research.fetch_performance_history', side_effect=OSError('offline')):
         research._collect_performance(2026)
     restored = PortfolioResearch(app, books[2]['id']).snapshot()
     assert restored['performance']['histories']['US:MS'] == history
+    assert restored['histories']['US:MS'] == expected_history
     assert restored['histories']['US:MS']['observed_at'] == NOW.isoformat()
     assert restored['performance']['errors']
     assert 'US:MS' not in app.get_portfolio_research(books[0]['id']).snapshot()['histories']
@@ -247,7 +249,7 @@ def test_manual_fund_import_updates_current_book_snapshot_without_price_collecti
         packet = research.snapshot()
         assert packet['funds'][target] == fresh
         assert 'SPY' not in packet['funds'], 'unrelated imported funds are not attached to this book'
-        assert packet['histories'][target] == {'points': [1]}
+        assert packet['histories'][target] == {'points': [1], 'verified_session_gaps': [], 'verified_session_gap_source': ''}
         assert other.snapshot().get('funds', {}) == before.get('funds', {})
         save_holdings(app.research_ledger, {'515000': {**fresh, 'holdings': [{'key': 'CN:600519.SS', 'weight': 30}]}})
         assert research.snapshot()['funds'][target]['holdings'][0]['weight'] == 30

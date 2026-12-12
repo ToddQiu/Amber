@@ -39,6 +39,6 @@ test('payout does not receive a higher-is-better score or narrative advantage',(
 });
 test('import validates payout provenance and the mini page uses the same disclosure',()=>{
  assert.throws(()=>C.validateImport({peers:[{...row(),payout_ratio:metric('30')}]},now));
- fixture();const service=require('../miniprogram/services/portfolio_research');service.read=()=>({histories:{},events:[],peers:[row()],imports:[],records:[],posts:[],errors:[]});
+ fixture();const service=require('../legacy/miniprogram/services/portfolio_research');service.read=()=>({histories:{},events:[],peers:[row()],imports:[],records:[],posts:[],errors:[]});
  const page=loadPage('portfolio-research');page.render();assert.equal(page.data.dividends[0].payout.text,'30.00%');assert.equal(page.data.dividends[0].yieldInfo.text,'3.00%');assert.equal(page.data.dividendTerms.length,4);page.onHide();
 });

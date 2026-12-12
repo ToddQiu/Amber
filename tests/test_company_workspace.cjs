@@ -107,11 +107,11 @@ test('mini old library preference migrates without losing either search or creat
   page.tabChange(event('cards'));assert.equal(page.data.query,'MSFT');
   page.tabChange(event('landscape'));assert.equal(page.data.query,'IBM');
   const reopened=loadPage('research');assert.equal(reopened.data.tab,'landscape');assert.equal(reopened.data.query,'IBM');
-  assert.equal(require('../miniprogram/services/workspace').cards().length,0);page.onHide();
+  assert.equal(require('../legacy/miniprogram/services/workspace').cards().length,0);page.onHide();
 });
 
 test('mini company detail jumps to related strategies, resets stance and preserves the library filter',()=>{
-  const {calls}=fixture(),w=require('../miniprogram/services/workspace');
+  const {calls}=fixture(),w=require('../legacy/miniprogram/services/workspace');
   w.saveCard({name:'Microsoft',target:'US:MSFT',kind:'stock',stance:'neutral',facts:'Test only',scenarios:{},evidence:[]});
   const page=loadPage('research');page.setData({tab:'landscape',query:'微软',stanceIndex:3});page.remember();
   const detail=loadPage('detail',{kind:'company',id:'microsoft'});detail.onShow();detail.relatedResearch();

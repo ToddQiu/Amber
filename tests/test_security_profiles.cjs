@@ -17,14 +17,14 @@ test('classification evidence is explicit and missing remains missing',()=>{
 });
 test('mini automatically fetches only symbols, uses cached metadata and preserves failed lookups',async()=>{
  const storage=new Map();global.wx={getStorageSync:k=>storage.get(k),setStorageSync:(k,v)=>storage.set(k,structuredClone(v))};
- const apiPath=require.resolve('../miniprogram/services/api'),old=require.cache[apiPath];let calls=0;
+ const apiPath=require.resolve('../legacy/miniprogram/services/api'),old=require.cache[apiPath];let calls=0;
  require.cache[apiPath]={id:apiPath,filename:apiPath,loaded:true,exports:{readSource:async(url,ttl,options)=>{
    calls++;assert.ok(!JSON.stringify(options).includes('quantity'));
    if(calls>1)throw new Error('offline');
    return {fetchedAt:new Date().toISOString(),data:{data:[{s:'NYSE:MP',d:['MP','MP Materials','Non-Energy Minerals','Other Metals/Minerals','stock','USD']}]}};
  }}};
  try{
-   const service=require('../miniprogram/services/securities');
+   const service=require('../legacy/miniprogram/services/securities');
    assert.equal(service.cached('US','GDXU').asset_type,'etn');
    await service.refreshProfiles([{market:'US',symbol:'MP',quantity:999}]);
    await service.refreshProfiles([{market:'US',symbol:'MP'}]);assert.equal(calls,1);

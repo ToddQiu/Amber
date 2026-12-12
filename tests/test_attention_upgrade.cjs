@@ -59,7 +59,7 @@ test('mini renders algorithm diagnostics and refuses to archive missing samples'
 });
 test('mini saves both reconstructed versions privately, and changing costs invalidates them',()=>{
  const {fixture,loadPage}=require('./mini_harness.cjs'),{storage}=fixture();
- const books=require('../miniprogram/services/portfolio_books'),w=require('../miniprogram/services/workspace');
+ const books=require('../legacy/miniprogram/services/portfolio_books'),w=require('../legacy/miniprogram/services/workspace');
  storage.set(books.key('signal.portfolio-research.v1'),{target:'US:AAPL',attention:rows(),histories:{'US:AAPL':history()},events:[],peers:[]});
  const p=loadPage('portfolio-research');p.setData({from:'news'});p.onShow();assert.equal(p.data.heatRows.length,2,p.data.heatStatus);
  const before=JSON.stringify(w.read().positions);p.saveHeat();assert.match(p.data.heatSaved,/已保存/);

@@ -1,13 +1,28 @@
 "use strict";
 
-const { app, BrowserWindow, ipcMain, shell, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, dialog, net } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { setTimeout: delay } = require("node:timers/promises");
 const { APP_URL, isAppUrl: trustedAppUrl, isExternalUrl, isBriefingPdfUrl, isDownloadUrl } = require("./window-policy.cjs");
 const { openReportPdf } = require("./report-window.cjs");
+const { checkForUpdate, downloadAndVerifyUpdate, launchVerifiedInstaller } = require(path.join(__dirname, "updater.cjs"));
 const root = path.resolve(__dirname, "..");
 const smokeTest = process.argv.includes("--smoke-test");
+function readDesktopVersion() {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8")).version || "1.2.0"; }
+  catch { return "1.2.0"; }
+}
+const desktopVersion = readDesktopVersion();
+function resolveAppUrl() {
+  const override = process.env.STOCK_SMOKE_APP_URL;
+  if (!smokeTest || !override) return APP_URL;
+  try {
+    const parsed = new URL(override);
+    if (parsed.protocol === "http:" && ["127.0.0.1", "localhost"].includes(parsed.hostname)) return parsed.href;
+  } catch {}
+  return APP_URL;
+}
 app.setName("STock");
 // A separate cloud profile preserves the former localhost session and local drafts.
 const profile = smokeTest
@@ -18,7 +33,7 @@ app.setPath("userData", profile);
 app.setAppUserModelId("STock.Desktop");
 const launchLog = path.join(profile, "desktop-launch.log");
 let window;
-const appUrl = APP_URL;
+const appUrl = resolveAppUrl();
 const offlineUrl = require('node:url').pathToFileURL(path.join(__dirname, 'offline.html')).href;
 let loaded = false;
 const isAppUrl = value => trustedAppUrl(value, appUrl);
@@ -141,8 +156,78 @@ if (!smokeTest && !app.requestSingleInstanceLock()) {
     else if (action !== "state") throw new Error("Unknown window command");
     return windowState();
   });
+  let lastCheckedRelease = null;
+  let lastVerifiedUpdate = null;
+  const updatesDir = path.join(profile, "updates");
+  ipcMain.handle("stock:update-action", async (event, payload) => {
+    if (!window || window.isDestroyed() || event.sender !== window.webContents
+      || event.senderFrame !== window.webContents.mainFrame || !isWindowPage(event.senderFrame.url)) {
+      throw new Error("Untrusted updater command");
+    }
+    const action = payload && payload.action;
+    const serverOrigin = new URL(appUrl).origin;
+    const updateFetch = net && typeof net.fetch === "function" ? net.fetch.bind(net) : fetch;
+    if (action === "version") return { version: desktopVersion };
+    if (action === "check") {
+      const result = await checkForUpdate(serverOrigin, desktopVersion, { fetchImpl: updateFetch });
+      const nextRelease = result.updateAvailable ? result.release : null;
+      if (
+        !nextRelease
+        || !lastVerifiedUpdate
+        || String(lastVerifiedUpdate.sha256 || "").toLowerCase() !== String(nextRelease.sha256 || "").toLowerCase()
+      ) {
+        lastVerifiedUpdate = null;
+      }
+      lastCheckedRelease = nextRelease;
+      return result;
+    }
+    if (action === "download") {
+      if (!lastCheckedRelease) {
+        const refreshed = await checkForUpdate(serverOrigin, desktopVersion, { fetchImpl: updateFetch });
+        if (!refreshed.updateAvailable || !refreshed.release) {
+          throw new Error("当前已是最新版本，无需下载");
+        }
+        lastCheckedRelease = refreshed.release;
+      }
+      const result = await downloadAndVerifyUpdate(lastCheckedRelease, {
+        serverOrigin,
+        downloadDir: updatesDir,
+        fetchImpl: updateFetch,
+      });
+      lastVerifiedUpdate = {
+        installerPath: path.resolve(result.installerPath),
+        sha256: result.sha256,
+      };
+      return result;
+    }
+    if (action === "install") {
+      if (!lastVerifiedUpdate) {
+        throw new Error("请先完成安装包下载与 SHA-256 校验");
+      }
+      if (payload && payload.installerPath && path.resolve(payload.installerPath) !== lastVerifiedUpdate.installerPath) {
+        throw new Error("安装包路径与已校验结果不一致");
+      }
+      if (payload && payload.sha256 && String(payload.sha256).trim().toLowerCase() !== lastVerifiedUpdate.sha256) {
+        throw new Error("安装包 SHA-256 与已校验结果不一致");
+      }
+      return await launchVerifiedInstaller(lastVerifiedUpdate.installerPath, lastVerifiedUpdate.sha256, {
+        allowedDir: updatesDir,
+      });
+    }
+    throw new Error("Unknown updater command");
+  });
   app.whenReady().then(async () => {
     await createWindow();
+    if (smokeTest && process.env.STOCK_SMOKE_REPORT_FILE && window && !window.isDestroyed()) {
+      const report = await window.webContents.executeJavaScript(`(async () => {
+        const hasWindow = Boolean(window.stockWindow);
+        const desktop = window.stockDesktop;
+        const check = desktop ? await desktop.checkUpdate() : null;
+        return { url: location.href, hasWindow, version: desktop?.version || null, check };
+      })()`);
+      fs.writeFileSync(process.env.STOCK_SMOKE_REPORT_FILE, JSON.stringify(report, null, 2), "utf8");
+      app.quit();
+    }
   }).catch(error => {
     logLaunchFailure('云端窗口启动失败', error);
     if (!smokeTest) dialog.showErrorBox("STock", `无法打开 STock 云端工作台。\n${error.code || error.message}\n\n启动日志：${launchLog}`);

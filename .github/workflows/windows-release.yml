@@ -63,11 +63,21 @@ jobs:
           node tests/check_cloud_package.cjs $payload.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build installer
+        env:
+          STOCK_SIGN_CERT_BASE64: ${{ secrets.STOCK_SIGN_CERT_BASE64 }}
+          STOCK_SIGN_PASSWORD: ${{ secrets.STOCK_SIGN_PASSWORD }}
+          STOCK_SIGN_TIMESTAMP_URL: ${{ secrets.STOCK_SIGN_TIMESTAMP_URL }}
         run: |
           $compiler = 'C:\Program Files (x86)\NSIS\makensis.exe'
           if (!(Test-Path -LiteralPath $compiler)) { throw 'NSIS compiler missing' }
           $payload = Get-ChildItem dist -Directory | Select-Object -First 1
-          python scripts/build_desktop_package.py --folder $payload.FullName --installer $compiler
+          $signArgs = @()
+          if ($env:STOCK_SIGN_CERT_BASE64) {
+            $certPath = "$PWD/.qa-runtime/release-cert.pfx"
+            [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:STOCK_SIGN_CERT_BASE64))
+            $signArgs += @('--sign-cert', $certPath)
+          }
+          python scripts/build_desktop_package.py --folder $payload.FullName --installer $compiler @signArgs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install, launch and uninstall in isolation
         run: |
@@ -101,7 +111,7 @@ jobs:
 
           SHA-256: $hash
           "@ | Set-Content .qa-runtime/release-notes.md -Encoding utf8
-          gh release create $tag "dist/$name" "dist/$name.sha256" --target $env:GITHUB_SHA --title "STock $releaseVersion · Windows 安装版" --notes-file .qa-runtime/release-notes.md --draft
+          gh release create $tag "dist/$name" "dist/$name.sha256" "dist/release.json" --target $env:GITHUB_SHA --title "STock $releaseVersion · Windows 安装版" --notes-file .qa-runtime/release-notes.md --draft
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release edit $tag --draft=false --latest
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

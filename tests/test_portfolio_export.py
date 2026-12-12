@@ -176,7 +176,7 @@ class PortfolioExportTests(unittest.TestCase):
         self.assertIsNone(holdings[0]["持仓市值"].value)
         self.assertEqual(metadata(book["组合持仓"], "组合市值（计价币）"), 0)
         rows = table_rows(book["交易记录"])
-        self.assertEqual([row["交易类型"].value for row in rows], ["建仓", "清仓", "分红"])
+        self.assertEqual([row["交易类型"].value for row in rows], ["建仓", "清仓", "股息到账"])
         self.assertEqual([row["资金变动"].value for row in rows], [-101, 108, 18])
         self.assertIsNone(rows[-1]["实现盈亏"].value)
 

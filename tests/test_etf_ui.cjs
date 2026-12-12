@@ -101,7 +101,7 @@ test('ETF navigation selects research group on desktop/mobile and other research
     for(const id of ['nav-market','nav-research','nav-backtest','indices-caption','page-title','page-eyebrow'])ids.set(id,node());
     for(const id of ['nav-market','nav-research','nav-backtest'])ids.get(id).summary=node();
     const rendered=[];
-    const context=vm.createContext({state:{},researchState:{tab:'etf'},window:{innerWidth:width},
+    const context=vm.createContext({state:{},sharedBookId:null,researchState:{tab:'etf'},window:{innerWidth:width},
       renderDashboardView:(data,options)=>rendered.push({data,options}),
       document:{getElementById:id=>ids.get(id),querySelector:selector=>selector==='.topbar'?top:view,
         querySelectorAll:selector=>selector==='.view'?[view]:selector==='.nav-item'?[etf,cards]:[]}});

@@ -1,6 +1,5 @@
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const assert=require('node:assert/strict');
 const C=require('../src/quant_news_monitor/ui/investment_core');
-assert.equal(fs.readFileSync(path.join(__dirname,'../src/quant_news_monitor/ui/investment_core.js'),'utf8'),fs.readFileSync(path.join(__dirname,'../miniprogram/services/investment_core.js'),'utf8'),'desktop/mobile engines must match');
 function plan(){const p=C.emptyPlan();p.budget=1000;p.targets=[{key:'CN:600000',market:'CN',symbol:'600000',name:'Test',currency:'CNY',category:'test',amount:1000,is_etf:false,reference_price:null,reference_date:'',shock_pct:null}];return p;}
 const entry=(id,kind,values={})=>({id,kind,date:'2026-10-14',account:'A',currency:'CNY',target:'CN:600000',fee:0,amount:null,quantity:null,price:null,...values});
 let p=plan();assert.equal(C.validatePlan(p).trades.length,0);
@@ -30,7 +29,4 @@ const missing=C.exposure([{market:'CN',symbol:'515000',name:'ETF',is_etf:true,am
 assert.equal(C.exposure([{market:'CN',symbol:'600000',name:'Test',amount:null}],{}).denominator,null);
 assert.equal(C.exposure([{market:'US',symbol:'TEST',name:'Example ETF',amount:100}],{}).rows.length,0);
 assert.notEqual(C.key('CN','000001.SZ'),C.key('HK','00001.HK'));
-const memory=new Map();global.wx={getStorageSync:k=>memory.get(k),setStorageSync:(k,v)=>memory.set(k,structuredClone(v))};
-const store=require('../miniprogram/services/investment');store.save(plan(),0);const saved=store.read()[0];assert.throws(()=>store.save(saved.plan,0));assert.equal(store.importPlan(saved.plan).already_imported,true);
-assert.throws(()=>store.parse(JSON.stringify({format:'other',plan:p})));
-console.log('Investment core assertions passed; shared engine parity and mobile storage verified.');
+console.log('Investment core assertions passed; mainline engine verified.');

@@ -21,7 +21,7 @@ MODELS = (
     "Xenova/opus-mt-en-zh/onnx/encoder_model_quantized.onnx",
     "Xenova/opus-mt-en-zh/onnx/decoder_model_merged_quantized.onnx",
 )
-CLOUD_FILES = ('main.cjs', 'preload.cjs', 'window-policy.cjs', 'report-window.cjs', 'offline.html')
+CLOUD_FILES = ('main.cjs', 'preload.cjs', 'window-policy.cjs', 'report-window.cjs', 'updater.cjs', 'offline.html')
 
 
 def copy(source: Path, target: Path):
@@ -85,7 +85,43 @@ def archive(folder: Path):
     print(json.dumps({"zip": str(target), "bytes": target.stat().st_size, "sha256": digest}, indent=2), flush=True)
 
 
-def installer(folder: Path, compiler: Path):
+def find_signtool() -> str | None:
+    found = shutil.which("signtool.exe") or shutil.which("signtool")
+    if found:
+        return found
+    kits = Path(r"C:\Program Files (x86)\Windows Kits\10\bin")
+    if kits.is_dir():
+        candidates = sorted(kits.glob("**/x64/signtool.exe"), reverse=True)
+        if candidates:
+            return str(candidates[0])
+    return None
+
+
+def sign_binary(target: Path, *, cert: str | None, password: str | None, timestamp_url: str | None) -> bool:
+    if not cert:
+        return False
+    tool = find_signtool()
+    if not tool:
+        raise FileNotFoundError("Configured signing certificate but signtool.exe was not found")
+    cmd = [tool, "sign", "/fd", "SHA256", "/f", cert]
+    if password:
+        cmd.extend(["/p", password])
+    if timestamp_url:
+        cmd.extend(["/tr", timestamp_url, "/td", "SHA256"])
+    cmd.append(str(target))
+    subprocess.run(cmd, check=True)
+    return True
+
+
+def installer(
+    folder: Path,
+    compiler: Path,
+    *,
+    out_dir: Path | None = None,
+    sign_cert: str | None = None,
+    sign_password: str | None = None,
+    timestamp_url: str | None = None,
+):
     license_file = compiler.parent.parent / "COPYING"
     if not license_file.is_file():
         license_file = compiler.parent / "COPYING"
@@ -93,7 +129,16 @@ def installer(folder: Path, compiler: Path):
     manifest = prepare_manifest(folder)
     work = ROOT / ".qa-runtime" / ("installer-" + folder.name)
     work.mkdir(parents=True, exist_ok=True)
-    target = ROOT / "dist" / (folder.name.replace("Windows-x64-", "Setup-Compact-") + "-x64.exe")
+    package = json.loads((folder / "resources/app/package.json").read_text(encoding="utf-8"))
+    version = str(package.get("version") or "1.2.0")
+    info = folder / "build-info.json"
+    is_cloud = info.exists() and json.loads(info.read_text(encoding="utf-8")).get("mode") == "cloud"
+    dest_dir = (out_dir or (ROOT / "dist")).resolve()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    exe_name = f"STock-Setup-{version}-x64.exe" if is_cloud else (
+        folder.name.replace("Windows-x64-", "Setup-Compact-") + "-x64.exe"
+    )
+    target = dest_dir / exe_name
     if target.exists():
         raise FileExistsError(target)
     names = sorted([*manifest, "manifest-sha256.json"])
@@ -106,18 +151,37 @@ def installer(folder: Path, compiler: Path):
     uninstall_files = work / "uninstall-files.nsh"
     uninstall_files.write_text("\n".join(commands) + "\n", encoding="utf-8")
     subprocess.run([str(compiler), "/V3", "/INPUTCHARSET", "UTF8",
+                    f"/DVERSION={version}",
                     f"/DPAYLOAD={folder}", f"/DOUTPUT={target}",
                     f"/DUNINSTALL_FILES={uninstall_files}", str(ROOT / "desktop/installer.nsi")], check=True)
+    signed = sign_binary(target, cert=sign_cert, password=sign_password, timestamp_url=timestamp_url)
     digest = sha256(target)
     target.with_suffix(".exe.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii")
+    release_payload = {
+        "version": version,
+        "filename": target.name,
+        "download_path": f"/downloads/{target.name}",
+        "sha256": digest,
+        "bytes": target.stat().st_size,
+        "released_at": datetime.now().astimezone().replace(microsecond=0).isoformat(),
+        "signed": signed,
+        "min_supported_version": "1.1.0",
+        "notes": [
+            "同步云端多租户共享行情池与接口响应性能优化",
+            "新增桌面端版本检测、SHA-256 校验下载与交互式安装入口",
+        ],
+    }
+    (dest_dir / "release.json").write_text(json.dumps(release_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"installer": str(target), "bytes": target.stat().st_size,
-                      "sha256": digest, "payload_files": len(names)}, indent=2), flush=True)
+                      "sha256": digest, "signed": signed, "payload_files": len(names)}, indent=2), flush=True)
     return target
 
 
-def build_cloud():
+def build_cloud(*, out_dir: Path | None = None):
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-    folder = ROOT / 'dist' / ('STock-Cloud-Windows-x64-' + stamp)
+    base_dir = (out_dir or (ROOT / 'dist')).resolve()
+    base_dir.mkdir(parents=True, exist_ok=True)
+    folder = base_dir / ('STock-Cloud-Windows-x64-' + stamp)
     shutil.copytree(ROOT / 'desktop/node_modules/electron/dist', folder)
     (folder / 'electron.exe').rename(folder / 'STock.exe')
     (folder / 'resources/default_app.asar').unlink(missing_ok=True)
@@ -209,12 +273,17 @@ def build(node: Path):
 
 
 if __name__ == "__main__":
+    import os
     parser = argparse.ArgumentParser()
     parser.add_argument("--node", type=Path)
     parser.add_argument('--cloud', action='store_true', help='Build the cloud desktop without local databases or services')
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--installer", type=Path, help="Path to the NSIS compiler")
     parser.add_argument("--folder", type=Path, help="Use an already built payload for the installer")
+    parser.add_argument("--out-dir", type=Path, help="Output directory for build artifacts")
+    parser.add_argument("--sign-cert", default=os.environ.get("STOCK_SIGN_CERT"), help="Optional PFX path for signtool.exe")
+    parser.add_argument("--sign-password", default=os.environ.get("STOCK_SIGN_PASSWORD"), help="Optional PFX password")
+    parser.add_argument("--timestamp-url", default=os.environ.get("STOCK_SIGN_TIMESTAMP_URL", "http://timestamp.digicert.com"), help="Optional timestamp URL for signtool.exe")
     args = parser.parse_args()
     if args.archive:
         archive(args.archive.resolve())
@@ -224,11 +293,18 @@ if __name__ == "__main__":
                 parser.error("--folder requires --installer")
             folder = args.folder.resolve()
         elif args.cloud:
-            folder = build_cloud()
+            folder = build_cloud(out_dir=args.out_dir)
             archive(folder)
         elif not args.node or not args.node.is_file():
             parser.error("--node must point to the bundled Windows x64 node.exe")
         else:
             folder = build(args.node.resolve())
         if args.installer:
-            installer(folder, args.installer.resolve())
+            installer(
+                folder,
+                args.installer.resolve(),
+                out_dir=args.out_dir,
+                sign_cert=args.sign_cert,
+                sign_password=args.sign_password,
+                timestamp_url=args.timestamp_url,
+            )

@@ -26,7 +26,8 @@ API_PATHS = ("/api/health", "/api/dashboard", "/api/news", "/api/assets", "/api/
              "/api/portfolios", "/api/investment", "/api/portfolio/research", "/api/portfolio/backtests",
              "/api/research/inputs", "/api/research/valuations",
              "/api/research/earnings/annotations")
-UI_PATHS = ("/app.js", "/styles.css", "/startup_memory.js", "/watchlist.js", "/chart_tools.js",
+UI_PATHS = ("/app.js", "/portfolio_chart.js", "/korea_stocks.js", "/assets_view.js", "/settings_view.js",
+            "/styles.css", "/startup_memory.js", "/watchlist.js", "/chart_tools.js",
             "/research.js", "/earnings.js", "/social.js", "/workbench.js", "/indices.js", "/annotations.js",
             "/investment_core.js", "/investment.js", "/portfolio_books.js", "/portfolio_books.css",
             "/portfolio_research.js", "/portfolio_research_core.js", "/portfolio_research.css",

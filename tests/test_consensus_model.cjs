@@ -46,7 +46,7 @@ test('strict source envelope rejects wrong symbols and nonannual payloads',()=>{
  assert.throws(()=>C.consensusSnapshot(payload([{}]),'US:MSFT',at));
 });
 test('mini auto-loads without overwriting manual assumptions, resets confirmation on new evidence',()=>{
- fixture();wx.pageScrollTo=()=>{};const service=require('../miniprogram/services/portfolio_research');let current=snap();current.observed_at=new Date().toISOString();
+ fixture();wx.pageScrollTo=()=>{};const service=require('../legacy/miniprogram/services/portfolio_research');let current=snap();current.observed_at=new Date().toISOString();
  const data={histories:{'US:MSFT':{...outlook,points:[{time:new Date(Date.now()-DAY).toISOString(),close:200}]}},consensus:{'US:MSFT':current},events:[],peers:[],imports:[],records:[],posts:[],errors:[]};
  service.read=()=>data;const page=loadPage('portfolio-research');page.setData({target:'US:MSFT'});page.render();
  page.setData({valuation_multiple:'25',valuation_annual_eps:'99',valuation_period:'FY2028',valuation_basis:'manual'});page.render();
@@ -58,8 +58,8 @@ test('mini auto-loads without overwriting manual assumptions, resets confirmatio
  assert.equal(page.data.consensusConfirmed,false);assert.equal(page.data.consensus.grid.length,0);assert.equal(page.data.expectation,frozenText);page.onHide();
 });
 test('mini source refresh fetches only selected symbol and keeps old consensus on failure',async()=>{
- fixture();const api=require('../miniprogram/services/api'),quotes=require('../miniprogram/services/quotes'),service=require('../miniprogram/services/portfolio_research');
- assert.ok(require('../miniprogram/services/direct').DOMAINS.includes('https://api.nasdaq.com'));
+ fixture();const api=require('../legacy/miniprogram/services/api'),quotes=require('../legacy/miniprogram/services/quotes'),service=require('../legacy/miniprogram/services/portfolio_research');
+ assert.ok(require('../legacy/miniprogram/services/direct').DOMAINS.includes('https://api.nasdaq.com'));
  let calls=0,fail=false;api.readSource=async url=>{if(!url.includes('api.nasdaq.com'))throw Error('QA other source offline');calls++;assert.ok(url.endsWith('/MSFT/earnings-forecast'));if(fail)throw Error('QA offline');return {data:payload(),fetchedAt:new Date().toISOString()};};
  quotes.chart=async()=>({source:'QA',currency:'USD',points:[{time:new Date(Date.now()-DAY).toISOString(),close:200}]});api.news=()=>[];
  await service.refresh('US:MSFT');const first=service.read().consensus['US:MSFT'];assert.equal(first.annual.rows[0].consensusEPSForecast,10);

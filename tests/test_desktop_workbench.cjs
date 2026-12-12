@@ -34,7 +34,7 @@ function setup() {
       querySelectorAll:selector=>selector==='[data-movement-sort]'?buttons:[],
       getElementById(id){if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);}}});
   const run=code=>vm.runInContext(code,context);
-  for(const file of ['app.js','startup_memory.js','workbench.js'])run(fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui',file),'utf8'));
+  for(const file of ['app.js','portfolio_chart.js','korea_stocks.js','assets_view.js','settings_view.js','startup_memory.js','workbench.js'])run(fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui',file),'utf8'));
   run('renderMovementTable=rows=>globalThis.rendered=rows');
   return {run,context,nodes,buttons,storage};
 }

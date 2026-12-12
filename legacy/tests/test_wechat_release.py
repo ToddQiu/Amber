@@ -8,8 +8,8 @@ from io import StringIO
 from pathlib import Path
 
 
-SOURCE = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("release_check", SOURCE / "scripts/check_wechat_release.py")
+SOURCE = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("release_check", SOURCE / "legacy/scripts/check_wechat_release.py")
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
@@ -19,8 +19,8 @@ class ReleaseChecks(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="signal-mini-test-")
         self.root = Path(self.temporary.name).resolve()
         self.old_root, self.old_mini = check.ROOT, check.MINI
-        check.ROOT, check.MINI = self.root, self.root / "miniprogram"
-        shutil.copytree(SOURCE / "miniprogram", check.MINI)
+        check.ROOT, check.MINI = self.root, self.root / "legacy/miniprogram"
+        shutil.copytree(SOURCE / "legacy/miniprogram", check.MINI)
         project_path = check.MINI / "project.config.json"
         project = json.loads(project_path.read_text(encoding="utf-8"))
         project["appid"] = "touristappid"

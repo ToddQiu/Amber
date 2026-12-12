@@ -12,6 +12,83 @@
     picker.addEventListener("change", selectSection);
     selectSection();
   });
+  document.addEventListener("DOMContentLoaded", () => {
+    const desktop = window.stockDesktop;
+    const sidebarDownload = document.querySelector(".sidebar-download");
+    if (!desktop || !sidebarDownload) return;
+    const panel = document.createElement("div");
+    panel.className = "desktop-updater";
+    const heading = document.createElement("div");
+    heading.className = "desktop-updater-head";
+    heading.textContent = `桌面客户端 v${desktop.version || "1.2.0"}`;
+    const actions = document.createElement("div");
+    actions.className = "desktop-updater-actions";
+    const checkBtn = document.createElement("button");
+    checkBtn.type = "button";
+    checkBtn.id = "desktop-update-check";
+    checkBtn.className = "secondary-button";
+    checkBtn.textContent = "检查更新";
+    const actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.id = "desktop-update-action";
+    actionBtn.className = "primary-button";
+    actionBtn.hidden = true;
+    const status = document.createElement("small");
+    status.className = "desktop-updater-status";
+    status.textContent = "更新前会核对 SHA-256 校验值；安装包未作商业签名。";
+    actions.append(checkBtn, actionBtn);
+    panel.append(heading, actions, status);
+    sidebarDownload.replaceWith(panel);
+
+    let pendingRelease = null;
+    let downloadedPath = null;
+    checkBtn.addEventListener("click", async () => {
+      checkBtn.disabled = true;
+      actionBtn.hidden = true;
+      status.textContent = "正在检查云端版本…";
+      try {
+        const result = await desktop.checkUpdate();
+        if (!result.updateAvailable) {
+          status.textContent = `已是最新版本 v${result.latestVersion}`;
+          pendingRelease = null;
+          downloadedPath = null;
+        } else {
+          pendingRelease = result.release;
+          downloadedPath = null;
+          const signText = result.signed ? "已签名" : "未商业签名";
+          status.textContent = `发现新版本 v${result.latestVersion}（${signText}），可下载并校验 SHA-256`;
+          actionBtn.textContent = "下载并校验";
+          actionBtn.hidden = false;
+        }
+      } catch (error) {
+        status.textContent = error?.message || "检查更新失败，请稍后重试";
+      } finally {
+        checkBtn.disabled = false;
+      }
+    });
+
+    actionBtn.addEventListener("click", async () => {
+      if (!pendingRelease) return;
+      actionBtn.disabled = true;
+      try {
+        if (!downloadedPath) {
+          status.textContent = `正在下载 v${pendingRelease.version} 并验证 SHA-256…`;
+          const res = await desktop.downloadUpdate(pendingRelease);
+          downloadedPath = res.installerPath;
+          status.textContent = `SHA-256 校验通过（${pendingRelease.version}）；运行安装程序前请关闭当前窗口或按向导覆盖安装`;
+          actionBtn.textContent = "运行安装程序";
+        } else {
+          await desktop.installUpdate(downloadedPath, pendingRelease.sha256);
+          status.textContent = "已启动安装向导；若需完成覆盖，请先关闭当前桌面窗口";
+        }
+      } catch (error) {
+        downloadedPath = null;
+        status.textContent = error?.message || "更新下载或启动失败";
+      } finally {
+        actionBtn.disabled = false;
+      }
+    });
+  });
   const fetchRequest = window.fetch.bind(window);
   window.fetch = async (input, options = {}) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);

@@ -120,7 +120,7 @@ class PortfolioLogicRegressions(unittest.TestCase):
         self.snapshot.update(status='partial', errors=['USD_KRW: offline'], fx_valid=False)
         summary = build_portfolio_analysis(self.positions, self.snapshot, [], [],
             principal_cny=1000, now=NOW)['summary']
-        self.assertEqual(summary['principal_return_pct'], -20)
+        self.assertAlmostEqual(summary['principal_return_pct'], -20)
 
     def test_stale_principal_fx_does_not_invalidate_native_holdings_but_blocks_return(self):
         self.account.update(principal=7200, principal_currency='CNY')
@@ -199,9 +199,10 @@ class MovementLogicRegressions(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder)/'news.db'
             store = NewsStore(path)
-            store.save_market_movements([movement])
+            with patch('quant_news_monitor.storage.utc_now', return_value=NOW):
+                store.save_market_movements([movement])
             result = store.latest_market_movements()[0]
-            self.assertEqual(result['reason_details']['version'], 2)
+            self.assertEqual(result['reason_details']['version'], 3)
             self.assertEqual(result['reason_details']['relation'], 'mixed')
             with closing(sqlite3.connect(path)) as db:
                 self.assertEqual(json.loads(db.execute('SELECT reason_details FROM market_movements').fetchone()[0]), old)

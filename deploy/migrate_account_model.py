@@ -38,9 +38,19 @@ def migrate(root, backup):
     # Keep the canonical book ID so versioned plans, research and performance remain attached.
     source_db = sqlite3.connect((root / 'data/research.db').as_uri() + '?mode=ro', uri=True)
     target_db = sqlite3.connect(destination / 'data/research.db')
+    cache_rows = []
     try:
         rows = source_db.execute('SELECT id,kind,identity,version,observed_at,published_at,payload,sha256 '
                                  'FROM input_versions WHERE kind LIKE ? ORDER BY id', ('%:' + book['id'],)).fetchall()
+        has_src_cache = source_db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rolling_cache'"
+        ).fetchone() is not None
+        if has_src_cache:
+            cache_rows = source_db.execute(
+                'SELECT kind,identity,version,observed_at,published_at,payload,sha256,first_received_at '
+                'FROM rolling_cache WHERE kind LIKE ?',
+                ('%:' + book['id'],),
+            ).fetchall()
         with target_db:
             for row in rows:
                 new_id = target_db.execute('INSERT INTO input_versions(kind,identity,version,observed_at,published_at,payload,sha256) '
@@ -52,6 +62,12 @@ def migrate(root, backup):
                     for table in ('forecast_entries', 'forecast_outcomes'):
                         for dependent in source_db.execute(f'SELECT * FROM {table} WHERE forecast_id=?', (forecast[0],)):
                             target_db.execute(f'INSERT INTO {table} VALUES({",".join("?" for _ in dependent)})', dependent)
+            for crow in cache_rows:
+                target_db.execute(
+                    'INSERT OR REPLACE INTO rolling_cache(kind,identity,version,observed_at,published_at,payload,sha256,first_received_at) '
+                    'VALUES(?,?,?,?,?,?,?,?)',
+                    crow,
+                )
     finally:
         source_db.close()
         target_db.close()
@@ -84,6 +100,6 @@ def migrate(root, backup):
         # Administrator login is renamed; existing member sessions remain valid.
         accounts.execute("DELETE FROM sessions WHERE member='stock'")
     result = {'book_id': book['id'], 'member_id': member, 'positions': len(book['positions']),
-              'trades': len(book.get('trades', [])), 'research_versions': len(rows), 'backup': str(backup)}
+              'trades': len(book.get('trades', [])), 'research_versions': len(rows) + len(cache_rows), 'backup': str(backup)}
     (backup / 'migration.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
     return result

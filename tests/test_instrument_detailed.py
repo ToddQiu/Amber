@@ -14,7 +14,8 @@ class DetailedAnalysisTests(unittest.TestCase):
         for analysis, position, expected in (
             ({}, {'market': 'CN', 'symbol': '601169.SS', 'name': '北京银行'}, '个股分析-北京银行-601169.SS.pdf'),
             ({}, {'market': 'CN', 'symbol': '515230.SS', 'name': '软件ETF国泰'}, 'ETF分析-软件ETF国泰-515230.SS.pdf'),
-            ({'asset_type': 'etf'}, {'market': 'US', 'symbol': 'SOXX', 'name': '半导体/ETF'}, 'ETF分析-半导体-ETF-SOXX.pdf'),
+            ({'asset_type': 'etf'}, {'market': 'US', 'symbol': 'SOXX', 'name': '半导体/ETF'}, 'ETF分析-SOXX-SOXX.pdf'),
+            ({'asset_type': 'etf'}, {'market': 'HK', 'symbol': '03033.HK', 'name': '半导体/ETF'}, 'ETF分析-半导体-ETF-03033.HK.pdf'),
             ({'asset_type': 'fund'}, {'market': 'FUND', 'symbol': '000001', 'name': '基金'}, '基金分析-基金-000001.pdf'),
         ):
             self.assertEqual(InstrumentAnalysis._instrument_filename(analysis, position), expected)

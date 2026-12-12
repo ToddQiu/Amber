@@ -27,6 +27,7 @@ function setup() {
   });
   const run = code => vm.runInContext(code, context);
   run(readFileSync(resolve(__dirname, '../src/quant_news_monitor/ui/app.js'), 'utf8'));
+  run(readFileSync(resolve(__dirname, '../src/quant_news_monitor/ui/portfolio_chart.js'), 'utf8'));
   run(`api = (...args) => apiMock(...args);
     briefAfterTitle = () => {};
     renderPortfolioTechnicalAnalysis = () => {};

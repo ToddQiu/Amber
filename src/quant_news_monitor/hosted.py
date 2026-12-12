@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .webapp import AppState, DashboardHandler, UI_DIR
 from .hosted_accounts import HostedAccounts
+from . import hosted_mini
 from .config import member_credentials
 from .config_store import ConfigStore
 from . import hosted_views as views
@@ -110,11 +111,11 @@ class HostedState(AppState):
     assistant_enabled = False
     portfolio_desktop_notifications = False
 
-    def __init__(self, config_path, *, start_asset_monitor=True, shared_directory=None, report_books=None, public_sentiment_provider=None):
+    def __init__(self, config_path, *, start_asset_monitor=True, shared_directory=None, report_books=None, public_sentiment_provider=None, shared_services=None):
         self.shared_directory = shared_directory
         self.report_books = report_books
         self.public_sentiment_provider = public_sentiment_provider
-        super().__init__(config_path, start_asset_monitor=start_asset_monitor)
+        super().__init__(config_path, start_asset_monitor=start_asset_monitor, shared_services=shared_services)
 
     def briefing_config(self):
         raw = super().briefing_config()
@@ -169,10 +170,15 @@ class HostedServer(ThreadingHTTPServer):
         self._group_states = {}
         self._shared_states = {}
         self._state_lock = threading.Lock()
+        self._admin_directory_lock = threading.Lock()
+        self._admin_directory_cache = None
+        self._admin_directory_revision = 0
         self._request = threading.local()
         self.credential_digest = hashlib.sha256(("admin:" + key).encode("ascii")).digest()
         self._slots = threading.BoundedSemaphore(32)
         super().__init__(address, HostedHandler)
+        from .shared_services import SharedMarketPool
+        self.shared_pool = SharedMarketPool(state)
         from .daily_sentiment import DailySentiment
         self.daily_sentiment = DailySentiment(state.config_path.parent / "data" / "daily_sentiment.db",
                                               enabled=state._analysis_auto_enabled)
@@ -235,14 +241,34 @@ class HostedServer(ThreadingHTTPServer):
         with self._state_lock:
             return self.group_state(int(identity))
 
+    def invalidate_admin_directory(self) -> None:
+        with self._admin_directory_lock:
+            self._admin_directory_revision += 1
+            self._admin_directory_cache = None
+
     def admin_directory(self):
+        import time as _time
+        import copy as _copy
+        workspaces = list(self.active_workspaces())
+        cache_key = (
+            self._admin_directory_revision,
+            tuple((selector, path.stat().st_mtime_ns if path.is_file() else 0) for selector, _, path in workspaces),
+            self.owner_state.portfolio_monitor.snapshot().get("updated_at"),
+        )
+        now = _time.monotonic()
+        with self._admin_directory_lock:
+            cached = self._admin_directory_cache
+            if cached and cached[0] > now and cached[1] == cache_key:
+                return _copy.deepcopy(cached[2])
         rows = []
-        for selector, name, _ in self.active_workspaces():
+        for selector, name, _ in workspaces:
             state = self.admin_workspace(selector)
             # Call the base method to avoid recursively including that member's grants.
             directory = AppState.portfolio_directory(state)
             rows.extend(dict(book, owner_workspace=selector, owner_name=name, role='edit')
                         for book in directory['portfolios'])
+        with self._admin_directory_lock:
+            self._admin_directory_cache = (_time.monotonic() + 5.0, cache_key, _copy.deepcopy(rows))
         return rows
 
     def group_state(self, group):
@@ -250,9 +276,11 @@ class HostedServer(ThreadingHTTPServer):
         if group not in self._group_states:
             root = self.owner_state.config_path.parent
             config = initialize_workspace(root / 'groups' / str(group), self.template)
+            shared_services = self.shared_pool.for_workspace(ConfigStore(config), f'group:{group}')
             self._group_states[group] = HostedState(config, start_asset_monitor=self.owner_state._analysis_auto_enabled,
                 shared_directory=partial(self.shared_directory, group=group),
-                report_books=partial(self.group_report_books, group), public_sentiment_provider=self.sentiment_snapshot)
+                report_books=partial(self.group_report_books, group), public_sentiment_provider=self.sentiment_snapshot,
+                shared_services=shared_services)
         return self._group_states[group]
 
     def member_state(self, user, *, include_disabled=False):
@@ -272,8 +300,10 @@ class HostedServer(ThreadingHTTPServer):
                     raise PermissionError("账号已停用")
                 root = self.owner_state.config_path.parent / "members" / user
                 config = initialize_workspace(root, self.template)
+                shared_services = self.shared_pool.for_workspace(ConfigStore(config), f'member:{user}')
                 self._member_states[user] = HostedState(config, start_asset_monitor=self.owner_state._analysis_auto_enabled,
-                                                        shared_directory=partial(self.shared_directory, user), public_sentiment_provider=self.sentiment_snapshot)
+                                                        shared_directory=partial(self.shared_directory, user), public_sentiment_provider=self.sentiment_snapshot,
+                                                        shared_services=shared_services)
             return self._member_states[user]
 
     def restore_members(self):
@@ -292,6 +322,7 @@ class HostedServer(ThreadingHTTPServer):
 
     def set_member_enabled(self, user, enabled):
         self.accounts.enable(user, enabled)
+        self.invalidate_admin_directory()
         if enabled:
             self.member_state(user)
         else:
@@ -352,6 +383,11 @@ class HostedHandler(DashboardHandler):
         super().end_headers()
 
     def _origin_ok(self) -> bool:
+        native = hosted_mini.native_origin(self)
+        if native is not None:
+            if not native:
+                self._send_json({"error": "小程序请求来源无效"}, status=HTTPStatus.FORBIDDEN)
+            return native
         # Do not trust forwarded host/origin headers. Only the configured HTTPS site is allowed.
         hosts = self.headers.get_all("Host", [])
         origins = self.headers.get_all("Origin", [])
@@ -371,7 +407,7 @@ class HostedHandler(DashboardHandler):
         except CookieError:
             return ""
         item = cookie.get("__Host-stock_session")
-        return item.value if item else ""
+        return item.value if item and not item.value.startswith("mini_") else ""
 
     def _index_html(self, payload):
         user = self.server._request.user
@@ -391,6 +427,9 @@ class HostedHandler(DashboardHandler):
             ).encode(),1)
 
     def _user(self):
+        token = hosted_mini.bearer(self)
+        if token:
+            return self.server.accounts.identify(token)
         authorizations = self.headers.get_all("Authorization", [])
         credentials = b""
         if len(authorizations) == 1 and authorizations[0].startswith("Basic "):
@@ -525,7 +564,13 @@ class HostedHandler(DashboardHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path == "/api/release-notice":
+        if path == hosted_mini.SESSION_PATH:
+            self._mini_session()
+        elif path == "/api/desktop/release":
+            if self._origin_ok():
+                from .desktop_release import desktop_release_metadata
+                self._send_json(desktop_release_metadata(self.server.public_origin))
+        elif path == "/api/release-notice":
             self._release_notice()
         elif path == "/api/options/workspace":
             self._options_workspace()
@@ -538,14 +583,30 @@ class HostedHandler(DashboardHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        if path == "/api/release-notice":
+        if path == hosted_mini.SESSION_PATH:
+            self._mini_session()
+        elif path == "/api/release-notice":
             self._release_notice()
         elif path == "/api/options/workspace":
             self._options_workspace()
         elif path.split("/")[1] == "account":
             self._account()
+            self.server.invalidate_admin_directory()
         else:
-            super().do_POST()
+            try:
+                super().do_POST()
+            finally:
+                self.server.invalidate_admin_directory()
+
+    def do_DELETE(self):
+        try:
+            super().do_DELETE()
+        finally:
+            self.server.invalidate_admin_directory()
+
+    def _mini_session(self):
+        self._shared_book = None
+        hosted_mini.session(self)
 
     def _portfolio_whitelist(self):
         if not self._trusted_request():

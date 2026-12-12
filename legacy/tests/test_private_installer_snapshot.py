@@ -10,7 +10,7 @@ import unittest
 from contextlib import closing, redirect_stdout
 from pathlib import Path
 
-from scripts.build_private_installer import snapshot
+from legacy.scripts.build_private_installer import snapshot
 from quant_news_monitor.short_term_research import MinuteResearch
 
 

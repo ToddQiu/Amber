@@ -41,8 +41,8 @@ test('desktop shared records belong to backtest, including old startup routes an
   run('applyStartupPreferences({version:1,presentationVersion:2,research:{tab:"etf"}});setView("research",{refresh:false})');
   assert.equal(run('researchState.tab'),'etf');
   assert.equal(get('page-title').textContent,'ETF 对比');
-  assert.equal(get('nav-market').open,true);
-  assert.equal(get('nav-research').open,false);
+  assert.equal(get('nav-market').open,false);
+  assert.equal(get('nav-research').open,true);
   run('researchState.tab="cards";setView("research",{refresh:false})');
   assert.equal(get('page-title').textContent,'研究复盘');assert.equal(get('nav-backtest').open,false);
   assert.equal(get('nav-research').open,true);

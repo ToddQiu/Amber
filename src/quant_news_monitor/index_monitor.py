@@ -268,6 +268,36 @@ class IndexMonitor:
                     self._snapshot["quotes"][index].update(restored)
                     self._snapshot["quotes"][index].update(_identity(definition), restored_from_cache=True,
                                                           error="Cached quote awaiting source confirmation")
+        self._extra_watchers: dict[str, tuple[dict, ...]] = {}
+        self._rows_by_id: dict[str, dict] = {row["id"]: copy.deepcopy(row) for row in self._snapshot["quotes"]}
+
+    def _all_definitions(self) -> tuple[dict, ...]:
+        seen = {}
+        for definition in self._definitions:
+            seen[definition["id"]] = definition
+        for extra in self._extra_watchers.values():
+            for definition in extra:
+                seen.setdefault(definition["id"], definition)
+        return tuple(seen.values())
+
+    def watch_extra(self, key: str, ids: Any) -> None:
+        definitions = index_selection(ids)
+        added = False
+        with self._lock:
+            self._extra_watchers[key] = definitions
+            for definition in definitions:
+                if definition["id"] not in self._rows_by_id:
+                    self._rows_by_id[definition["id"]] = _empty_quote(definition)
+                    added = True
+            if added:
+                self._next_refresh_at = 0.0
+                self._next_research_at = 0.0
+        if added:
+            self._wake.set()
+
+    def unwatch_extra(self, key: str) -> None:
+        with self._lock:
+            self._extra_watchers.pop(key, None)
 
     def configure(self, ids: Any) -> dict:
         definitions = index_selection(ids)
@@ -277,7 +307,9 @@ class IndexMonitor:
                 self._config_store.set_value("index_watchlist", list(ids))
             rows = {row["id"]: row for row in self._snapshot["quotes"]}
             self._definitions = definitions
-            self._snapshot["quotes"] = [rows.get(d["id"], _empty_quote(d)) for d in definitions]
+            self._snapshot["quotes"] = [rows.get(d["id"], self._rows_by_id.get(d["id"], _empty_quote(d))) for d in definitions]
+            for quote_row in self._snapshot["quotes"]:
+                self._rows_by_id.setdefault(quote_row["id"], copy.deepcopy(quote_row))
             self._generation += 1
             self._next_refresh_at = 0.0
             self._next_research_at = 0.0
@@ -298,14 +330,33 @@ class IndexMonitor:
             raise ValueError("Invalid or future quote timestamp")
 
     def snapshot(self) -> dict[str, Any]:
-        from .index_outlook import build_index_research
         with self._lock:
             result = copy.deepcopy(self._snapshot)
             definitions = self._definitions
-            result["selected_ids"] = [d["id"] for d in definitions]
-            result["catalog"] = [_identity(d) for d in INDEX_CATALOG]
             references = copy.deepcopy(self._references)
-            result["research_refresh_in_progress"] = bool(self._research_thread and self._research_thread.is_alive())
+            research_running = bool(self._research_thread and self._research_thread.is_alive())
+        return self._build_snapshot(definitions, result, references, research_running)
+
+    def snapshot_for(self, ids: Any) -> dict[str, Any]:
+        definitions = index_selection(ids)
+        with self._lock:
+            result = {
+                "schema_version": self._snapshot.get("schema_version", 1),
+                "updated_at": self._snapshot.get("updated_at"),
+                "interval_seconds": self.interval_seconds,
+                "quotes": [copy.deepcopy(self._rows_by_id.get(d["id"], _empty_quote(d))) for d in definitions],
+                "research_inputs": copy.deepcopy(self._snapshot.get("research_inputs", {})),
+                "research_errors": copy.deepcopy(self._snapshot.get("research_errors", {})),
+            }
+            references = copy.deepcopy(self._references)
+            research_running = bool(self._research_thread and self._research_thread.is_alive())
+        return self._build_snapshot(definitions, result, references, research_running)
+
+    def _build_snapshot(self, definitions, result, references, research_running) -> dict[str, Any]:
+        from .index_outlook import build_index_research
+        result["selected_ids"] = [d["id"] for d in definitions]
+        result["catalog"] = [_identity(d) for d in INDEX_CATALOG]
+        result["research_refresh_in_progress"] = research_running
         research_inputs = result.pop("research_inputs", {})
         research_errors = result.pop("research_errors", {})
         now = self.now()
@@ -355,8 +406,11 @@ class IndexMonitor:
                 result["refresh_in_progress"] = False
                 return result
             with self._lock:
-                rows = copy.deepcopy(self._snapshot["quotes"])
-                definitions, generation = self._definitions, self._generation
+                primary_definitions, generation = self._definitions, self._generation
+                definitions = self._all_definitions()
+                existing_primary = {r["id"]: r for r in self._snapshot["quotes"]}
+                rows = [copy.deepcopy(existing_primary.get(d["id"], self._rows_by_id.get(d["id"], _empty_quote(d))))
+                        for d in definitions]
             with ThreadPoolExecutor(max_workers=4, thread_name_prefix="index-quote") as executor:
                 jobs = {executor.submit(_fetch_index_quote, definition, self.timeout_seconds): (i, definition)
                         for i, definition in enumerate(definitions)
@@ -387,14 +441,20 @@ class IndexMonitor:
                     except Exception as exc:
                         rows[index]["error"] = f"{type(exc).__name__}: {exc}"[:400]
                     with self._lock:
+                        self._rows_by_id[definition["id"]] = copy.deepcopy(rows[index])
                         if generation == self._generation:
-                            self._snapshot["quotes"][index] = copy.deepcopy(rows[index])
+                            for idx, d in enumerate(self._definitions):
+                                if d["id"] == definition["id"]:
+                                    self._snapshot["quotes"][idx] = copy.deepcopy(rows[index])
             self._refresh_references(definitions, force=force)
             with self._lock:
                 # An older in-flight response must not undo an edited selection.
                 if generation != self._generation:
                     return self.snapshot()
-                self._snapshot.update(quotes=rows, updated_at=iso_utc(self.now()))
+                for definition, row in zip(definitions, rows):
+                    self._rows_by_id[definition["id"]] = copy.deepcopy(row)
+                primary_rows = [copy.deepcopy(self._rows_by_id.get(d["id"], _empty_quote(d))) for d in primary_definitions]
+                self._snapshot.update(quotes=primary_rows, updated_at=iso_utc(self.now()))
                 payload = copy.deepcopy(self._snapshot)
                 idle = all(_session_state(d, q, self.now())[0] in {"closed", "break"}
                            for d, q in zip(definitions, rows))
@@ -447,7 +507,7 @@ class IndexMonitor:
     def _refresh_research(self) -> None:
         from .index_outlook import collect_index_inputs
         with self._lock:
-            definitions, generation = self._definitions, self._generation
+            definitions, generation = self._all_definitions(), self._generation
             previous = copy.deepcopy(self._snapshot["research_inputs"])
         any_error = False
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="index-research-source") as executor:

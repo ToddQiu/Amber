@@ -142,7 +142,7 @@ test('largest comparable group is selected by coverage, not by attractive scores
  assert.deepEqual(first.commonMetrics,run([d,c,b]).commonMetrics);
 });
 test('mini exposes the same engine and disclosure control without network or private writes',()=>{
- const {storage}=fixture(),books=require('../miniprogram/services/portfolio_books');
+ const {storage}=fixture(),books=require('../legacy/miniprogram/services/portfolio_books');
  storage.set(books.key('signal.portfolio-research.v1'),{histories:{},events:[],peers:[own,company('B',{ps:2})],records:[],imports:[]});
  const page=loadPage('portfolio-research');page.data.target=own.target;page.render();
  assert.equal(page.data.peerEngine.ranked,1);assert.match(page.data.peerEngine.candidates[0].scoreText,/100/);

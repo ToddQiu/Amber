@@ -345,7 +345,7 @@
     try{
       const result=await api('/api/portfolio/research?year='+year+(requested?'&target='+encodeURIComponent(requested):''));
       if(selected!==portfolioContext.id||year!==performanceYear||sequence!==loadSequence||requested!==null&&requested!==target)return;
-      window.Investment?.updateFunds?.(result.funds);
+      if(typeof window!=='undefined')window.Investment?.updateFunds?.(result.funds);
       if(!targetReady){
         target=result.requested_target||(portfolio.positions||[]).filter(row=>row.asset_type==='stock').map(row=>row.market+':'+row.symbol)[0]||'';
         targetReady=Boolean(target);document.getElementById('pr-target').value=target;if(targetReady)rememberTarget();

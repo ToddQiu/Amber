@@ -7,9 +7,11 @@ from quant_news_monitor.asset_monitor import (
     _news_direction, _serialize_market_data, build_asset_outlooks,
 )
 
+TRADING_TIME = datetime(2026, 11, 30, 16, tzinfo=timezone.utc)
+
 
 def yield_payload():
-    now = int(datetime.now(timezone.utc).timestamp()) // 300 * 300
+    now = int(TRADING_TIME.timestamp()) // 300 * 300
     stamps = [now - 900 - (299 - index) * 300 for index in range(300)]
     return {"chart": {"result": [{
         "meta": {"symbol": "^FVX", "instrumentType": "INDEX", "currency": "USD",
@@ -24,6 +26,11 @@ def yield_payload():
 
 
 class TreasuryMonitorTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME)
+        self.clock.start()
+        self.addCleanup(self.clock.stop)
+
     def fetch(self, raw=None):
         with patch("quant_news_monitor.asset_monitor._read_json", return_value=raw or yield_payload()):
             return _fetch_treasury_market_data(1)
@@ -55,7 +62,7 @@ class TreasuryMonitorTests(unittest.TestCase):
     def test_bond_bearish_news_points_to_yield_up_not_bond_up(self):
         data = self.fetch()
         news = [{"asset": "US5Y", "impact_score": -.8, "direction": "bearish",
-                 "published_at": datetime.now(timezone.utc).isoformat(), "title": "5-year yields rise"}]
+                 "published_at": TRADING_TIME.isoformat(), "title": "5-year yields rise"}]
         rows = _build_probabilities({"US5Y": data}, news, {})
         self.assertIsNone(rows[0]["up_probability"])
         self.assertGreater(rows[1]["up_probability"], 50)

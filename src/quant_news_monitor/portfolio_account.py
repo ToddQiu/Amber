@@ -146,7 +146,8 @@ def apply_account(result, snapshot, account, *, now=None):
             valid = bool(session and stamp and max(session.open, min(now, session.close) - _REFERENCE_AGE) <= stamp
                          <= min(now + timedelta(minutes=1), session.close + timedelta(minutes=5))
                          and regular_price and regular_price > 0 and previous and previous > 0
-                         and not row.get("quote_fetch_error") and (has_regular or row.get("quote_session") not in {"pre", "post", "overnight"}))
+                         and not (row.get("quote_fetch_error") or (not has_regular and row.get("quote_error")))
+                         and (has_regular or row.get("quote_session") not in {"pre", "post", "overnight"}))
             daily_amount = (row["quantity"] * (regular_price - previous)) if valid else None
             row["daily_pnl"] = daily_amount
             rate = amount(rates.get(currency))
@@ -156,7 +157,7 @@ def apply_account(result, snapshot, account, *, now=None):
             row["daily_previous_value_base"] = convert(row["quantity"] * previous, currency) if valid else None
             daily_quote = {"price": regular_price, "quote_time": regular_time,
                            "status": "closed" if valid and now >= session.close else quote["status"],
-                           "error": row.get("quote_fetch_error")}
+                           "error": row.get("quote_fetch_error") or (row.get("quote_error") if not has_regular else None)}
         daily_fx = conversion_current(snapshot, currency, base, now, reference_since=fx_reference_since)
         if row["daily_pnl_base"] is None:
             continue
@@ -277,12 +278,13 @@ def apply_account(result, snapshot, account, *, now=None):
     priced_cost += sum(r["cost_value_base"] for r in included if r["pnl_base"] is not None and r["cost_value_base"] is not None)
     summary["total_pnl_pct"] = summary["total_pnl_base"] / priced_cost * 100 if priced_cost > 0 and summary["total_pnl_base"] is not None else None
     if principal is not None or cash_balances:
-        valid = (current and principal_base and principal_base > 0
+        principal_positive = bool(principal_base and round(principal_base, 2) > 0)
+        valid = (current and principal_positive
                  and conversion_current(snapshot, principal_currency, base, now))
         rate = (net_assets / principal_base - 1) * 100 if valid else None
         summary.update(principal_return_pct=rate, principal_loss_pct=max(0, -rate) if rate is not None else None,
                        principal_pnl_cny=(net_assets - principal_base) * denominator if valid and denominator else None,
-                       principal_status="available" if valid else "incomplete" if not complete else "unset" if not principal_base else "unavailable")
+                       principal_status="available" if valid else "incomplete" if not complete else "unset" if not principal_positive else "unavailable")
     elif summary.get("principal_status") == "available" and (
             not current or not conversion_current(snapshot, principal_currency, base, now)):
         summary.update(principal_return_pct=None, principal_loss_pct=None,

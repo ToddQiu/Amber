@@ -41,4 +41,15 @@ function isDownloadUrl(value, appUrl = APP_URL) {
   } catch { return false; }
 }
 
-module.exports = { APP_URL, isAppUrl, isExternalUrl, isBriefingPdfUrl, isDownloadUrl };
+function isDesktopInstallerUrl(value, appUrl = APP_URL) {
+  try {
+    const url = new URL(value);
+    const origin = new URL(appUrl);
+    const localHost = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    const schemeOk = url.protocol === "https:" || (localHost && url.protocol === "http:");
+    return schemeOk && url.origin === origin.origin && !url.username && !url.password
+      && /^\/downloads\/STock-Setup-[0-9A-Za-z._-]+\.exe$/.test(url.pathname);
+  } catch { return false; }
+}
+
+module.exports = { APP_URL, isAppUrl, isExternalUrl, isBriefingPdfUrl, isDownloadUrl, isDesktopInstallerUrl };

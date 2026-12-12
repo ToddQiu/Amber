@@ -143,3 +143,4 @@ def supplement_company_financials(rows, target, *, now=None):
             if message not in errors:
                 errors.append(message)
     return result, errors
+

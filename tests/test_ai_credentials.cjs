@@ -15,6 +15,7 @@ function setup() {
     window:{setTimeout,clearTimeout},localStorage:{getItem(){return null;},setItem(...args){storage.push(args);}}});
   const run=code=>vm.runInContext(code,context);
   run(fs.readFileSync('src/quant_news_monitor/ui/app.js','utf8'));
+  run(fs.readFileSync('src/quant_news_monitor/ui/settings_view.js','utf8'));
   context.notify=(message,type)=>messages.push({message,type});
   context.request=async(path,options)=>{requests.push({path,body:options.body});return {...status,provider:options.body.provider,model:options.body.model,
     base_url:options.body.base_url,configured:!options.body.clear,source:options.body.clear?'none':'windows_dpapi'};};

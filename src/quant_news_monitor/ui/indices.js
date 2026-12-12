@@ -168,7 +168,9 @@ function indexResearch(definition, original) {
       const cell = el("div", `probability-cell probability-${direction}`);
       cell.append(el("strong", "", available ? `${value.toFixed(1)} 点` : "--"));
       const track = el("div", "probability-track"), fill = el("span");
-      fill.setAttribute("style", `width:${available ? Math.max(0, Math.min(100, value)) : 0}%`); track.append(fill); cell.append(track);
+      const pct = `${available ? Math.max(0, Math.min(100, value)) : 0}%`;
+      if (fill.style) fill.style.width = pct; else fill.setAttribute("style", `width:${pct}`);
+      track.append(fill); cell.append(track);
       values.append(cell);
     });
     const signal = available ? row.signal : "待确认";

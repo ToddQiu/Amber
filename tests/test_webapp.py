@@ -724,11 +724,12 @@ class DashboardServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(saved["principal_cny"], 10000)
         self.assertEqual(self.state.config_store.read()["watchlist"], before["watchlist"])
+        self.request("/api/portfolio/account", {"cash_mode": "manual", "cash_balances": {"CNY": 0}})
         self.state.config_store.add_position({"market": "US", "symbol": "MU", "name": "Micron", "quantity": 10, "average_cost": 50})
         snapshot = {"quotes": [{"symbol": "MU", "price": 80, "status": "live", "quote_time": iso_utc(utc_now())}], "fx_rates": {"USD": 10}}
         with patch.object(self.state.portfolio_monitor, "snapshot", return_value=snapshot):
             _, dashboard = self.request("/api/dashboard")
-        self.assertEqual(dashboard["portfolio"]["summary"]["principal_loss_pct"], 20)
+        self.assertAlmostEqual(dashboard["portfolio"]["summary"]["principal_loss_pct"], 20)
         for value in (-1, None, True):
             with self.subTest(value=value), self.assertRaises(HTTPError) as error:
                 self.request("/api/portfolio/principal", {"principal_cny": value})

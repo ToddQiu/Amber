@@ -28,7 +28,7 @@ function harness(){
     querySelector:get,querySelectorAll:s=>s==='[data-settings-target]'?actions:s==='#analysis-mode-control button'?modes:[]};
   const context=vm.createContext({document,window:{},Date,URLSearchParams,console});
   const run=code=>vm.runInContext(code,context);
-  run(app);run(workbench);
+  run(app);run(fs.readFileSync('src/quant_news_monitor/ui/settings_view.js','utf8'));run(workbench);
   run('globalThis.setView=value=>globalThis.selectedView=value;globalThis.openSocialWebSettings=()=>globalThis.socialOpened=true');
   return {get,actions,context,run,document};
 }

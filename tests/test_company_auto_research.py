@@ -84,6 +84,15 @@ def test_ready_legacy_cn_snapshot_upgrades_financial_periods_once(tmp_path):
     with patch.object(r,'refresh',return_value=True) as refresh:
         assert not r.ensure_company(target,now=now)
         refresh.assert_not_called()
+    # A partial/unavailable CN financial_supplement that already ran must also respect the 6h cooldown.
+    own['financial_supplement']={'fields':['revenue_growth'],'status':'partial'}
+    with patch.object(r,'refresh',return_value=True) as refresh:
+        assert not r.ensure_company(target,now=now)
+        refresh.assert_not_called()
+    own['financial_supplement']={'fields':[],'status':'unavailable'}
+    with patch.object(r,'refresh',return_value=True) as refresh:
+        assert not r.ensure_company(target,now=now)
+        refresh.assert_not_called()
 
 
 def test_valid_industry_containing_only_own_company_is_not_a_network_failure(tmp_path):

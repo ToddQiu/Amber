@@ -156,6 +156,8 @@ class PortfolioBookTests(unittest.TestCase):
         self.assertEqual(len(monitor.snapshot(book)["risk"]["events"]), 1)
 
     def test_http_account_selection_and_research_are_client_local(self):
+        self.enterContext(patch("quant_news_monitor.portfolio_research.PortfolioResearch.ensure_analysis", return_value=False))
+        self.enterContext(patch("quant_news_monitor.portfolio_research.PortfolioResearch.ensure_company", return_value=False))
         app = AppState(self.path, start_asset_monitor=False)
         server = DashboardServer(("127.0.0.1", 0), app)
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()

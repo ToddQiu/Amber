@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -7,6 +8,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -135,6 +137,7 @@ class SocialStore:
     def __init__(self, path: Path, ledger: ResearchLedger | None = None):
         self.path = path
         self.ledger = ledger
+        self._revision = 0
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._session() as db:
             db.executescript(SCHEMA)
@@ -170,6 +173,7 @@ class SocialStore:
                     collected_at=excluded.collected_at, origin=excluded.origin, context=excluded.context""",
                     (p["platform"], p["id"], p["text"], p["url"], p["author"], p["published_at"], p["collected_at"], json.dumps(p["metrics"]), p["origin"], json.dumps(p.get("context") or {})))
                 added += not bool(exists)
+        self._revision += 1
         return added
 
     def save_run(self, run: dict) -> None:
@@ -179,6 +183,7 @@ class SocialStore:
             cutoff = iso_utc(utc_now()-timedelta(days=15))
             db.execute("DELETE FROM social_posts WHERE published_at < ?", (cutoff,))
             db.execute("DELETE FROM social_runs WHERE checked_at < ?", (cutoff,))
+        self._revision += 1
 
     def read(self) -> tuple[list[dict], list[dict]]:
         with self._session() as db:
@@ -490,6 +495,9 @@ class SocialSentimentMonitor:
         self._thread = None
         self._worker = None
         self._refreshing = False
+        self._revision = 0
+        self._cache_lock = threading.Lock()
+        self._snapshot_cache: dict[tuple, tuple[float, dict]] = {}
         self._next_allowed: dict[str, datetime] = {}
         self._last_error = None
         self.web_client = PublicDiscussionClient(root / "data" / "social_web_cache.db")
@@ -658,7 +666,13 @@ class SocialSentimentMonitor:
                 source["changed_at"] = iso_utc(utc_now())
                 self._next_allowed.pop(platform, None)
         self.config.set_value("social_sentiment", settings)
+        self._bump_revision()
         self._wake.set()
+
+    def _bump_revision(self) -> None:
+        with self._cache_lock:
+            self._revision += 1
+            self._snapshot_cache.clear()
 
     def import_posts(self, payload: dict) -> dict:
         raw_posts = payload.get("posts")
@@ -669,6 +683,7 @@ class SocialSentimentMonitor:
         normalized = [normalize_post(p, str(p.get("platform") or payload.get("platform") or "")) for p in raw_posts]
         inserted = self.store.save_posts(normalized)
         self._record_opinions(normalized)
+        self._bump_revision()
         return {"inserted": inserted, "received": len(normalized)}
 
     def _record_opinions(self, posts: list[dict]) -> None:
@@ -758,25 +773,107 @@ class SocialSentimentMonitor:
                     run["diagnostics"].update(failure_stage=getattr(exc, "stage", stage), latest_error=run["message"])
                     self._next_allowed[platform] = utc_now() + timedelta(seconds=getattr(exc, "retry_seconds", 300))
                 self.store.save_run(run)
+                self._bump_revision()
         except Exception:
             self._last_error = "采集任务未完成，请检查本机配置和数据存储；后台将自动重试"
         finally:
             with self._lock:
                 self._refreshing = False
+            self._bump_revision()
             self._wake.set()
+
+    def feature_summary(self) -> dict:
+        """Lightweight runtime/source summary for /api/features without discovery or full dashboard build."""
+        all_watches = load_config(self.config.path).watchlist
+        watches = tuple(w for w in all_watches if w.market != "FUND")
+        settings = self.settings()
+        keywords = settings.get("stock_keywords", {})
+        now = utc_now()
+        with self._cache_lock:
+            now_mono = time.monotonic()
+            store_rev = getattr(self.store, "_revision", 0)
+            for key, entry in list(self._snapshot_cache.items()):
+                if len(key) > 5 and key[5] != store_rev:
+                    self._snapshot_cache.pop(key, None)
+                    continue
+                if entry[0] > now_mono and entry[1].get("sources") is not None:
+                    cached = entry[1]
+                    return {
+                        "runtime": copy.deepcopy(cached["runtime"]),
+                        "summary": {"web_directional_count": cached["summary"]["web_directional_count"]},
+                        "sources": copy.deepcopy(cached["sources"]),
+                    }
+        posts, runs = self.store.read()
+        cutoff = now - timedelta(hours=24)
+        sources = []
+        web_directional_count = 0
+
+        for key, definition in PLATFORMS.items():
+            source = ((settings.get("sources") or {}).get(key) or {})
+            configured = self._configured(key, settings)
+            current_runs = [r for r in runs if r["platform"] == key and r["status"] != "not_configured"
+                            and configured and (not source.get("changed_at") or
+                                                strict_time(r["checked_at"]) > strict_time(source["changed_at"]))]
+            latest = next(iter(current_runs), {})
+            status = latest.get("status", "waiting") if configured else "not_configured"
+            last = latest.get("checked_at")
+            interval = public_source_interval(key, settings.get("web_interval_seconds", 300)) if key in WEB_SOURCES else settings.get("interval_seconds", 60)
+            if status in {"connected", "partial"} and last and (now - strict_time(last)).total_seconds() > max(900, interval * 3):
+                status = "stale"
+            waiting_message = "授权数据源地址未配置" if definition["mode"] == "feed" else "平台授权令牌或数据源地址未配置"
+            if key in WEB_SOURCES:
+                waiting_message = "网页采集未启用"
+            sources.append({"key": key, "name": definition["name"], "configured": configured, "status": status,
+                            "message": (latest.get("message") or "连接已保存，尚未验证") if configured else waiting_message})
+        for post in posts:
+            if post.get("origin") == "web" and post.get("platform") in WEB_SOURCES:
+                if post.get("platform") == "x" and str(post.get("author") or "").lstrip("@").casefold() == "realdonaldtrump":
+                    continue
+                try:
+                    ts = strict_time(post["published_at"])
+                except ValueError:
+                    continue
+                if cutoff <= ts <= now:
+                    text = opinion_text(post)
+                    if any(directional_opinion(social_stock_text(text, w, additional=keywords.get(f"{w.market}:{w.symbol}", ()))) for w in watches):
+                        web_directional_count += 1
+        return {
+            "runtime": {"enabled": settings.get("enabled", True), "web_connected_count": sum(s["status"] == "connected" for s in sources if s["key"] in WEB_SOURCES)},
+            "summary": {"web_directional_count": web_directional_count},
+            "sources": sources,
+        }
 
     def snapshot(self, *, hours: int = 24, platform: str = "all", sample_scope: str = "all", sample_query: str = "") -> dict:
         if hours not in {1, 24, 168} or platform not in {*PLATFORMS, "all"}:
             raise ValueError("不支持的时间窗口或平台")
         if sample_scope not in {"all", "matched", "unmatched"} or not isinstance(sample_query, str) or len(sample_query) > 100:
             raise ValueError("不支持的样本筛选，搜索内容最多 100 字")
-        posts, runs = self.store.read()
         all_watches = load_config(self.config.path).watchlist
         watches = tuple(w for w in all_watches if w.market != "FUND")
         settings = self.settings()
         keywords = settings.get("stock_keywords", {})
         now = utc_now()
         trump = self._trump_snapshot(all_watches, keywords, now)
+        cache_key = (
+            hours,
+            platform,
+            sample_scope,
+            sample_query,
+            self._revision,
+            getattr(self.store, "_revision", 0),
+            self._refreshing,
+            json.dumps(settings, sort_keys=True),
+            tuple((w.market, w.symbol, w.name, tuple(w.aliases)) for w in all_watches),
+            tuple((k, self.tokens[k].source()) for k in ("x", "threads")),
+            tuple((p.get("id"), p.get("created_at")) for p in trump["posts"][:20]),
+            trump["runtime"].get("status"),
+            int(now.timestamp() // 5),
+        )
+        with self._cache_lock:
+            cached = self._snapshot_cache.get(cache_key)
+            if cached and cached[0] > time.monotonic():
+                return copy.deepcopy(cached[1])
+        posts, runs = self.store.read()
         trump_ids = {str(post.get("id")) for post in trump["posts"]}
         ordinary_posts = [post for post in posts if not (post["platform"] == "x" and
                           (str(post.get("author") or "").lstrip("@").casefold() == "realdonaldtrump"
@@ -786,6 +883,24 @@ class SocialSentimentMonitor:
         cutoff = now-timedelta(hours=hours)
         sources, active_runs = [], []
         current_signature = matching_signature(watches, keywords)
+        post_texts = {id(p): opinion_text(p) for p in posts}
+        post_watch_matches: dict[int, dict[str, dict]] = {}
+
+        def _watch_matches(p: dict) -> dict[str, dict]:
+            pid = id(p)
+            cached_matches = post_watch_matches.get(pid)
+            if cached_matches is not None:
+                return cached_matches
+            text = post_texts[pid]
+            found = {}
+            for watch in watches:
+                wkey = f"{watch.market}:{watch.symbol}"
+                analysis = directional_opinion(social_stock_text(text, watch, additional=keywords.get(wkey, ())))
+                if analysis:
+                    found[wkey] = analysis
+            post_watch_matches[pid] = found
+            return found
+
         for key, definition in PLATFORMS.items():
             source = ((settings.get("sources") or {}).get(key) or {})
             url = source.get("feed_url") or ""
@@ -836,7 +951,7 @@ class SocialSentimentMonitor:
                                                  "failure_stage": latest_failure.get("diagnostics", {}).get("failure_stage"),
                                                  "success_rate": round(100*successes/len(health_runs), 1) if health_runs else None,
                                                  "consecutive_failures": failures,
-                                                 "matched_count": sum(any(directional_opinion(social_stock_text(opinion_text(p), w, additional=keywords.get(f"{w.market}:{w.symbol}", ()))) for w in watches) for p in source_posts),
+                                                 "matched_count": sum(bool(_watch_matches(p)) for p in source_posts),
                                                  "latest_published_at": max((p["published_at"] for p in source_posts), default=None)},
                                       "next_request_at": next_request, "retry_at": next_request if status in {"error", "blocked"} else None})
         active_runs.sort(key=lambda r: r["checked_at"], reverse=True)
@@ -869,10 +984,11 @@ class SocialSentimentMonitor:
         result["summary"]["web_sample_count"] = len(web_posts)
         samples = []
         for post in web_posts:
-            opinions = {}
-            for watch in (*watches, *candidates):
+            opinions = dict(_watch_matches(post))
+            text = post_texts.get(id(post)) or opinion_text(post)
+            for watch in candidates:
                 key = f"{watch.market}:{watch.symbol}"
-                analysis = directional_opinion(social_stock_text(opinion_text(post), watch, additional=keywords.get(key, ())))
+                analysis = directional_opinion(social_stock_text(text, watch, additional=keywords.get(key, ())))
                 if analysis:
                     opinions[key] = analysis
             if opinions:
@@ -918,6 +1034,10 @@ class SocialSentimentMonitor:
                              "last_attempt_at": max((s["checked_at"] for s in sources if s["checked_at"]), default=None),
                              "last_success_at": max((s["last_success_at"] for s in sources if s["last_success_at"]), default=None),
                              "can_refresh": not self._refreshing and any(s["configured"] and not s["next_request_at"] for s in selected_sources)}
+        with self._cache_lock:
+            if len(self._snapshot_cache) >= 8:
+                self._snapshot_cache.pop(next(iter(self._snapshot_cache)))
+            self._snapshot_cache[cache_key] = (time.monotonic() + 15.0, copy.deepcopy(result))
         return result
 
     def _trump_snapshot(self, watches, keywords, now):

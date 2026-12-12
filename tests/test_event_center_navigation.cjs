@@ -72,6 +72,6 @@ test('mini event group preserves every old link, query and last event subview', 
   assert.equal(reopened.data.query, 'NVDA');
   assert.equal(reopened.data.sections.length, 4);
   assert.equal(reopened.data.eventTabs.length, 5);
-  assert.match(fs.readFileSync('miniprogram/pages/monitor/index.wxml','utf8'), /scroll-into-view="event-tab-\{\{tab\}\}"/);
+  assert.match(fs.readFileSync('legacy/miniprogram/pages/monitor/index.wxml','utf8'), /scroll-into-view="event-tab-\{\{tab\}\}"/);
   page.onHide();
 });

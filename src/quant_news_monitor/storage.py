@@ -438,7 +438,7 @@ class NewsStore:
                     a.polarity AS alert_polarity,
                     a.level AS alert_level
                 FROM alerts AS a
-                JOIN current_news_items AS n ON n.fingerprint = a.fingerprint
+                CROSS JOIN current_news_items AS n ON n.fingerprint = a.fingerprint
                 WHERE n.analyzed_at IS NOT NULL AND n.source != 'demo' AND n.title NOT LIKE '[演示数据]%'
                   AND n.published_at >= ?
                   AND CASE WHEN json_valid(n.analysis_metadata) THEN

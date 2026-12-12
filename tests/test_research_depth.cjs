@@ -81,7 +81,7 @@ test('unknown sectors and cash cannot disappear from peer concentration context'
  }
 });
 test('mini scenario drafts survive reopen, stay per target, and enter immutable judgment text',()=>{
- const {storage}=fixture(),books=require('../miniprogram/services/portfolio_books');wx.pageScrollTo=()=>{};
+ const {storage}=fixture(),books=require('../legacy/miniprogram/services/portfolio_books');wx.pageScrollTo=()=>{};
  storage.set(books.key('signal.portfolio-research.v1'),{histories:{'US:AAPL':{...history(),currency:'USD'}},peers:[],events:[]});
  let page=loadPage('portfolio-research');page.onShow();
  for(const [key,value] of Object.entries({annual_eps:'2',multiple:'6',period:'FY2027',basis:'QA assumption'}))page.valuationInput({currentTarget:{dataset:{key}},detail:{value}});

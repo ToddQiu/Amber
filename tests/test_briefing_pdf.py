@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from quant_news_monitor.briefing import BriefingMonitor
+from quant_news_monitor.briefing import BriefingMonitor, data_gaps
 from quant_news_monitor.briefing_pdf import write_briefing_pdf
 from quant_news_monitor.market_sessions import Session
 
@@ -369,7 +369,7 @@ class PdfMonitorTests(unittest.TestCase):
         self.assertTrue(self.monitor.export_pdf(report_id)["accepted"])
         record = self.done(report_id)
         self.assertEqual(record["pdf"]["status"], "ready")
-        self.assertEqual(self.writes[0]["report"], frozen_record()["report"])
+        self.assertEqual(self.writes[0]["report"], {**frozen_record()["report"], "data_gaps": data_gaps(frozen_record()["report"])})
         self.assertFalse(self.monitor.export_pdf(report_id)["accepted"])
         self.assertEqual(self.monitor.pdf_file(report_id).parent, self.monitor.path.parent / "reports/2026/11")
         self.assertEqual(self.monitor.snapshot()["reports"][0]["pdf"], record["pdf"])
@@ -402,7 +402,7 @@ class PdfMonitorTests(unittest.TestCase):
         self.monitor.export_pdf(report_id)
         record = self.done(report_id)
         self.assertEqual(record["status"], "partial")
-        self.assertEqual(record["report"], frozen_record()["report"])
+        self.assertEqual(record["report"], {**frozen_record()["report"], "data_gaps": data_gaps(frozen_record()["report"])})
         self.assertEqual(record["pdf"]["status"], "failed")
         self.assertIn("磁盘", record["pdf"]["error"])
         with self.assertRaises(FileNotFoundError):

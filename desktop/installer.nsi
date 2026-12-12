@@ -10,6 +10,9 @@ Unicode true
 !ifndef UNINSTALL_REG_KEY
   !define UNINSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\STockDesktop"
 !endif
+!ifndef VERSION
+  !define VERSION "1.2.0"
+!endif
 
 Name "STock"
 OutFile "${OUTPUT}"
@@ -20,10 +23,10 @@ SetCompressor /SOLID zlib
 SetDatablockOptimize on
 ShowInstDetails show
 ShowUninstDetails show
-VIProductVersion "1.1.0.0"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1033 "ProductName" "STock"
 VIAddVersionKey /LANG=1033 "FileDescription" "STock Windows desktop installer"
-VIAddVersionKey /LANG=1033 "FileVersion" "1.1.0"
+VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "STock"
 
 !define MUI_ICON "${PAYLOAD}\resources\app\logo.ico"
@@ -97,7 +100,7 @@ Section "STock" Main
     WriteRegDWORD HKCU "${REG_KEY}" "Shortcuts" 1
   ${EndIf}
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayName" "STock"
-  WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayVersion" "1.1.0"
+  WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayIcon" "$INSTDIR\STock.exe"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

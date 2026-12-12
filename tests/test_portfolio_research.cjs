@@ -3,7 +3,7 @@ const C=require('../src/quant_news_monitor/ui/portfolio_research_core');
 const {fixture,loadPage}=require('./mini_harness.cjs');
 const now=Date.parse('2026-10-22T20:00:00Z'),DAY=86400000;
 function points(count=65){return Array.from({length:count},(_,i)=>({time:new Date(now-(count-i)*DAY).toISOString(),close:100+i+Math.sin(i),volume:1000+i}));}
-test('shared desktop and mini engines stay identical',()=>assert.equal(require('node:fs').readFileSync('src/quant_news_monitor/ui/portfolio_research_core.js','utf8'),require('node:fs').readFileSync('miniprogram/services/portfolio_research_core.js','utf8')));
+test('shared desktop and mini engines stay identical',()=>assert.equal(require('node:fs').readFileSync('src/quant_news_monitor/ui/portfolio_research_core.js','utf8'),require('node:fs').readFileSync('legacy/miniprogram/services/portfolio_research_core.js','utf8')));
 test('cash and complete coverage drive concentration, never normalize missing values away',()=>{
  const result=C.portfolio([{market:'US',symbol:'AAPL',name:'Apple',currency:'USD',sector:'Tech',value:80},{market:'US',symbol:'MSFT',value:20}],{cash_base:100,position_limit:35});
  assert.equal(result.max,40);assert.equal(result.top5,50);assert.equal(result.cash,50);assert.equal(result.alerts.length,1);
@@ -38,7 +38,7 @@ test('post dedup and imported observation time prevent retrospective backfill fr
  assert.throws(()=>C.validateImport({attention:[{...imported.attention[0],count:101}]},now));
 });
 test('mini official names, currency changes and explicit historical cost conversion',()=>{
- fixture();const w=require('../miniprogram/services/workspace');
+ fixture();const w=require('../legacy/miniprogram/services/workspace');
  const row=w.savePosition({name:'Orange',market:'US',symbol:'AAPL',currency:'USD',cost:780,cost_currency:'HKD',cost_fx_rate:1/7.8,cost_fx_date:'2026-10-01',quantity:2});
  assert.equal(row.name,'Apple Inc.');assert.ok(Math.abs(row.cost-100)<1e-9);assert.equal(row.original_cost,780);
  const editor=loadPage('editor',{kind:'position',id:row.id});assert.equal(editor.values.cost,780);assert.equal(editor.values.cost_currency,'HKD');assert.equal(editor.values.cost_fx_rate,1/7.8);editor.onUnload();
@@ -50,30 +50,30 @@ test('mini official names, currency changes and explicit historical cost convers
 });
 
 test('new public source parsers validate identity, timestamps and scanner metric columns',async()=>{
- fixture();const api=require('../miniprogram/services/api'),q=require('../miniprogram/services/public_quotes');
+ fixture();const api=require('../legacy/miniprogram/services/api'),q=require('../legacy/miniprogram/services/public_quotes');
  const fields=Array(48).fill('');Object.assign(fields,{1:'Apple',2:'AAPL.OQ',3:'100',4:'99',30:'2026-01-02 16:00:00',46:'Apple Inc.'});
  const payload={code:0,data:{usAAPL:{qt:{usAAPL:fields}}}};assert.equal(q.parse(payload,'US','AAPL').price_time,'2026-01-02T21:00:00.000Z');
  assert.throws(()=>q.parse(payload,'US','MSFT'));fields[30]='2099-01-02 16:00:00';assert.throws(()=>q.parse(payload,'US','AAPL'));
  api.readSource=async(url,ttl,options)=>{assert.equal(options.body.columns.length,22);return {fetchedAt:new Date().toISOString(),data:{data:[{s:'NASDAQ:AAPL',d:['AAPL','Apple Inc.','Technology','Hardware',1000,20,1,0.5,100,1793655000,1.9,2,4,10,12,15,8,'USD','stock',['common'],true,30]}]}};};
- const rows=await require('../miniprogram/services/portfolio_research').peerMetrics([{symbol:'AAPL',exchange:'NASDAQ'}]);assert.equal(rows[0].pe.value,20);assert.equal(rows[0].eps_forecast,1.9);assert.match(rows[0].earnings_date,/^2026-/);
+ const rows=await require('../legacy/miniprogram/services/portfolio_research').peerMetrics([{symbol:'AAPL',exchange:'NASDAQ'}]);assert.equal(rows[0].pe.value,20);assert.equal(rows[0].eps_forecast,1.9);assert.match(rows[0].earnings_date,/^2026-/);
  assert.equal(rows[0].dividend_yield.value,1);assert.equal(rows[0].payout_ratio.value,30);assert.equal(rows[0].payout_ratio.provider_field,'dividend_payout_ratio_ttm');
  api.readSource=async(url,ttl,options)=>{assert.match(url,/\/china\/scan$/);assert.equal(options.body.filter[0].right,'Major Banks');assert.deepEqual(options.body.range,[0,16]);return {fetchedAt:new Date().toISOString(),data:{data:[{s:'SSE:601398',d:['601398','ICBC','Finance','Major Banks',1000,null,3,2,100,null,null,.6,2,10,12,15,null,'CNY','stock',['common'],true,null]}]}};};
- const banks=await require('../miniprogram/services/portfolio_research').peerMetrics([],'CN','Major Banks');assert.equal(banks[0].target,'CN:601398.SS');assert.equal(banks[0].market_cap.currency,'CNY');assert.equal(banks[0].pe,null);
+ const banks=await require('../legacy/miniprogram/services/portfolio_research').peerMetrics([],'CN','Major Banks');assert.equal(banks[0].target,'CN:601398.SS');assert.equal(banks[0].market_cap.currency,'CNY');assert.equal(banks[0].pe,null);
 });
 
 test('mini native-currency sort remains valid without unrelated CNY rates',()=>{
- fixture();const w=require('../miniprogram/services/workspace');
+ fixture();const w=require('../legacy/miniprogram/services/workspace');
  for(const [symbol,price] of [['AAPL',10],['MSFT',20]])w.savePosition({market:'US',symbol,currency:'USD',quantity:1,cost:5,manual_price:price,price_date:'2026-01-01'});
  w.saveAccount({base_currency:'USD',principal_currency:'USD',cash:0});
  const page=loadPage('portfolio');page.setData({sortIndex:1});page.render();assert.equal(page.data.rows[0].symbol,'MSFT');assert.equal(page.data.total,'30.00');
 });
 test('mini quote refresh is bounded parallel and renders incremental progress without dropping cached rows',async()=>{
- fixture();const w=require('../miniprogram/services/workspace'),q=require('../miniprogram/services/quotes');for(const symbol of ['AAPL','MSFT','NVDA','MU'])w.savePosition({market:'US',symbol,name:'Alias',currency:'USD',quantity:1,cost:1});
+ fixture();const w=require('../legacy/miniprogram/services/workspace'),q=require('../legacy/miniprogram/services/quotes');for(const symbol of ['AAPL','MSFT','NVDA','MU'])w.savePosition({market:'US',symbol,name:'Alias',currency:'USD',quantity:1,cost:1});
  let active=0,peak=0;q.refresh=async()=>{active++;peak=Math.max(peak,active);await new Promise(r=>setTimeout(r,5));active--;throw Error('synthetic offline');};q.refreshRates=async()=>{};
  const page=loadPage('portfolio');page.visible=true;await page.refresh();assert.equal(peak,3);assert.equal(page.data.loading,false);assert.equal(page.data.rows.length,4);assert.match(page.data.error,/synthetic offline/);
 });
 
 test('leaving research during refresh releases the spinner and rejects late UI writes',async()=>{
- fixture();const service=require('../miniprogram/services/portfolio_research'),page=loadPage('portfolio-research');let finish,valid;
+ fixture();const service=require('../legacy/miniprogram/services/portfolio_research'),page=loadPage('portfolio-research');let finish,valid;
  service.refresh=async(target,progress,active)=>{valid=active;await new Promise(r=>finish=r);};page.onShow();const pending=page.refresh();assert.equal(page.data.loading,true);page.onHide();page.onShow();assert.equal(page.data.loading,false);assert.equal(valid(),false);finish();await pending;assert.equal(page.data.loading,false);
 });

@@ -25,6 +25,8 @@ function setup() {
     window: {requestAnimationFrame() {}},
   });
   vm.runInContext(readFileSync(resolve(__dirname, '../src/quant_news_monitor/ui/app.js'), 'utf8'), context);
+  vm.runInContext(readFileSync(resolve(__dirname, '../src/quant_news_monitor/ui/korea_stocks.js'), 'utf8'), context);
+  vm.runInContext(readFileSync(resolve(__dirname, '../src/quant_news_monitor/ui/assets_view.js'), 'utf8'), context);
   return {nodes, run: code => vm.runInContext(code, context)};
 }
 

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {selectCompanies, validateNotes, sourceUrl} from '../pages/core.mjs';
-const data=JSON.parse(readFileSync(new URL('../src/quant_news_monitor/company_landscape.json',import.meta.url),'utf8'));
+const data=JSON.parse(readFileSync(new URL('../../src/quant_news_monitor/company_landscape.json',import.meta.url),'utf8'));
 
 test('all 25 public entities and default order',()=>{
   assert.equal(selectCompanies(data,{}).length,25);
