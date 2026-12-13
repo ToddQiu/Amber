@@ -61,6 +61,7 @@
 .pw-inline > .negative { color: var(--negative); }
 .portfolio-position-compact .portfolio-asset-quote .pw-quote-direction { font-size: 12px; font-weight: 400; white-space: nowrap; }
 .portfolio-asset-quote .pw-quote-direction:not(.positive):not(.negative) { color: var(--muted); }
+.portfolio-position-panel { container-type: inline-size; }
 #portfolio-holdings-toolbar { flex-direction: row; flex-wrap: wrap; gap: 8px; }
 #portfolio-holdings-toolbar > [hidden] { display: none; }
 #portfolio-holdings-toolbar .portfolio-search-box { flex: 1 1 130px; min-width: 120px; max-width: 180px; }
@@ -90,6 +91,18 @@
 #portfolio-holdings-toolbar[data-mode="research"] .secondary-button { padding: 0 8px; min-height: 36px; font-size: 12px; white-space: nowrap; }
 #portfolio-holdings-toolbar[data-mode="research"] .pw-header-tools { gap: 6px; }
 #portfolio-holdings-toolbar[data-mode="research"] .pw-mode-tabs button { padding: 0 6px; }
+@container (max-width: 1100px) {
+  #portfolio-holdings-toolbar,
+  #portfolio-holdings-toolbar .portfolio-list-tools,
+  #portfolio-holdings-toolbar .pw-header-tools { gap: 6px; }
+  #portfolio-holdings-toolbar .portfolio-search-box { flex-basis: 120px; padding-inline: 7px; }
+  #portfolio-holdings-toolbar .portfolio-search-box input { min-width: 0; }
+  #portfolio-holdings-toolbar .portfolio-type-filter button,
+  #portfolio-holdings-toolbar .pw-mode-tabs button { min-width: 38px; padding-inline: 6px; }
+  #portfolio-holdings-toolbar .portfolio-sort-control select { width: 122px; }
+  #portfolio-holdings-toolbar .portfolio-group-control select { width: 90px; }
+  #portfolio-holdings-toolbar .secondary-button { min-height: 36px; padding-inline: 8px; font-size: 12px; }
+}
 .pw-inline-zone { overflow: hidden; text-overflow: ellipsis; }
 .portfolio-position-compact .pw-position-signal {
   display: block; min-width: 0; min-height: 0; margin: 2px 0 0; padding: 0;

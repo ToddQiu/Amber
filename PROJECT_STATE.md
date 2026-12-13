@@ -1,6 +1,6 @@
 # STock 当前状态
 
-最近核对于 2026-12-12（北京时间）。接手时先看 [待办](TODO.md)，再按任务查 [业务约定](DECISIONS.md) 和 [更新记录](CHANGELOG.md)。如有新提交或新发布，以最新核验结果更新本页。
+最近核对于 2026-12-13（北京时间）。接手时先看 [待办](TODO.md)，再按任务查 [业务约定](DECISIONS.md) 和 [更新记录](CHANGELOG.md)。如有新提交或新发布，以最新核验结果更新本页。
 
 ## 从哪里继续
 
@@ -13,6 +13,8 @@
 | 小程序 | [云端候选](miniprogram-cloud/README.md) · [历史分支](legacy/README.md) | 新开发从云端候选开始，旧直连版已归档 |
 
 ## 版本与核对方法
+
+- 12 月 13 日持仓工具栏调整已通过本地离线 Electron 布局测量和 16 项界面测试。网站登录页可达，生产 SSH 在认证前断开，待部署及两端在线验收。仅改共用样式，沿用 1.2.0 安装包。
 
 - 私有仓库为 [ToddQiu/STock](https://github.com/ToddQiu/STock)，主分支为 `main`。用 Git 和远端实际提交判断是否同步。旧的按日期命名的交接稿仅供追溯。
 - 本地 [桌面版本](desktop/package.json) 与网站 [桌面发布接口](https://stockfortodd.kdns.fr/api/desktop/release) 已核对为 **1.2.0**。接口只证明在发安装包的版本。云端服务是否运行某次提交需单独核实。
