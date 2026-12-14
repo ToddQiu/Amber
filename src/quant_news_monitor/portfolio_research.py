@@ -544,7 +544,7 @@ class PortfolioResearch:
 
     def daily_snapshot(self, year, *, simulate=False):
         from .portfolio_book import get_portfolio
-        from .portfolio_daily import daily_pnl, extra_targets
+        from .portfolio_daily import daily_pnl, extra_targets, read_settlement
 
         book = get_portfolio(self.app.config_store.read(), self.portfolio_id)
         _, extra = extra_targets(book, year)
@@ -555,7 +555,9 @@ class PortfolioResearch:
             busy = self.performance_busy
             histories = {**annual.get("daily_history", {}), **annual.get("histories", {})}
         snapshot = self.app.portfolio_monitor.snapshot(self.portfolio_id)
-        result = daily_pnl(book, histories, year, snapshot.get("fx_rates") or {}, simulate=simulate)
+        statement = None if simulate else read_settlement(self.ledger.path.parent, self.portfolio_id, year)
+        result = daily_pnl(book, histories, year, snapshot.get("fx_rates") or {},
+                           simulate=simulate, statement=statement)
         if annual.get("daily_failed") or annual.get("errors"):
             result["notes"].append("部分行情未能更新，保留有日期的历史收盘记录")
         return {**result, "portfolio_id": self.portfolio_id, "busy": busy,

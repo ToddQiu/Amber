@@ -1,4 +1,5 @@
 """Daily P&L uses the selected portfolio's ledger and actual market sessions."""
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -101,3 +102,41 @@ def test_different_book_and_year_cannot_reuse_old_rows(tmp_path):
         research.performance = {"year":2026, "histories":HISTORY}
         assert research.daily_snapshot(2025)["days"] == []
         assert PortfolioResearch(app, ident).daily_snapshot(2026)["days"] == []
+
+
+def test_private_settlement_closed_cycles_and_missing_fills(tmp_path):
+    ident = "a"*32
+    def row(day, units, price, kind="交易过户", symbol="600001.SS"):
+        return dict(date=day, symbol=symbol, name=symbol, units=units, price=price,
+                    side=("买入" if units > 0 else "卖出") if kind == "交易过户" else None, kind=kind)
+
+    statement = {"portfolio_id": ident, "rows": [
+        row("2025-12-31", 10, 10), row("2025-12-31", 10, 0, "份额分拆"),
+        row("2026-01-05", 10, 0, "权益登记"), row("2026-01-05", -10, .2, "权益挂牌"),
+        row("2026-01-05", 10, None, symbol="000001.SZ"),
+        row("2026-01-06", -20, 6), row("2026-01-07", -10, None, symbol="000001.SZ")],
+        "closes":{"2025-12-31":{"600001.SS":11},
+                  "2026-01-05":{"600001.SS":5.8,"000001.SZ":10},
+                  "2026-01-06":{"000001.SZ":11}}}
+    private = tmp_path / "daily-settlements"
+    private.mkdir()
+    (private / (ident + ".json")).write_text(json.dumps(statement), encoding="utf-8")
+    book = {"id": ident, "positions": [], "trades": []}
+    app = SimpleNamespace(research_ledger=ResearchLedger(tmp_path/"research.db"),
+        config_store=SimpleNamespace(read=lambda: {"portfolio":{},"portfolios":[book]}),
+        portfolio_monitor=SimpleNamespace(snapshot=lambda _: {"fx_rates":{}}))
+    with patch.object(PortfolioResearch, "ensure_analysis", return_value=False):
+        research = PortfolioResearch(app, ident)
+        assert PortfolioResearch(app).daily_snapshot(2026)["days"] == []
+        assert research.daily_snapshot(2026, simulate=True)["days"] == []
+        assert research.daily_snapshot(2025)["days"][-1]["amount"] == 10
+        packet = research.daily_snapshot(2026)
+        days = {d["date"]:d for d in packet["days"]}
+        assert days["2026-01-05"]["amount"] == 6
+        assert days["2026-01-05"]["state"] == "partial"
+        assert days["2026-01-05"]["rate"] is None
+        assert days["2026-01-06"]["amount"] == 14
+        assert days["2026-01-06"]["rate"] == pytest.approx(1400/216)
+        assert days["2026-01-07"]["amount"] is None
+        assert book == {"id":ident, "positions":[], "trades":[]}
+        assert "rows" not in packet and "closes" not in packet

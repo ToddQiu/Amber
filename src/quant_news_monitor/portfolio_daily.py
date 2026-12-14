@@ -1,6 +1,7 @@
 """Daily securities P&L from the selected book, independent of weight simulations."""
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
@@ -79,7 +80,64 @@ def _import_day(row):
     return stamp.astimezone(ZoneInfo(zone)).date().isoformat()
 
 
-def daily_pnl(book, histories, year, fx, *, now=None, simulate=False):
+def read_settlement(directory, portfolio_id, year):
+    """Read only the selected owner's private, closed-cycle statement."""
+    path = directory / "daily-settlements" / f"{portfolio_id}.json"
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data["portfolio_id"] != portfolio_id:
+        raise ValueError("结算记录与组合不符")
+    if data["rows"][0]["date"][:4] <= str(year) <= data["rows"][-1]["date"][:4]:
+        return data
+
+
+def _settlement_days(statement, year, titles):
+    # A transfer voucher has signed units. Rights entries are not stock trades
+    # or proof of a net cash payment. A split takes effect after that day's close.
+    events = defaultdict(lambda: defaultdict(list))
+    names = {}
+    for row in statement["rows"]:
+        if row["side"] or row["kind"] == "份额分拆":
+            symbol = row["symbol"]
+            events[row["date"]][symbol].append(row)
+            names[symbol] = row["name"]
+    days, units, previous = {}, Counter(), {}
+    start, end = min(events), max(events)
+    for y in range(int(start[:4]), min(year, int(end[:4])) + 1):
+        for stamp, (_, close) in _sessions("CN", y).items():
+            if not start <= stamp <= end:
+                continue
+            if not close and not units:
+                continue
+            parts, gaps, basis = {}, [], sum(previous.values())
+            if close:
+                for symbol in sorted(units.keys() | events[stamp].keys()):
+                    key = "CN:" + symbol
+                    rows = events[stamp][symbol]
+                    trades = [row for row in rows if row["side"]]
+                    qty = units[symbol] + sum(row["units"] for row in trades)
+                    before = previous.pop(symbol, 0)
+                    after = qty * statement["closes"][stamp][symbol] if qty else 0
+                    if qty:
+                        previous[symbol] = after
+                    units[symbol] = qty + sum(r["units"] for r in rows if r["kind"] == "份额分拆")
+                    if not units[symbol]:
+                        del units[symbol]
+                    if y != year:
+                        continue
+                    titles.setdefault(key, names[symbol])
+                    if any(not _positive(r["price"]) for r in trades):
+                        gaps.append(names[symbol] + "（凭证无成交价）")
+                        continue
+                    basis += sum(r["units"] * r["price"] for r in trades if r["units"] > 0)
+                    parts[key] = after - before - sum(r["units"] * r["price"] for r in trades)
+            if y == year and (parts or gaps or basis):
+                days[stamp] = (parts, gaps, basis)
+    return days
+
+
+def daily_pnl(book, histories, year, fx, *, now=None, simulate=False, statement=None):
     """Replay quantities and net trade flows. Never distribute a missing close across days."""
     now = now or datetime.now(timezone.utc)
     base = book.get("base_currency", "CNY")
@@ -156,6 +214,12 @@ def daily_pnl(book, histories, year, fx, *, now=None, simulate=False):
         notes.append("登记估值没有可比收盘价，未计入")
         missing.append("登记估值")
 
+    settled = {}
+    if statement and not simulate:
+        settled = _settlement_days(statement, year, titles)
+        if settled:
+            notes.append("中国结算记录按过户日估算，收盘价来自 Yahoo Finance 和新浪。"
+                         "未扣税费，红利仅计已确认到账部分。深市缺成交价时仅更新数量，当日不计该标的盈亏。")
     days = []
     day = date(year, 1, 1)
     until = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
@@ -164,6 +228,15 @@ def daily_pnl(book, histories, year, fx, *, now=None, simulate=False):
         day += timedelta(days=1)
         total, basis, parts, gaps = 0., 0., {}, []
         traded = waiting = held = False
+        if stamp in settled:
+            changes, gaps, capital = settled[stamp]
+            held, traded = True, bool(changes or gaps)
+            if _positive(rates.get(base)):
+                basis = capital / rates[base]
+                parts = {k: v / rates[base] for k, v in changes.items()}
+                total = sum(parts.values())
+            else:
+                gaps.append("中国结算人民币折算汇率")
         for key, item in instruments.items():
             prev, close_at = item["sessions"][stamp]
             qty = item["qty"]
@@ -196,7 +269,7 @@ def daily_pnl(book, histories, year, fx, *, now=None, simulate=False):
                 continue
             fees = sum(r["fee"] + r.get("extra_buy_fee", 0) for r in trades)
             amount = (end * (after or 0) - start_value - buys + sells - fees) * item["rate"]
-            parts[key] = amount
+            parts[key] = parts.get(key, 0) + amount
             total += amount
         for row in dividends.get(stamp, []):
             key, currency = _key(row), row["currency"]
