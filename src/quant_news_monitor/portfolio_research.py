@@ -228,7 +228,10 @@ def fetch_performance_history(target, year, *, now=None, recent=False):
                        "adjusted_close": adjusted_close if valid(adjusted_close) else None})
     if not points:
         raise ValueError("没有已完成且有效的年度日线")
-    return {"points": points, "currency": currency, "source": "Yahoo Finance · 来源复权收盘",
+    splits = [datetime.fromtimestamp(event["date"], timezone.utc).astimezone(zone).date().isoformat()
+              for event in ((result.get("events") or {}).get("splits") or {}).values()
+              if isinstance(event.get("date"), (int, float))]
+    return {"points": points, "currency": currency, "source": "Yahoo Finance · 来源复权收盘", "splits": splits,
             "source_url": "https://finance.yahoo.com/quote/" + urllib.parse.quote(symbol, safe="") + "/history/",
             "observed_at": now.isoformat(), "source_quote_at": quote_time.isoformat() if quote_time else None, "year": year}
 
@@ -406,6 +409,7 @@ class PortfolioResearch:
         self.lock = threading.RLock()
         self.busy, self.thread, self.error = False, None, None
         self.performance_busy, self.performance_thread = False, None
+        self._daily_targets = {}
         self._performance_targets = None
         self._performance_signature = None
         rows = self.ledger.inputs(self.kind("portfolio_research"), limit=1)["items"]
@@ -433,7 +437,8 @@ class PortfolioResearch:
             data = copy.deepcopy(self.data)
             data.update(busy=self.busy, error=self.error)
             performance = self.performance if year is None or self.performance.get("year") == year else self.performances.get(year, {"year": year, "histories": {}, "errors": []})
-            data["performance"] = {**copy.deepcopy(performance), "busy": self.performance_busy}
+            data["performance"] = {**copy.deepcopy({key: value for key, value in performance.items()
+                                                     if not key.startswith("daily_")}), "busy": self.performance_busy}
             data["performance"].update(current_targets=current_targets,
                                        stale=sorted(performance.get("targets", [])) != current_targets
                                        or performance.get("input_signature", current_signature) != current_signature)
@@ -537,6 +542,25 @@ class PortfolioResearch:
             self.company_status = dict(sorted(self.company_status.items(), key=lambda item: item[1].get("attempted_at") or "")[-200:])
             self.ledger.observe(self.kind("portfolio_company_status"), "workspace", copy.deepcopy(self.company_status))
 
+    def daily_snapshot(self, year, *, simulate=False):
+        from .portfolio_book import get_portfolio
+        from .portfolio_daily import daily_pnl, extra_targets
+
+        book = get_portfolio(self.app.config_store.read(), self.portfolio_id)
+        _, extra = extra_targets(book, year)
+        with self.lock:
+            self._daily_targets[year] = extra
+            self.ensure_analysis(year)
+            annual = self.performance if self.performance.get("year") == year else self.performances.get(year, {})
+            busy = self.performance_busy
+            histories = {**annual.get("daily_history", {}), **annual.get("histories", {})}
+        snapshot = self.app.portfolio_monitor.snapshot(self.portfolio_id)
+        result = daily_pnl(book, histories, year, snapshot.get("fx_rates") or {}, simulate=simulate)
+        if annual.get("daily_failed") or annual.get("errors"):
+            result["notes"].append("部分行情未能更新，保留有日期的历史收盘记录")
+        return {**result, "portfolio_id": self.portfolio_id, "busy": busy,
+                "observed_at": annual.get("observed_at")}
+
     def ensure_analysis(self, year=None, *, now=None):
         """Fetch missing/stale inputs; quotes and quantities are recalculated locally by the view."""
         now = now or datetime.now(timezone.utc)
@@ -546,15 +570,17 @@ class PortfolioResearch:
         targets = self._current_targets()
         signature = self._current_signature()
         with self.lock:
-            if self._closing or not targets or self.performance_busy:
+            extra = self._daily_targets.get(year, [])
+            if self._closing or not (targets or extra) or self.performance_busy:
                 return False
             previous = self.performance if self.performance.get("year") == year else self.performances.get(year, {})
             try:
                 age = (now - datetime.fromisoformat(previous.get("observed_at", ""))).total_seconds()
             except (TypeError, ValueError):
                 age = float("inf")
-            interval = 300 if previous.get("errors") or self.analysis.get("errors") else 1800
+            interval = 300 if previous.get("errors") or self.analysis.get("errors") or previous.get("daily_failed") else 1800
             if (previous.get("year") == year and sorted(previous.get("targets", [])) == targets
+                    and (not extra or previous.get("daily_targets") == extra)
                     and previous.get("input_signature", signature) == signature
                     and 0 <= age < interval):
                 return False
@@ -677,6 +703,22 @@ class PortfolioResearch:
         try:
             collected = self.prepare_analysis_export(year)
             result = collected.pop("performance")
+            with self.lock:
+                extra = self._daily_targets.get(year, [])
+                previous = self.performances.get(year, {}).get("daily_history", {})
+            if extra:
+                # Cleared positions and the benchmark must not enter the current-weight simulation.
+                result.update(daily_targets=extra, daily_history={})
+                with ThreadPoolExecutor(max_workers=4) as executor:
+                    requests = {executor.submit(fetch_performance_history, target, year): target for target in extra}
+                    for future in as_completed(requests):
+                        target = requests[future]
+                        try:
+                            result["daily_history"][target] = future.result()
+                        except (OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError):
+                            result["daily_failed"] = True
+                            if target in previous:
+                                result["daily_history"][target] = previous[target]
             inputs = {key: collected[key] for key in ("histories", "funds", "products", "observed_at", "errors")}
             self.ledger.observe(self.kind("portfolio_performance"), str(year), result)
             self.ledger.observe(self.kind("portfolio_analysis_inputs"), "workspace", inputs)
@@ -688,6 +730,7 @@ class PortfolioResearch:
             with self.lock:
                 previous = self.performances.get(year, {})
                 self.performance = {**previous, "year": year, "histories": previous.get("histories", {}),
+                                    "daily_targets": self._daily_targets.get(year, []),
                                     "errors": [str(exc)], "observed_at": datetime.now(timezone.utc).isoformat()}
                 self.performances[year] = self.performance
         finally:

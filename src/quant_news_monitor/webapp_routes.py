@@ -14,7 +14,7 @@ import threading
 import time
 import traceback
 import webbrowser
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -389,6 +389,11 @@ class DashboardRoutesMixin:
                 query = parse_qs(parsed.query)
                 research = self.server.app_state.get_portfolio_research((query.get("portfolio_id") or ["default"])[0])
                 year = int(query["year"][0]) if "year" in query else None
+                if query.get("daily") == ["1"]:
+                    if not year or not 2000 <= year <= datetime.now(timezone.utc).year:
+                        raise ValueError("每日盈亏年份无效")
+                    self._send_json(research.daily_snapshot(year, simulate=query.get("simulate") == ["1"]))
+                    return
                 research.ensure_analysis(year)
                 target = research.company_target(query.get("target", [None])[0])
                 research.ensure_company(target)
@@ -1051,6 +1056,7 @@ class DashboardRoutesMixin:
             "/short_term.js": "short_term.js",
             "/short_term.css": "short_term.css",
             "/portfolio_research.js": "portfolio_research.js",
+            "/portfolio_daily.js": "portfolio_daily.js",
             "/movement_investigation.js": "movement_investigation.js",
             "/portfolio_research_core.js": "portfolio_research_core.js",
             "/portfolio_research.css": "portfolio_research.css",

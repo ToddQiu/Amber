@@ -170,3 +170,83 @@
   #portfolio-insights .pr-quality { margin:6px 0; }
   #portfolio-insights .pr-overview-grid th,#portfolio-insights .pr-overview-grid td { padding:6px 8px; }
 }
+
+/* Daily P&L uses a signed coral / blue calendar distinct from the quote ticker. */
+#portfolio-insights .pr-analysis-navigation .pr-tabs { overflow-x:auto; }
+#portfolio-insights.pr-daily-active :is(#pr-performance-result,.pr-data-status,.pr-basis-label,#pr-export-analysis) { display:none; }
+#portfolio-insights #pr-analysis-daily {
+  --dp-gain:#b62d3d; --dp-loss:#2457a9; --dp-up:#ffe5df; --dp-down:#e1ebff;
+  --dp-rule:1px solid var(--line);
+  max-height:none; overflow:visible; padding:16px; font-variant-numeric:tabular-nums;
+}
+#pr-analysis-daily :is(.dp-toolbar,.dp-toolbar>div,.dp-sub,.dp-dates,.dp-group,.dp-count,.dp-detail header,.dp-list>div,.dp-footer) {
+  display:flex; align-items:center; gap:10px; justify-content:space-between;
+}
+#pr-analysis-daily .dp-toolbar, #pr-analysis-daily .dp-toolbar>div, #pr-analysis-daily .dp-sub { flex-wrap:wrap; }
+#pr-analysis-daily .dp-toolbar { padding-bottom:14px; border-bottom:var(--dp-rule); }
+#pr-analysis-daily .dp-group { gap:0; border:var(--dp-rule); border-radius:6px; overflow:hidden; }
+#pr-analysis-daily :is(button,select,input) { min-height:36px; font:inherit; font-size:14px; color:var(--ink); background:var(--surface); }
+#pr-analysis-daily button { cursor:pointer; padding:6px 12px; border:0; }
+#pr-analysis-daily .dp-group button+button { border-left:var(--dp-rule); }
+#pr-analysis-daily .dp-group button[aria-pressed="true"] { background:var(--dp-down); font-weight:700; color:var(--dp-loss); }
+#pr-analysis-daily button:disabled { cursor:default; opacity:.3; }
+#pr-analysis-daily button:enabled:hover { background-color:var(--surface-muted); box-shadow:inset 0 0 0 1px var(--muted); }
+#pr-analysis-daily button:enabled:active { opacity:.78; }
+#pr-analysis-daily button:focus-visible { outline:2px solid var(--ink); outline-offset:-3px; }
+#pr-analysis-daily .dp-layout { display:grid; grid-template-columns:minmax(0,1.85fr) minmax(240px,1fr); gap:24px; }
+#pr-analysis-daily .dp-chart, #pr-analysis-daily aside { min-width:0; }
+#pr-analysis-daily aside { border-left:var(--dp-rule); padding-left:22px; }
+#pr-analysis-daily .dp-sub { min-height:40px; margin:12px 0; }
+#pr-analysis-daily .dp-sub>span,#pr-analysis-daily small,#pr-analysis-daily .dp-count,
+#pr-analysis-daily .dp-method,#pr-analysis-daily .dp-empty { color:var(--muted); font-size:14px; }
+#pr-analysis-daily .dp-dates { gap:4px; flex-wrap:wrap; }
+#pr-analysis-daily .dp-dates button { line-height:1; padding:0 12px; font-size:24px; }
+#pr-analysis-daily .dp-dates input { width:auto; padding:4px; font-weight:700; }
+#pr-analysis-daily .dp-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; text-align:center; }
+#pr-analysis-daily .dp-grid>span { color:var(--muted); font-size:14px; padding:4px 0; }
+#pr-analysis-daily .dp-grid .dp-other { opacity:.6; }
+#pr-analysis-daily .dp-grid.months { grid-template-columns:repeat(4,minmax(0,1fr)); }
+#pr-analysis-daily .dp-grid.months .dp-cell { min-height:92px; }
+#pr-analysis-daily .dp-cell { padding:4px 1px; min-height:56px; border-radius:4px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; }
+#pr-analysis-daily .dp-cell b { font-size:clamp(12px,1.04vw,16px); overflow-wrap:anywhere; }
+#pr-analysis-daily .dp-cell small { font-size:14px; color:var(--ink); }
+#pr-analysis-daily .dp-cell.empty b::after { content:"\00a0"; }
+#pr-analysis-daily .dp-cell:is(.closed,.pending) b { font-size:12px; color:#986210; font-weight:400; }
+#pr-analysis-daily .dp-cell.today small { text-decoration:underline; text-underline-offset:3px; }
+#pr-analysis-daily .gain { color:var(--dp-gain); }
+#pr-analysis-daily .loss { color:var(--dp-loss); }
+#pr-analysis-daily .dp-grid .gain { background:var(--dp-up); }
+#pr-analysis-daily .dp-grid .loss { background:var(--dp-down); }
+#pr-analysis-daily .dp-cell[aria-pressed="true"] { box-shadow:inset 0 0 0 2px currentColor; }
+#pr-analysis-daily .dp-bars { display:flex; gap:2px; overflow-x:auto; }
+#pr-analysis-daily .dp-bars .dp-cell { flex:1 0 32px; padding:4px; }
+#pr-analysis-daily .dp-bars .dp-track { width:100%; height:260px; position:relative; }
+#pr-analysis-daily .dp-track::before { content:""; position:absolute; top:50%; left:-4px; right:-4px; border-top:var(--dp-rule); }
+#pr-analysis-daily .dp-track i { position:absolute; bottom:50%; left:15%; width:70%; background:currentColor; border-radius:2px; }
+#pr-analysis-daily .loss .dp-track i { top:50%; bottom:auto; }
+#pr-analysis-daily .dp-footer { margin-top:12px; border-top:var(--dp-rule); padding-top:12px; flex-wrap:wrap; }
+#pr-analysis-daily .dp-stats { display:grid; grid-template-columns:1.2fr 1fr; gap:10px; }
+#pr-analysis-daily .dp-stats strong { display:block; margin-top:4px; font-size:clamp(18px,1.5vw,24px); overflow-wrap:anywhere; }
+#pr-analysis-daily .dp-count { justify-content:flex-start; flex-wrap:wrap; }
+#pr-analysis-daily .dp-detail header { border-block:var(--dp-rule); padding:12px 0; }
+#pr-analysis-daily .dp-list { max-height:228px; overflow:auto; }
+#pr-analysis-daily .dp-list>div { padding:8px 0; border-bottom:var(--dp-rule); font-size:14px; }
+#pr-analysis-daily .dp-list span { min-width:0; overflow-wrap:anywhere; }
+#pr-analysis-daily .dp-method { margin:16px 0 0; padding-top:10px; border-top:var(--dp-rule); }
+#pr-analysis-daily .dp-method summary { font-size:13px; cursor:pointer; }
+#pr-analysis-daily .dp-warn { color:#925909; font-size:13px; overflow-wrap:anywhere; }
+#pr-analysis-daily .dp-empty { text-align:center; padding:30px 0; }
+@media(max-width:1120px) {
+  #pr-analysis-daily .dp-layout { grid-template-columns:minmax(0,1fr); gap:8px; }
+  #pr-analysis-daily aside { border-left:none; border-top:var(--dp-rule); padding:0; }
+}
+@media(max-width:620px) {
+  #portfolio-insights .pr-analysis-navigation .pr-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  #portfolio-insights .pr-analysis-navigation .pr-tabs button { padding-inline:2px; }
+  #portfolio-insights #pr-analysis-daily { padding:10px 6px; }
+  #pr-analysis-daily .dp-toolbar button { padding:6px; font-size:13px; }
+  #pr-analysis-daily .dp-grid { gap:1px; }
+  #pr-analysis-daily .dp-grid.months { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  #pr-analysis-daily .dp-grid .dp-cell b { font-size:11px; }
+  #pr-analysis-daily .dp-footer { font-size:13px; }
+}
