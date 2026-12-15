@@ -140,3 +140,48 @@ def test_private_settlement_closed_cycles_and_missing_fills(tmp_path):
         assert days["2026-01-07"]["amount"] is None
         assert book == {"id":ident, "positions":[], "trades":[]}
         assert "rows" not in packet and "closes" not in packet
+
+
+def test_shenzhen_midpoint_is_scoped_and_keeps_voucher_prices():
+    def fill(date, quantity, price=None, symbol="000001.SZ"):
+        return dict(date=date, symbol=symbol, name=symbol, units=quantity, price=price,
+                    side="买入" if quantity > 0 else "卖出", kind="交易过户")
+
+    first, last = "2026-01-05", "2026-01-06"
+    bar = {"low": 9.01, "high": 10}
+    statement = {"rows": [fill(first, 100), fill(first, 10, 10), fill(first, -20),
+                          fill(last, -90, 11)],
+                 "closes": {first: {"000001.SZ": 9.8}},
+                 "sz_ranges": {first: {"000001.SZ": bar}, last: {"000001.SZ": bar}}}
+    result = daily_pnl({}, {}, 2026, {}, now=NOW, statement=statement)
+    buy_day, sale_day = result["days"]
+    assert buy_day["amount"] == pytest.approx(90 * 9.8 - 80 * 9.505 - 100)
+    assert buy_day["rate"] == pytest.approx(100 * buy_day["amount"] / 1050.5)
+    assert sale_day["amount"] == 108
+    assert "2 笔深市" in result["notes"][-1]
+    assert statement["rows"][0]["price"] is None
+    assert daily_pnl({}, {}, 2026, {}, now=NOW, statement=statement, simulate=True)["days"] == []
+    for invalid in ({}, {"low": 11, "high": 10}, {"low": 0, "high": 10}):
+        statement["sz_ranges"][first]["000001.SZ"] = invalid
+        day = daily_pnl({}, {}, 2026, {}, now=NOW, statement=statement)["days"][0]
+        assert day["state"] == "partial" and day["rate"] is None
+
+
+def test_broker_overlay_replaces_only_matched_ids_and_hands_back_inventory():
+    book = {"base_currency": "CNY", "positions": [{**STOCK, "quantity": 12}],
+            "trades": [buy("01", 10, 90, id="covered"), buy("02", 1, 100, id="unique"),
+                       buy("03", 1, 92, id="later")]}
+    statement = {"rows": [{"kind":"权益登记", "side":None}], "brokers": {
+        "through":"2026-12-02", "superseded":["covered"],
+        "names":{"US:AAPL":"Apple", "HK:0700.HK":"Tencent"},
+        "days":{"2026-12-02":{"parts":{"US:AAPL":12, "HK:0700.HK":-10},
+                              "basis":{"USD":1000, "HKD":100}, "traded":True, "gaps":[]}}}}
+    days = series(book, statement=statement)
+    assert "01" not in days
+    assert days["02"]["parts"] == {"US:AAPL":91, "HK:0700.HK":-9}
+    assert days["02"]["rate"] == pytest.approx(8200 / 7790)
+    assert days["03"]["amount"] == (-5 * 11 + 5 - 1) * 7
+    assert series(book, statement=statement, simulate=True) == series(book, simulate=True)
+    statement["brokers"]["days"]["2026-12-02"]["gaps"].append("未配平")
+    assert series(book, statement=statement)["02"]["rate"] is None
+    assert len(book["trades"]) == 3
