@@ -19,6 +19,78 @@ class PortfolioDailySessionTests(unittest.TestCase):
         return build_portfolio_analysis([dict(market='US', symbol='TEST', currency='USD',
             quantity=10, average_cost=90)], snapshot, [], [], now=at(now), account={'base_currency':'CNY'})
 
+    def sold(self, flows, remaining=0, previous=100, now='2026-11-14T04:00:00+08:00'):
+        quote = dict(symbol='TEST', currency='USD', price=110, previous_close=previous,
+                     quote_time='2026-11-13T20:00:00+00:00', status='live', quote_session='regular')
+        positions = [dict(market='US', symbol='TEST', currency='USD', quantity=remaining,
+                          average_cost=90)] if remaining else []
+        book = dict(positions=positions, base_currency='USD', trades=[])
+        from quant_news_monitor.portfolio_trades import record
+        from decimal import Decimal
+        for action, qty, price, fee in flows:
+            book['trades'].append(record(position=dict(market='US',symbol='TEST', currency='USD', average_cost=90),
+                action=action, quantity=Decimal(qty), execution_price=Decimal(price), fee=Decimal(fee),
+                extra_buy_fee=Decimal(0), trade_date='2026-11-13', note='', fee_complete=True,
+                cost_amount=Decimal(qty*90), closed=action=='sell' and not remaining))
+        snapshot = dict(status='live', quotes=[quote], fx_rates={'USD':7})
+        return build_portfolio_analysis(positions, snapshot, [], [], now=at(now), account=book)
+
+    def test_close_keeps_sale_day_move_not_lifetime_profit(self):
+        result = self.sold([('sell', 10, 105, 2)])
+        s = result['summary']
+        self.assertEqual(s['daily_pnl_base'], 48)
+        self.assertEqual(s['daily_pnl_cny'], 336)
+        self.assertAlmostEqual(s['daily_pnl_pct'], 4.8)
+        self.assertEqual(s['total_market_value_base'], 0)
+        self.assertEqual(s['position_count'], 0)
+        self.assertEqual(result['trades']['summary']['realized_net_base'], 148)
+        self.assertTrue(s['daily_pnl_complete'])
+
+    def test_partial_exit_and_same_day_fills_use_prior_units_and_buy_turnover(self):
+        s = self.sold([('sell', 4, 95, 1), ('sell', 2, 101, 1)], remaining=4)['summary']
+        self.assertEqual(s['daily_pnl_base'], 20)
+        self.assertAlmostEqual(s['daily_pnl_pct'], 2)
+        s = self.sold([('buy', 10, 97, 1), ('sell', 10, 105, 2)], previous=None)['summary']
+        self.assertEqual(s['daily_pnl_base'], 77)
+        self.assertAlmostEqual(s['daily_pnl_pct'], 77 / 970 * 100)
+
+    def test_closed_position_missing_baseline_is_not_zero_or_carried_forward(self):
+        s = self.sold([('sell', 10, 105, 2)], previous=None)['summary']
+        self.assertIsNone(s['daily_pnl_base'])
+        self.assertFalse(s['daily_pnl_complete'])
+        next_day = self.sold([('sell', 10, 105, 2)], now='2026-11-16T16:00:00+00:00')
+        self.assertEqual(next_day['summary']['daily_pnl_base'], 0)
+
+    def test_quote_worker_follows_closed_symbol_only_for_its_session(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from quant_news_monitor.portfolio_monitor import PortfolioMonitor
+        from quant_news_monitor.portfolio_daily import daily_pnl
+        book = dict(base_currency='USD',positions=[],trades=self.sold([('sell',10,105,2)])['trades']['records'])
+        book['position_imports'] = [dict(market='US', symbol='TEST', action='initial', quantity=10,
+                                         recorded_at='2026-11-12T20:00:00+00:00')]
+        stamp = '2026-11-13T21:00:00+00:00'
+        quote = dict(symbol='TEST',currency='USD',price=110,previous_close=100,status='closed',quote_time=stamp)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            path.write_text(json.dumps({'portfolio':book}))
+            now = at('2026-11-14T06:00:00+08:00')
+            monitor = PortfolioMonitor(str(path), now=lambda:now, system_notifications_allowed=False)
+            with patch("quant_news_monitor.portfolio_monitor._fetch_position_quote", return_value=quote) as fetch, \
+                 patch("quant_news_monitor.portfolio_monitor._fetch_yahoo_quote", return_value={"price":7}):
+                snapshot = monitor.refresh()
+                self.assertEqual(fetch.call_count,1)
+                live = build_portfolio_analysis([],snapshot,[],[],account=book,now=now)
+                self.assertEqual(live["daily_closed"][0]["daily_pnl"],48)
+                history = {"US:TEST":{"currency":"USD","points":[{"time":"2026-11-12","close":100}]}}
+                day = daily_pnl(book,history,2026,{},now=now)["days"][-1]
+                self.assertEqual(day["parts"]["US:TEST"],48)
+                now = at('2026-11-16T16:00:00+00:00')
+                self.assertEqual(monitor.refresh()["quotes"], [])
+                self.assertEqual(fetch.call_count,1)
+
     def test_close_cycle_follows_dst_weekend_and_early_close(self):
         cases = [
             ('summer', '2026-07-11T08:00:00+08:00', '2026-07-10T20:00:00+00:00', '2026-07-09T20:00:00+00:00'),

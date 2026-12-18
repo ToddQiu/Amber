@@ -185,3 +185,16 @@ def test_broker_overlay_replaces_only_matched_ids_and_hands_back_inventory():
     statement["brokers"]["days"]["2026-12-02"]["gaps"].append("未配平")
     assert series(book, statement=statement)["02"]["rate"] is None
     assert len(book["trades"]) == 3
+
+
+def test_us_trade_recorded_after_beijing_midnight_keeps_market_session_without_rewriting():
+    sale = buy("05", 10, 105, origin="adjust", action="sell", closed=True,
+               recorded_at="2026-12-04T16:30:00+00:00")
+    book = {"base_currency":"USD", "positions":[], "trades":[buy("01",10,100),sale]}
+    from quant_news_monitor.portfolio_account import session_trades
+    groups = session_trades(book, datetime.fromisoformat("2026-12-04T17:00:00+00:00"))
+    assert ("US", "AAPL") in groups
+    assert series(book)["04"]["parts"]["US:AAPL"] == 79
+    assert sale["trade_date"] == "2026-12-05"
+    sale["trade_date"] = "2026-12-03"
+    assert series(book)["03"]["parts"]["US:AAPL"] == 29

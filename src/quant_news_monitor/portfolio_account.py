@@ -66,6 +66,57 @@ def recorded_assets(account, convert):
     return rows
 
 
+def session_trades(account, now):
+    """Only executions that changed this book during its latest exchange session."""
+    if not account.get("trades"):
+        return {}
+    from .portfolio_daily import _trades
+    sessions, groups = {}, {}
+    for trade in _trades(account):
+        market = trade["market"]
+        calendar = "CN" if market == "FUND" else market
+        if calendar not in MARKETS:
+            continue
+        if calendar not in sessions:
+            day = now.astimezone(ZoneInfo(MARKETS[calendar]["timezone"])).date()
+            sessions[calendar] = _latest_quote_session(calendar, day, now)
+        session = sessions[calendar]
+        if session and trade["trade_date"] == session.date.isoformat():
+            key = market, trade["symbol"]
+            groups.setdefault(key, (session, []))[1].append(trade)
+    return groups
+
+
+def _trade_day_pnl(row, trades, session, quote, now):
+    """Reconstruct yesterday's units. Closed lots need no post-sale mark."""
+    if any(t.get("fee") is None or t["currency"] != row["currency"] for t in trades):
+        return None
+    buys = [t for t in trades if t["action"] == "buy"]
+    sells = [t for t in trades if t["action"] == "sell"]
+    units = row["quantity"]
+    start = round(units + sum(t["quantity"] for t in sells) - sum(t["quantity"] for t in buys), 6)
+    if start < 0:
+        return None
+    repo = row["symbol"] == "204007.SS"
+    regular = row["market"] == "US" and quote.get("regular_quote_time")
+    stamp = quote_time_utc(regular or quote.get("quote_time"))
+    previous = 100 if repo else amount(quote.get("regular_previous_close" if regular else "previous_close"))
+    price = 100 if repo else amount(quote.get("regular_price" if regular else "price"))
+    if not repo and (start or units):
+        if (not stamp or not session.open <= stamp <= now + timedelta(minutes=5)
+                or stamp.astimezone(ZoneInfo(MARKETS[session.market]["timezone"])).date() != session.date
+                or quote.get("currency") not in (None, row["currency"])
+                or quote.get("error") or quote.get("status") in {"error", "waiting", "stale"}
+                or (row["market"] == "US" and not regular and quote.get("quote_session") in {"pre","post","overnight"})
+                or (start and (not previous or previous <= 0))
+                or (units and (not price or price <= 0 or row["daily_pnl_base"] is None))):
+            return None
+    sold = sum(t["gross_amount"] for t in sells)
+    basis = start * (previous or 0) + sum(t["gross_amount"] for t in buys)
+    fees = sum(t["fee"] + t.get("extra_buy_fee", 0) for t in trades)
+    return round(units * (price or 0) + sold - basis - fees, 8), basis
+
+
 def apply_account(result, snapshot, account, *, now=None):
     """Add display-unit amounts without reinterpreting stored costs or legacy CNY fields."""
     rates = {**(snapshot.get("fx_rates") or {}), "CNY": 1}
@@ -193,12 +244,52 @@ def apply_account(result, snapshot, account, *, now=None):
                         "end": min(now, session.close).isoformat(), "closed": now >= session.close}
                 except CalendarUnavailable:
                     pass
-    for key in ("total_market_value", "total_cost", "total_pnl", "daily_pnl"):
-        row_key = {"total_market_value": "market_value", "total_cost": "cost_value", "total_pnl": "pnl", "daily_pnl": "daily_pnl"}[key] + "_base"
+    active = {(r["market"], r["symbol"]): r for r in result["positions"]}
+    quotes = {q.get("symbol"): q for q in snapshot.get("quotes", [])}
+    closed = []
+    for key, (session, fills) in session_trades(account, now).items():
+        market, symbol = key
+        row = active.get(key)
+        currency = fills[-1]["currency"]
+        if row is None:
+            if not fills[-1].get("closed"):
+                continue  # Removing a holding is not an execution.
+            row = dict(market=market, symbol=symbol, quantity=0, currency=currency)
+            closed.append(row)
+        quote = quotes.get(symbol, {})
+        move = _trade_day_pnl(row, fills, session, quote, now)
+        if not source_current or not conversion_current(snapshot, currency, base, now, reference_since=fx_reference_since):
+            move = None
+        value, basis = move if move else (None, None)
+        row["daily_pnl"] = value
+        row["daily_pnl_base"] = convert(value, currency)
+        row["daily_pnl_cny"] = value * rates[currency] if value is not None and rates.get(currency) else None
+        row["daily_previous_value_base"] = convert(basis, currency)
+        row["daily_change_pct"] = value / basis * 100 if basis else None
+        if move and not row["quantity"]:
+            stamp = quote_time_utc(quote.get("regular_quote_time") or quote.get("quote_time"))
+            if not stamp:
+                stamp = quote_time_utc(fills[-1].get("recorded_at"))
+            prior_session_count += session.date < now.astimezone(ZoneInfo(MARKETS[session.market]["timezone"])).date()
+            fx_reference_count += not conversion_current(snapshot, currency, base, now)
+            delayed_count += quote.get("status") == "delayed"
+            if stamp:
+                daily_times.append(stamp)
+            try:
+                prior = _CALENDAR.previous(session.market, session.date)
+                daily_periods[market] = {"market": market, "start": prior.close.isoformat(),
+                    "end": min(now, session.close).isoformat(), "closed": now >= session.close}
+            except CalendarUnavailable:
+                pass
+    result["daily_closed"] = closed
+    contributors = result["positions"] + closed
+    for key in ("total_market_value", "total_cost", "total_pnl"):
+        row_key = {"total_market_value": "market_value", "total_cost": "cost_value", "total_pnl": "pnl"}[key] + "_base"
         values = [r[row_key] for r in result["positions"] if r[row_key] is not None]
         summary[key + "_base"] = sum(values) if values or not result["positions"] else None
-    daily_cny = [r["daily_pnl_cny"] for r in result["positions"] if r["daily_pnl_cny"] is not None]
-    summary["daily_pnl_cny"] = sum(daily_cny) if daily_cny or not result["positions"] else None
+    for key in ("daily_pnl_base", "daily_pnl_cny"):
+        values = [r[key] for r in contributors if r[key] is not None]
+        summary[key] = sum(values) if values or not contributors else None
     result["recorded_assets"] = recorded_assets(account, convert)
     included = [r for r in result["recorded_assets"] if r["included_in_market_value"]]
     for total_key, row_key in (("total_market_value", "market_value"), ("total_cost", "cost_value"), ("total_pnl", "pnl")):
@@ -263,9 +354,11 @@ def apply_account(result, snapshot, account, *, now=None):
     summary["valuation_complete"] = positions_complete
     summary["unresolved_position_count"] = len(unresolved)
     summary["valued_count"] = summary["base_valued_count"]
-    summary["daily_pnl_count"] = sum(r["daily_pnl_base"] is not None for r in result["positions"])
-    summary["daily_pnl_complete"] = not unresolved and summary["daily_pnl_count"] == len(result["positions"])
-    daily_rows = [r for r in result["positions"] if r["daily_pnl_base"] is not None]
+    daily_rows = [r for r in contributors if r["daily_pnl_base"] is not None]
+    summary["daily_pnl_count"] = len(daily_rows)
+    summary["daily_pnl_total_count"] = len(contributors)
+    summary["daily_pnl_closed_count"] = len(closed)
+    summary["daily_pnl_complete"] = not unresolved and len(daily_rows) == len(contributors)
     daily_basis = [r["daily_previous_value_base"] for r in daily_rows if r["daily_previous_value_base"] is not None]
     previous_value = sum(daily_basis) if len(daily_basis) == len(daily_rows) and all(v > 0 for v in daily_basis) else 0
     summary["daily_pnl_pct"] = summary["daily_pnl_base"] / previous_value * 100 if previous_value > 0 else None

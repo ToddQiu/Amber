@@ -344,7 +344,7 @@ class PortfolioTradeTests(unittest.TestCase):
         self.assertEqual(result["trades"]["summary"]["realized_net_base"], 456)
 
     def test_closed_portfolio_still_fetches_fx_for_trade_currency(self):
-        self.adjust(quantity=10)
+        self.adjust(quantity=10, trade_date="2026-11-02")
         monitor = PortfolioMonitor(str(self.store.path))
         with patch("quant_news_monitor.portfolio_monitor._fetch_yahoo_quote", return_value={"price": 7, "quote_time": "2026-11-01T00:00:00Z"}) as fetch:
             result = monitor.refresh()

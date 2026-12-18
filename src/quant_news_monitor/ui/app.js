@@ -1176,15 +1176,20 @@ function renderPortfolio(data) {
   const dailyCoverage = document.getElementById("portfolio-daily-coverage");
   const dailyCount = summary.daily_pnl_count ?? 0;
   const dailyNotes = portfolioDailyQuoteNotes(summary);
-  dailyCoverage.textContent = [`可计 ${dailyCount}/${summary.position_count || 0}`,
-    !dailyCount && summary.position_count ? '等待有效报价' : summary.daily_pnl_complete === false ? '部分汇总' : '',
-    ...dailyNotes].filter(Boolean).join(' · ');
-  dailyCoverage.title = dailyCoverage.textContent;
-  document.getElementById('portfolio-daily-pnl').title = dailyCoverage.textContent;
+  const dailyTotal = summary.daily_pnl_total_count ?? summary.position_count ?? 0;
+  const exits = (portfolio.daily_closed || []).map(row =>
+    `${row.symbol} ${row.daily_pnl == null ? '待核对' : (row.daily_pnl > 0 ? '+' : '') + formatPortfolioMoney(row.daily_pnl, row.currency)}`);
+  const coverage = [`可计 ${dailyCount}/${dailyTotal}`,
+    !dailyCount && dailyTotal ? '等待有效报价' : summary.daily_pnl_complete === false ? '部分汇总' : '',
+    ...exits.map(text => '清仓 ' + text), ...dailyNotes].filter(Boolean).join(' · ');
+  dailyCoverage.hidden = !exits.length;
+  dailyCoverage.textContent = exits.length === 1 ? '清仓 ' + exits[0] : exits.length ? `当日清仓 ${exits.length} 项` : '';
+  dailyCoverage.title = coverage;
+  document.getElementById('portfolio-daily-pnl').title = coverage;
   const dailyPctNode = document.getElementById('portfolio-daily-pnl-pct');
   dailyPctNode.textContent = pnlPercent(summary.daily_pnl_pct);
   dailyPctNode.className = summary.daily_pnl_pct > 0 ? 'positive' : summary.daily_pnl_pct < 0 ? 'negative' : '';
-  dailyPctNode.title = `可计算持仓的当日盈亏 ÷ 同批持仓的昨收市值；${dailyCoverage.textContent}。按当前持仓数量估算，不含日内交易和汇兑损益。`;
+  dailyPctNode.title = `当日盈亏 ÷（昨收市值＋当日买入额）。计入当日卖出及已登记交易费用，不含汇兑损益。${coverage}`;
   const pnlPct = summary.total_pnl_pct;
   const pnlPctNode = document.getElementById("portfolio-total-pnl-pct");
   pnlPctNode.textContent = pnlPercent(pnlPct);
@@ -2248,7 +2253,8 @@ function openPositionAdjust(item, action) {
   form.dataset.saving = "";
   form.elements.request_id.value = window.crypto?.randomUUID?.() || `trade-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const local = new Date();
-  form.elements.trade_date.value = `${local.getFullYear()}-${String(local.getMonth()+1).padStart(2,"0")}-${String(local.getDate()).padStart(2,"0")}`;
+  form.elements.trade_date.value = item.market === "US" ? local.toLocaleDateString("sv-SE", {timeZone:"America/New_York"})
+    : `${local.getFullYear()}-${String(local.getMonth()+1).padStart(2,"0")}-${String(local.getDate()).padStart(2,"0")}`;
   form.elements.fee.value = "";
   form.elements.extra_buy_fee.value = "0";
   form.elements.cost_fees_confirmed.checked = false;

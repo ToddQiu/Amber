@@ -331,7 +331,7 @@ def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, p
         ("浮动盈亏（计价币）", summary["total_pnl_base"]), ("现金（计价币）", summary["cash_base"]), ("应收账款（计价币）", summary.get("receivable_base", 0)), ("应付账款（计价币）", summary.get("payable_base", 0)), ("净资产（计价币）", summary["net_assets_base"]),
         ("估值完整性", "完整" if summary["base_valuation_complete"] else "不完整；可计算项为部分合计"),
         ("估值时效", "可用" if summary["valuation_current"] else "含待确认报价/汇率"),
-        ("当日盈亏覆盖", f"{summary['daily_pnl_count']}/{summary['position_count']} 个持仓"),
+        ("当日盈亏覆盖", f"{summary['daily_pnl_count']}/{summary['daily_pnl_total_count']} 个标的"),
         ("已实现净盈亏（计价币）", trades["summary"]["realized_net_base"]),
         ("已实现口径", trades["summary"]["history_note"]), ("分析口径", "买入分析、配置理由及公司研究来自已保存资料。本次导出不重新采集新闻、不生成新的评级或交易建议。")]
     totals += [(f"库存现金原币（{row['currency']}）", row["amount"]) for row in summary.get("cash_details", [])]

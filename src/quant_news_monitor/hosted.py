@@ -204,7 +204,8 @@ class HostedServer(ThreadingHTTPServer):
         metrics = ("position_count", "principal_base", "principal_status", "net_assets_base",
                    "base_valuation_complete", "valuation_current", "stale_valued_count",
                    "total_market_value_base", "total_pnl_base", "total_pnl_pct", "daily_pnl_base",
-                   "daily_pnl_pct", "daily_pnl_count", "daily_pnl_complete", "daily_pnl_quote_time",
+                   "daily_pnl_pct", "daily_pnl_count", "daily_pnl_total_count", "daily_pnl_closed_count",
+                   "daily_pnl_complete", "daily_pnl_quote_time",
                    "daily_pnl_delayed_count", "daily_pnl_prior_session_count", "daily_pnl_fx_reference_count",
                    "daily_pnl_periods", "recorded_valued_count", "recorded_valuation_dates")
         return [{"id": row["id"], "name": row["name"], "role": grants[row["id"]],

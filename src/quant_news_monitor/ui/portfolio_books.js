@@ -172,8 +172,8 @@
         node.classList.toggle('positive', s.daily_pnl_base > 0);
         node.classList.toggle('negative', s.daily_pnl_base < 0);
       }
-      row.querySelector('.portfolio-book-daily-status').textContent = !s.daily_pnl_count && s.position_count ? '等待有效行情' : s.daily_pnl_complete === false ? `部分汇总 ${s.daily_pnl_count}/${s.position_count}` : '';
-      daily.parentElement.title = [...portfolioDailyQuoteNotes(s), '按当前持仓数量估算，不含日内交易和汇兑损益'].join('；');
+      row.querySelector('.portfolio-book-daily-status').textContent = !s.daily_pnl_count && (s.daily_pnl_total_count ?? s.position_count) ? '等待有效行情' : s.daily_pnl_complete === false ? `部分汇总 ${s.daily_pnl_count}/${s.daily_pnl_total_count ?? s.position_count}` : s.daily_pnl_closed_count ? `含当日清仓 ${s.daily_pnl_closed_count} 项` : '';
+      daily.parentElement.title = [...portfolioDailyQuoteNotes(s), '含当日成交和已记费用，不含汇兑损益'].join('；');
       const pnl = row.querySelector('.portfolio-book-pnl');
       pnl.textContent = formatPortfolioMoney(s.total_pnl_base, currency, true);
       const confirmed = s.base_valuation_complete !== false && Number.isFinite(s.total_pnl_base);

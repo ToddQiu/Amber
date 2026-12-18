@@ -427,6 +427,17 @@ test('overview reads the whole portfolio directory even when the selected accoun
   assert.equal(run('overviewPortfolioBooks({portfolio:{positions:[],summary:{position_count:8}}})[0].summary.position_count'),8);
 });
 
+test('overview keeps session return after the final sale without adding a position',()=>{
+  const {run,context}=setup();
+  context.book={summary:{position_count:0,base_valuation_complete:true,total_market_value_base:0,
+    daily_pnl_total_count:1,daily_pnl_count:1,daily_pnl_base:48,daily_pnl_complete:true,daily_pnl_pct:4.8}};
+  const metrics=run('overviewPortfolioMetrics(book)');
+  assert.equal(metrics.count,0);
+  assert.equal(metrics.dailyPnl,48);
+  assert.equal(metrics.dailyReturn,4.8);
+  assert.equal(run('overviewPortfolioMetrics(book,true).dailyReturn'),null);
+});
+
 test('portfolio overview keeps cost returns, current-holding price moves and principal differences separate',()=>{
   const {run,context}=setup();
   context.book={base_currency:'USD',summary:{position_count:2,base_valuation_complete:true,stale_valued_count:0,

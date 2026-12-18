@@ -143,11 +143,13 @@ function overviewPortfolioMetrics(book, cached = false) {
   const pnl = costReturn == null ? null : number(s.total_pnl_base);
   const dailyUsable = !cached && !book.runtime?.restored_from_cache && !['stale','error','waiting'].includes(book.runtime?.status)
     && (usable || Boolean(s.daily_pnl_quote_time));
-  const dailyPnl = dailyUsable && complete && count > 0 && s.daily_pnl_complete === true
+  const dailyTotal = s.daily_pnl_total_count ?? count;
+  const dailyPnl = dailyUsable && complete && dailyTotal > 0 && s.daily_pnl_complete === true
     ? number(s.daily_pnl_base) : null;
   const value = number(s.total_market_value_base), previousValue = value == null || dailyPnl == null ? null : value - dailyPnl;
-  // This is the current holdings' price move, not a cash-flow-adjusted account return.
-  const dailyReturn = previousValue > 0 ? number(dailyPnl / previousValue * 100) : null;
+  // Legacy snapshots without a rate only included price moves of current holdings.
+  const dailyReturn = dailyPnl == null ? null : 'daily_pnl_pct' in s ? number(s.daily_pnl_pct)
+    : previousValue > 0 ? number(dailyPnl / previousValue * 100) : null;
   const capitalChange = usable && s.principal_status === "available" && principal > 0 && netAssets != null ? netAssets - principal : null;
   const reference = !usable && portfolioReferenceValuation(book, cached);
   const referencePnl = reference && count > 0 ? number(s.total_pnl_base) : null;
@@ -156,7 +158,7 @@ function overviewPortfolioMetrics(book, cached = false) {
   const dailyCount = number(s.daily_pnl_count) || 0;
   const partialDaily = dailyUsable && !s.daily_pnl_complete && dailyCount > 0 ? number(s.daily_pnl_base) : null;
   return {count, principal, netAssets, costReturn, pnl, dailyPnl, dailyReturn, capitalChange,
-    reference, referencePnl, referenceReturn, referenceCapital, partialDaily, dailyCount,
+    reference, referencePnl, referenceReturn, referenceCapital, partialDaily, dailyCount, dailyTotal,
     capitalReturn:capitalChange == null ? null : number(capitalChange / principal * 100),
     status:stale ? "上次估值 · 待行情确认" : !complete ? "估值不完整 · 待行情或汇率" : count === 0 ? "暂无证券持仓" : s.principal_status === "unavailable" ? "参考估值 · 来源有提醒" : "估值已更新"};
 }
@@ -201,7 +203,7 @@ function renderPortfolioOverview(data) {
     const dailyNotes = portfolioDailyQuoteNotes(book.summary || {});
     const dailyLabel = book.summary?.daily_pnl_delayed_count ? '前收·延迟' : '较前收参考';
     const partial = metrics.partialDaily != null;
-    add("daily-return", partial ? `前收${metrics.dailyCount}/${metrics.count}` : dailyLabel, partial ? signedMoney(metrics.partialDaily) : metrics.dailyReturn == null ? "--" : `${signedMoney(metrics.dailyPnl)} ${pnlPercent(metrics.dailyReturn)}`, partial ? metrics.partialDaily : metrics.dailyReturn, `按当前仓位估算较前收的价格变化。${partial ? '仅汇总有有效前收数据的持仓，覆盖不足，整体涨跌幅待补齐。' : ''}${dailyNotes.join(' · ') || valuationNote}`);
+    add("daily-return", partial ? `前收${metrics.dailyCount}/${metrics.dailyTotal}` : dailyLabel, partial ? signedMoney(metrics.partialDaily) : metrics.dailyReturn == null ? "--" : `${signedMoney(metrics.dailyPnl)} ${pnlPercent(metrics.dailyReturn)}`, partial ? metrics.partialDaily : metrics.dailyReturn, `较前收计算，含当日成交和已记费用。${partial ? '仅汇总有有效前收数据的持仓，覆盖不足，整体涨跌幅待补齐。' : ''}${dailyNotes.join(' · ') || valuationNote}`);
     add("principal", "登记本金", metrics.principal == null || metrics.principal === 0 ? "未设置" : money(metrics.principal), null, "手动登记的组合本金");
     add("net-assets", metrics.reference ? "参考净资产" : "净资产", money(metrics.netAssets), null, `净资产含现金。${valuationNote}`);
     const capitalChange = metrics.capitalChange ?? metrics.referenceCapital;

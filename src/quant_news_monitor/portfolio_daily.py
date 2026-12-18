@@ -21,6 +21,26 @@ def _key(row):
     return ":".join(normalize(row["market"], row["symbol"]))
 
 
+def _exchange_dated(row):
+    # Older adjustment dialogs defaulted to the device date. During the US
+    # session a Beijing date one day ahead cannot be an executed US date.
+    if row["market"] != "US" or row.get("origin") != "adjust" or not row.get("recorded_at"):
+        return row
+    try:
+        stamp = datetime.fromisoformat(row["recorded_at"])
+        if not stamp.tzinfo:
+            return row
+        day = stamp.astimezone(ZoneInfo("America/New_York")).date()
+        if row["trade_date"] != (day + timedelta(days=1)).isoformat():
+            return row
+        session = _CALENDAR.session("US", day)
+        if session and session.open <= stamp <= session.close:
+            return {**row, "trade_date": day.isoformat()}
+    except (ValueError, TypeError):
+        pass
+    return row
+
+
 def _trades(book):
     # Stand-alone historical notes do not update the book's positions.
     trades = [row for row in book.get("trades", []) if row.get("origin") in ("opening", "adjust")]
@@ -28,7 +48,7 @@ def _trades(book):
     # Use the active cycle and completed cycles, never deduplicate by date or amount.
     active = {_key(row): row["cycle_id"] for row in book.get("positions", []) if row.get("cycle_id")}
     closed = {row["cycle_id"] for row in trades if row.get("closed") and row.get("cycle_id")}
-    return [row for row in trades if not row.get("cycle_id") or _key(row) not in active
+    return [_exchange_dated(row) for row in trades if not row.get("cycle_id") or _key(row) not in active
             or row["cycle_id"] in closed or row["cycle_id"] == active[_key(row)]]
 
 
