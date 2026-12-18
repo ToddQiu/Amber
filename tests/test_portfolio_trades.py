@@ -37,6 +37,64 @@ class PortfolioTradeTests(unittest.TestCase):
                   "extra_buy_fee": 1, "trade_date": "2026-11-01", "cost_fees_confirmed": True}
         return self.store.add_historical_trade({**values, **changes})
 
+    def test_sale_settles_manual_cash_in_trade_currency_once(self):
+        self.store.set_portfolio_account({"cash_balances": {"USD": 50, "CNY": 20}})
+        self.adjust(quantity=2, fee=1, extra_buy_fee=4, request_id="partial")
+        self.assertEqual(self.account()["cash_balances"], {"USD": 289, "CNY": 20})
+        for _ in range(2):
+            self.assertIsNone(self.adjust(quantity=8, fee=1, request_id="close"))
+        account = ConfigStore(self.store.path).read()["portfolio"]
+        self.assertEqual(account["cash_balances"], {"USD": 1248, "CNY": 20})
+        result = build_portfolio_analysis([], {"quotes": [], "fx_rates": {"CNY": 1, "USD": 7}}, [], [], account=account)
+        self.assertEqual(result["summary"]["cash_base"], 8756)
+        self.assertEqual(result["summary"]["net_assets_base"], 8756)
+        self.assertEqual(result["trades"]["summary"]["realized_net_base"], 194 * 7)
+        self.manual()
+        self.assertEqual(self.account()["cash_balances"], account["cash_balances"])
+
+    def test_sale_preserves_other_currencies_and_other_portfolios(self):
+        other = self.store.save_portfolio("Another")["id"]
+        self.store.set_portfolio_account({"portfolio_id": other, "cash": 20})
+        self.store.set_portfolio_account({"cash": 10, "cash_currency": "CNY"})
+        self.adjust(quantity=10, execution_price=80.0005, fee=1)
+        self.assertEqual(self.account()["cash_balances"], {"CNY": 10, "USD": 799.01})
+        self.assertNotIn("cash", self.account())
+        self.assertEqual(self.store.read()["portfolios"][0]["cash"], 20)
+
+    def test_sale_automatic_cash_is_not_credited_twice(self):
+        self.store.set_portfolio_account({"principal": 8000, "cash_mode": "auto"})
+        self.adjust(quantity=10)
+        account = self.account()
+        self.assertNotIn("cash_balances", account)
+        result = build_portfolio_analysis([], {"quotes": [], "fx_rates": {"CNY": 1, "USD": 7}}, [], [], account=account)
+        self.assertEqual(result["summary"]["cash_base"], 9386)
+
+    def test_sale_fee_completion_posts_only_the_difference(self):
+        self.store.set_portfolio_account({"cash": 50, "cash_currency": "USD"})
+        self.adjust(quantity=10, cost_fees_confirmed=False)
+        self.assertEqual(self.account()["cash"], 1248)
+        trade = self.account()["trades"][0]
+        for _ in range(2):
+            self.store.complete_trade_fees({"id": trade["id"], "fee": 3, "extra_buy_fee": 2,
+                                            "request_id": "complete", "cost_fees_confirmed": True})
+        self.assertEqual(self.account()["cash"], 1247)
+
+    def test_missing_sale_fee_waits_for_completion(self):
+        self.store.set_portfolio_account({"cash_balances": {"USD": 50}})
+        self.store.adjust_position({"market": "US", "symbol": "MU", "action": "sell",
+                                    "quantity": 10, "execution_price": 120})
+        self.assertEqual(self.account()["cash_balances"], {"USD": 50})
+        self.store.complete_trade_fees({"id": self.account()["trades"][0]["id"], "fee": 2,
+                                        "cost_fees_confirmed": True})
+        self.assertEqual(self.account()["cash_balances"], {"USD": 1248})
+
+    def test_cash_limit_failure_preserves_position_and_history(self):
+        self.store.set_portfolio_account({"cash_balances": {"USD": 10**12}})
+        before = self.store.path.read_bytes()
+        with self.assertRaises(ValueError):
+            self.adjust(quantity=10)
+        self.assertEqual(self.store.path.read_bytes(), before)
+
     def test_partial_and_full_sales_allocate_cost_and_buy_fee_once(self):
         self.adjust(action="buy", quantity=10, execution_price=120, fee=10, cost_fees_confirmed=False)
         row = self.adjust(quantity=5, execution_price=130)

@@ -614,6 +614,7 @@ class ConfigStore:
                     extra_buy_fee=extra_fee, fee_complete=fee_complete, trade_date=when, note=note,
                     closed=closed, rationale=rationale)
                 portfolio_dividends.allocate_sale(account, position, trade)
+                portfolio_cash.settle_sale(account, trade)
                 if closed:
                     positions.remove(position)
                 else:
@@ -751,6 +752,9 @@ class ConfigStore:
             row.update(fee=portfolio_trades.amount(fee), extra_buy_fee=portfolio_trades.amount(extra),
                        net_pnl=portfolio_trades.amount(Decimal(str(row["gross_amount"])) - Decimal(str(row["cost_amount"])) - fee - extra),
                        fee_complete=True, fees_completed_at=stamp)
+            # Only reconcile sales originally tracked against manual cash.
+            if "cash_posted" in row:
+                portfolio_cash.settle_sale(account, row)
             if request:
                 row.update(fees_request_id=request["request_id"], fees_request_sha256=request["request_sha256"])
             self.write(data)

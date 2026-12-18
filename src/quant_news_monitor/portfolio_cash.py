@@ -1,6 +1,6 @@
 """Original-currency cash balances, including legacy single-currency accounts."""
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 
 def balances(account):
@@ -28,3 +28,29 @@ def normalize_balances(value, *, label="库存现金"):
             raise ValueError(f"{currency} {label}最多保留两位小数")
         result[currency] = float(number)
     return result
+
+
+def settle_sale(account, trade):
+    """Post an actual sale to manual cash, or just its delta on fee completion."""
+    from .portfolio_trades import trade_details
+
+    if mode(account) != "manual" or trade["origin"] != "adjust" or trade["action"] != "sell":
+        return
+    # The estimate already releases the sold cost plus realized P&L in auto mode.
+    movement = trade_details(trade)["cash_change"]
+    if movement is None:
+        trade["cash_posted"] = None  # Legacy submission without an explicit selling fee.
+        return
+    currency = trade["currency"]
+    posted = Decimal(str(trade.get("cash_posted") or 0))
+    proceeds = Decimal(str(movement)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    amounts = balances(account)
+    amounts[currency] = Decimal(str(amounts.get(currency, 0))) + proceeds - posted
+    amounts = normalize_balances(amounts)
+    if "cash_balances" not in account and len(amounts) == 1:
+        account["cash"] = amounts[currency]
+    else:
+        account["cash_balances"] = amounts
+        account.pop("cash", None)
+        account.pop("cash_currency", None)
+    trade["cash_posted"] = float(proceeds)
