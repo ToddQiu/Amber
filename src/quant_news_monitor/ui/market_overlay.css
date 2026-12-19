@@ -1,0 +1,71 @@
+#market-overlay {
+  max-width: 1540px;
+  margin: auto;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+#market-overlay :is(header,fieldset,.ov-slots,.ov-slot,.ov-controls,.ov-meta,.ov-legend,.ov-sub) {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#market-overlay header {margin: 0 0 16px; gap: 18px;}
+#market-overlay :is(h2,h3) {margin: 0;}
+#market-overlay :is(header span,small,p,details,.ov-meta,.ov-sub label) {color: var(--muted); font-size: 14px;}
+#market-overlay fieldset {padding: 0; margin: 0; border: 0; min-width: 0;}
+#market-overlay .ov-slot {background: white; border: 1px solid var(--line-strong); border-radius: 6px; gap: 0; padding: 0 6px 0 12px; flex-wrap: nowrap;}
+#market-overlay .ov-slot:focus-within {border-color: var(--info); box-shadow: 0 0 0 2px var(--info-soft);}
+#market-overlay i {display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px;}
+#market-overlay :is(button,select,input) {font: inherit; min-height: 36px; padding: 0 10px; cursor: pointer;}
+#market-overlay :is(select,.ov-controls button) {background: white; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--ink);}
+#market-overlay .ov-slot :is(select,input,button) {background: none; border: none; padding: 0 4px; min-height: 36px;}
+#market-overlay .ov-slot input {width: 96px; padding-left: 6px; font-weight: 700; cursor: text; text-transform: uppercase;}
+#market-overlay .ov-slot input::placeholder {font-weight: 400; font-size: 14px;}
+#market-overlay .ov-slot button {color: var(--muted); font-size: 21px;}
+#market-overlay .ov-slot button:hover {color: var(--danger);}
+#market-overlay .ov-slot select {color: var(--muted); font-size: 14px;}
+#market-overlay fieldset>button {min-height: 38px; font-weight: 600;}
+#market-overlay :is(.ov-status,.ov-hint):not(:empty) {padding: 14px 0; color: var(--warning);}
+#market-overlay .ov-result {margin-top: 16px; padding: 16px 22px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px;}
+#market-overlay .ov-controls [role=group] {display: flex;}
+#market-overlay .ov-controls button {border-radius: 0; margin-left: -1px; color: var(--muted); padding: 0 15px;}
+#market-overlay .ov-controls button:first-child {border-radius: 5px 0 0 5px; margin: 0;}
+#market-overlay .ov-controls button:last-child {border-radius: 0 5px 5px 0;}
+#market-overlay .ov-controls button:hover {color: var(--info);}
+#market-overlay .ov-controls button[aria-pressed=true] {color: var(--info); background: var(--info-soft); font-weight: 700;}
+#market-overlay .ov-controls div:last-child {margin-left: auto;}
+#market-overlay :is(.ov-meta,.ov-sub) {justify-content: space-between; margin: 16px 0 10px;}
+#market-overlay .ov-meta strong {color: var(--ink);}
+#market-overlay .ov-legend {margin: 0 0 6px; align-items: stretch; gap: 0;}
+#market-overlay .ov-legend>div {flex: 1; padding: 5px 12px; border-left: 1px solid var(--line);}
+#market-overlay .ov-legend>div:first-child {border: 0; padding-left: 0;}
+#market-overlay .ov-legend b {font-size: 20px; margin-left: 14px;}
+#market-overlay small {display: block; margin-top: 3px;}
+#market-overlay .ov-scroll {overflow-x: auto;}
+#market-overlay svg {display: block; width: 100%; height: clamp(260px,37vh,500px); cursor: crosshair; touch-action: pan-x pan-y; font: 13px var(--font-ui); fill: var(--muted);}
+#market-overlay .ov-sub {padding-top: 14px; border-top: 1px solid var(--line);}
+#market-overlay table {width: 100%; border-collapse: collapse; white-space: nowrap;}
+#market-overlay :is(th,td) {text-align: right; border-bottom: 1px solid var(--line); padding: 10px 12px;}
+#market-overlay :is(th,td):first-child {text-align: left;}
+#market-overlay th {background: var(--surface-muted); color: var(--muted); font-size: 14px;}
+#market-overlay td small {display: inline; margin-left: 8px;}
+#market-overlay td strong {color: var(--info);}
+#market-overlay p {line-height: 1.7; margin: 10px 0;}
+#market-overlay summary {color: var(--info); cursor: pointer;}
+@container (max-width: 800px) {
+  #market-overlay .ov-result {padding: 12px;}
+  #market-overlay .ov-controls button {padding: 0 9px; font-size: 14px;}
+  #market-overlay .ov-controls div:last-child {margin-left: 0;}
+  #market-overlay .ov-legend>div {min-width: 50%; border: 0; padding: 6px 4px 6px 0;}
+  #market-overlay .ov-legend b {font-size: 16px; margin-left: 5px;}
+}
+@container (max-width: 490px) {
+  #market-overlay :is(.ov-slots,.ov-slot) {width: 100%;}
+  #market-overlay .ov-slot input {flex: 1;}
+  #market-overlay .ov-legend {font-size: 14px;}
+  #market-overlay .ov-legend b {display: block; margin: 4px 0;}
+  #market-overlay .ov-controls {gap: 6px;}
+  #market-overlay .ov-controls button {padding: 0 6px;}
+  #market-overlay :is(small,.ov-meta) {font-size: 12px;}
+}

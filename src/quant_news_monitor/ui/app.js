@@ -2642,6 +2642,7 @@ function setView(view, { refresh = true } = {}) {
     assets: ["黄金 · Bitcoin · 原油 · 五年期美债", "跨资产监测"],
     "korea-stocks": ["韩国核心股", "三星 / 海力士"],
     indices: ["自选指数 · 全球市场", "指数监测"],
+    overlay: ["市场监测", "走势对比"],
     sentimentrader: ["日频资金情绪", "SentimenTrader"],
     portfolio: ["团队持仓", "持仓组合"],
     trump: ["政策事件雷达", "Trump X 动态"],
@@ -2656,6 +2657,7 @@ function setView(view, { refresh = true } = {}) {
   if (typeof saveStartupPreferences === "function") saveStartupPreferences();
   renderDashboardView(undefined, {force:true});
   if (view === "sentimentrader") window.SentimenTrader?.refreshDaily();
+  if (view === "overlay") window.MarketOverlay?.open();
   if (!refresh) return;
   if (previousView === 'portfolio' && view !== 'portfolio') refreshDashboard({silent:true});
   if (view === "assets") refreshAssets({silent:true});

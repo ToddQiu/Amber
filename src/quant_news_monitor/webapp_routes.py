@@ -1047,6 +1047,8 @@ class DashboardRoutesMixin:
             "/annotations.js": "annotations.js",
             "/annotations.css": "annotations.css",
             "/indices.js": "indices.js",
+            "/market_overlay.js": "market_overlay.js",
+            "/market_overlay.css": "market_overlay.css",
             "/indices.css": "indices.css",
             "/investment_core.js": "investment_core.js",
             "/investment.js": "investment.js",
