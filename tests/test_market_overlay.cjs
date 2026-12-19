@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {instrument,series,compare,stats}=require('../src/quant_news_monitor/ui/market_overlay.js');
+const {instrument,series,compare,stats,pairs,colorAt,loadCharts}=require('../src/quant_news_monitor/ui/market_overlay.js');
 function quote(day,close) {
   return {date:'2026-12-'+String(day).padStart(2,'0'),close,open:close-1,high:close+2,low:close-2};
 }
@@ -45,4 +45,34 @@ test('invalid bars never substitute zero and missing dates are not carried forwa
   assert.equal(rows.length,2);
   assert.equal(rows[1].bars[1].raw.close,103);
   assert.equal(stats(rows,0,1,1).date,'2026-12-03');
+});
+test('large comparisons keep all series and page each unique pair once',()=>{
+  const list=Array.from({length:24},(_,i)=>set(100,101+i,100+i*2));
+  const rows=compare(list,false,1,3);
+  assert.equal(rows[2].bars.length,24);
+  assert.equal(new Set(list.map((_,i)=>colorAt(i))).size,24);
+  const all=list.flatMap((_,i)=>list.slice(i+1).map((_,j)=>[i,i+j+1]));
+  for(const focus of [null,0,10,23]){
+    const expected=focus===null?all:all.filter(p=>p.includes(focus));
+    const actual=[];
+    for(let page=0;page<Math.ceil(expected.length/20);page++){
+      const {items,total}=pairs(list.length,focus,page,20);
+      assert.equal(total,expected.length);
+      actual.push(...items);
+    }
+    assert.deepEqual(actual,expected);
+  }
+});
+test('bounded requests preserve order beyond four and report progress',async()=>{
+  const list=Array.from({length:13},(_,i)=>i), progress=[];
+  let active=0, peak=0;
+  const result=await loadCharts(list,async n=>{
+    peak=Math.max(peak,++active);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--;
+    return n;
+  },done=>progress.push(done));
+  assert.deepEqual(result,list);
+  assert.equal(peak,4);
+  assert.deepEqual(progress,[4,8,12,13]);
 });

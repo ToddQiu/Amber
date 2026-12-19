@@ -1,7 +1,8 @@
 /* Cross-market price comparison. Keep each exchange's sessions for SMA warm-up. */
 (() => {
   'use strict';
-  const colors = ['#235abd','#cb6416','#07826e','#8051b4'];
+  const palette = ['#235abd','#cb6416','#07826e','#8051b4','#c12d58','#0088ad','#827516','#66514a','#42516b','#aa4397','#408921','#a73329'];
+  const colorAt=i=>palette[i] || `hsl(${(i*137.508)%360} 64% ${i%2?38:48}%)`;
   const valid = x => Number.isFinite(x) && x > 0;
   function instrument(input, market='auto') {
     const raw = input.trim().toUpperCase().replace(/\.SH$/,'.SS');
@@ -90,11 +91,34 @@
       overlap:100*diffs.filter(v=>Math.abs(v)<=tolerance+1e-9).length/diffs.length,
       corr:xx>1e-24&&yy>1e-24 ? xy/Math.sqrt(xx*yy) : null};
   }
-  if (typeof module!=='undefined') {module.exports={instrument,series,compare,stats};return;}
+  // Compute only the visible page of pairs, even for a long list.
+  function pairs(count, focus, page, size) {
+    const total=focus===null ? count*(count-1)/2 : count-1;
+    let skip=page*size;
+    const items=[];
+    for (let i=0;i<count-1 && items.length<size;i++) {
+      const first=focus===null || focus===i ? i+1 : focus;
+      const end=focus===null || focus===i ? count : focus+1;
+      if (first<=i) continue;
+      if (skip>=end-first) {skip-=end-first;continue;}
+      for (let j=first+skip;j<end && items.length<size;j++) items.push([i,j]);
+      skip=0;
+    }
+    return {items,total};
+  }
+  async function loadCharts(list, fetchOne, progress) {
+    const result=[];
+    for (let i=0;i<list.length;i+=4) {
+      const batch=await Promise.all(list.slice(i,i+4).map(fetchOne));
+      result.push(...batch);
+      progress(result.length);
+    }
+    return result;
+  }
+  if (typeof module!=='undefined') {module.exports={instrument,series,compare,stats,pairs,colorAt,loadCharts};return;}
 
   const root=document.getElementById('market-overlay');
   const get=s=>root.querySelector(s);
-  const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
   const pct=v=>(v>0?'+':'')+v.toFixed(2)+'%';
   const price=v=>Number(v.toFixed(4)).toLocaleString('zh-CN',{maximumFractionDigits:4});
   const group=(key,choices,selected)=>choices.map(([v,label])=>
@@ -102,7 +126,15 @@
   let data=[], rows=[], weekly=false, mode='ma', months=3, cursor=0, loadedAt=0;
   const period=()=>mode==='ma'?Number(get('#ov-ma').value):1;
   const unit=()=>weekly?'周':'日';
-  const dot=i=>`<i style="background:${colors[i]}"></i>`;
+  let focus=null, page=0;
+  const dot=i=>`<i data-color="${i}"></i>`;
+  function fold(closed) {
+    const toggle=get('#ov-edit'), count=get('.ov-slots').childElementCount;
+    toggle.hidden=count<=4 || (!closed && get('.ov-result').hidden);
+    get('.ov-slots').hidden=closed && count>4;
+    toggle.textContent=(get('.ov-slots').hidden?'编辑标的':'收起输入框')+'（'+count+'）';
+    toggle.setAttribute('aria-expanded',String(!get('.ov-slots').hidden));
+  }
   function slot(symbol='',market='auto') {
     const box=document.createElement('div');
     box.className='ov-slot';
@@ -114,22 +146,21 @@
     box.querySelector('select').value=market;
     box.querySelector('button').onclick=()=>{box.remove();edit();};
     get('.ov-slots').append(box);
-    slots();
     return box.querySelector('input');
   }
   function slots() {
     const all=root.querySelectorAll('.ov-slot');
     all.forEach((box,i)=>{
-      box.querySelector('i').style.background=colors[i];
+      box.querySelector('i').style.background=colorAt(i);
       box.querySelector('button').hidden=all.length<=2;
       box.querySelector('input').setAttribute('aria-label','标的 '+(i+1)+' 代码');
     });
-    get('#ov-add').hidden=all.length===4;
   }
   function edit() {
-    slots();
     get('.ov-result').hidden=true;
-    get('.ov-status').textContent='输入 2 至 4 个不同代码，按回车开始对比。';
+    fold(false);
+    slots();
+    get('.ov-status').textContent='输入至少 2 个不同代码，按回车开始对比。';
   }
   function suggest() {
     const d=state.dashboard||{};
@@ -152,30 +183,50 @@
       const list=Array.from(form.querySelectorAll('.ov-slot'),box=>instrument(box.querySelector('input').value,box.querySelector('select').value));
       if (new Set(list.map(d=>d.symbol)).size!==list.length) throw Error('标的重复，请换一个代码');
       form.querySelector('fieldset').disabled=true;
-      const next=await Promise.all(list.map(async item=>{
+      const next=await loadCharts(list,async item=>{
         try {
           const chart=await api('/api/portfolio/chart?'+new URLSearchParams({...item,mode:'daily',period:'1y'}));
           if (!chart.candles?.length) throw Error('没有可用日线');
           return {...item,candles:chart.candles,source:chart.source,currency:chart.currency,retained:chart.retained_from_cache};
         } catch(e) {throw Error(item.symbol+' · '+e.message);}
-      }));
+      },done=>{status.textContent=`正在读取行情… ${done} / ${list.length}`;});
       data=next;
+      focus=null;
+      page=0;
       loadedAt=Date.now();
+      fold(true);
       status.textContent='';
       draw();
-    } catch(e) {status.textContent=e.message;}
+    } catch(e) {fold(false);status.textContent=e.message;}
     finally {form.querySelector('fieldset').disabled=false;}
   }
   function table() {
     const tolerance=Number(get('#ov-tolerance').value);
     let html='';
-    data.forEach((left,i)=>data.slice(i+1).forEach((right,n)=>{
-      const j=n+i+1, s=stats(rows,i,j,tolerance);
+    const size=20;
+    const {items,total}=pairs(data.length,focus,page,size);
+    const first=page*size+1;
+    get('.ov-count').textContent=(focus===null?'':data[focus].symbol+' · ')+
+      (total>size?`${first}–${first+items.length-1} / `:'')+total+' 对';
+    get('.ov-pages').hidden=total<=size;
+    get('#ov-prev').disabled=page===0;
+    get('#ov-next').disabled=first+items.length>total;
+    for (const [i,j] of items) {
+      const left=data[i], right=data[j], s=stats(rows,i,j,tolerance);
       html+=`<tr><td>${dot(i)}${left.symbol}　${dot(j)}${right.symbol}</td><td><strong>${s.overlap.toFixed(1)}%</strong></td>
         <td>${s.corr===null?'—':s.corr.toFixed(3)}</td><td>${s.gap>0?'+':''}${s.gap.toFixed(2)}</td>
         <td>${s.avg.toFixed(2)}</td><td>${s.max.toFixed(2)} <small>${s.date}</small></td></tr>`;
-    }));
+    }
     get('tbody').innerHTML=html;
+    root.querySelectorAll('i[data-color]').forEach(dot=>dot.style.background=colorAt(Number(dot.dataset.color)));
+  }
+
+  function highlight() {
+    root.querySelectorAll('.ov-legend button').forEach((b,i)=>b.setAttribute('aria-pressed',String(focus===i)));
+    root.querySelectorAll('.ov-path').forEach((path,i)=>{
+      path.setAttribute('opacity',focus===null || focus===i ? 1 : .18);
+      get('#ov-point-'+i).setAttribute('opacity',focus===null || focus===i ? 1 : .18);
+    });
   }
 
   function draw() {
@@ -190,7 +241,7 @@
     const type=mode==='ma'?n+unit()+'均线':mode==='k'?unit()+' K':'收盘价';
     get('.ov-period').textContent=type+'　'+rows[0].date+' 至 '+rows.at(-1).date+' · '+rows.length+' 个共同'+(weekly?'周（周一标记）':'交易日');
     get('.ov-sources').textContent=data.map(d=>d.symbol+' · '+(d.source||'行情接口')+' · '+d.candles.at(-1).date+(d.retained?'（缓存）':'')).join('　');
-    get('.ov-legend').innerHTML=data.map((d,i)=>`<div><strong>${dot(i)}${d.symbol}</strong><b></b><small></small></div>`).join('');
+    get('.ov-legend').innerHTML=data.map((d,i)=>`<button type="button" data-series="${i}" title="聚焦此标的，再次点击恢复全部"><strong>${dot(i)}${d.symbol}</strong><b></b><small></small></button>`).join('');
     get('svg').style.minWidth=mode==='k'?(70+rows.length*data.length*3)+'px':'0';
     table();
     plot();
@@ -220,8 +271,11 @@
     const svg=get('svg'), width=svg.clientWidth, height=svg.clientHeight;
     if (!width || !height || rows.length<2) return;
     const left=56, right=width-10, top=14, bottom=height-33;
-    const values=rows.flatMap(r=>r.bars.flatMap(b=>mode==='k'?[b.low,b.high]:[b.change]));
-    const lo=Math.min(0,...values), hi=Math.max(0,...values);
+    let lo=0,hi=0;
+    for(const row of rows) for(const b of row.bars){
+      lo=Math.min(lo,mode==='k'?b.low:b.change);
+      hi=Math.max(hi,mode==='k'?b.high:b.change);
+    }
     const span=Math.max(hi-lo,.1), power=10**Math.floor(Math.log10(span/5));
     const tick=[1,2,2.5,5,10].find(t=>t*power>=span/5)*power;
     const min=Math.floor(lo/tick)-Number(lo===0), max=Math.ceil(hi/tick)+Number(hi===0);
@@ -242,7 +296,8 @@
     }
     data.forEach((d,i)=>{
       const line=rows.map((row,j)=> (j?'L':'M')+seriesX(j,i)+','+yAt(row.bars[i].change)).join(' ');
-      const color=colors[i];
+      const color=colorAt(i);
+      html+='<g class="ov-path">';
       html+=`<path fill="none" stroke="${color}" stroke-width="${mode==='k'?0.7:2.15}" opacity="${mode==='k' ? .45 : 1}" stroke-linejoin="round" d="${line}"/>`;
       if(mode==='k'){
         const body=Math.max(.6,lane*.72);
@@ -253,9 +308,11 @@
             <rect x="${x-body/2}" y="${Math.min(a,c)}" width="${body}" height="${Math.max(1,Math.abs(a-c))}" fill="${a>=c?'white':color}" stroke="${color}" stroke-width=".8"/>`;
         });
       }
+      html+='</g>';
     });
     svg.innerHTML=html+`<line class="ov-guide" y1="${top}" y2="${bottom}" stroke="#627086" stroke-dasharray="3 3"/>`+
-      data.map((d,i)=>`<circle id="ov-point-${i}" r="${lane?2.4:4.4}" stroke="white" stroke-width="1.5" fill="${colors[i]}"/>`).join('');
+      data.map((d,i)=>`<circle id="ov-point-${i}" r="${lane?2.4:4.4}" stroke="white" stroke-width="1.5" fill="${colorAt(i)}"/>`).join('');
+    highlight();
     svg.onpointermove=svg.onpointerdown=e=>select(Math.floor((e.clientX-svg.getBoundingClientRect().left-left)/w));
     svg.onkeydown=e=>{
       if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();select(cursor+(e.key==='ArrowLeft'?-1:1));}
@@ -269,8 +326,9 @@
       return;
     }
     root.innerHTML=`
-      <header><h2>走势对比</h2><span>2–4 个标的 · 按共同起点比较涨跌幅</span></header>
+      <header><h2>走势对比</h2><span>可粘贴多个代码，用空格、逗号或换行分隔</span></header>
       <form><fieldset><div class="ov-slots"></div><datalist id="ov-list"></datalist>
+        <button id="ov-edit" type="button" class="secondary-button" hidden></button>
         <button id="ov-add" type="button" class="secondary-button">＋ 添加标的</button>
         <button type="submit" class="primary-button">更新对比</button>
       </fieldset></form>
@@ -285,9 +343,12 @@
         <div class="ov-hint" role="status"></div>
         <div class="ov-graph">
           <div class="ov-meta"><span class="ov-period"></span><strong class="ov-stamp"></strong></div>
+          <div class="ov-focus-hint">点击标的突出显示并筛选下方对比，再次点击恢复全部</div>
           <div class="ov-legend"></div>
           <div class="ov-scroll"><svg tabindex="0" role="img" aria-label="走势叠加图，使用左右方向键逐期查看"></svg></div>
-          <div class="ov-sub"><h3>两两对比</h3>
+          <div class="ov-sub"><h3>两两对比 <small class="ov-count"></small></h3>
+            <div class="ov-pages" hidden><button type="button" class="secondary-button" id="ov-prev">上一页</button>
+              <button type="button" class="secondary-button" id="ov-next">下一页</button></div>
             <label>重合容差 <select id="ov-tolerance">${[0.5,1,2,3,5].map(n=>`<option value="${n}" ${n===1?'selected':''}>${n} 个百分点</option>`).join('')}</select></label>
           </div>
           <div class="ov-scroll"><table><thead><tr><th>标的组合</th><th>重合度</th><th>涨跌相关性</th><th>期末差值</th><th>平均绝对偏离</th><th>最大绝对偏离及日期</th></tr></thead><tbody></tbody></table></div>
@@ -300,10 +361,36 @@
           </details>
         </div>
       </div>`;
-    slot('SPY');slot('QQQ');suggest();
+    slot('SPY');slot('QQQ');slots();suggest();
     get('form').onsubmit=e=>{e.preventDefault();run();};
     get('form').oninput=edit;
-    get('#ov-add').onclick=()=>{slot().focus();edit();};
+    get('form').onpaste=e=>{
+      if (!e.target.matches('.ov-slot input')) return;
+      const codes=e.clipboardData.getData('text').trim().split(/[\s,，、;；]+/).filter(Boolean);
+      if (codes.length<2) return;
+      e.preventDefault();
+      const fields=Array.from(root.querySelectorAll('.ov-slot input'));
+      const start=fields.indexOf(e.target);
+      codes.forEach((code,i)=>{
+        const field=fields[start+i]||slot();
+        field.value=code;
+        field.parentNode.querySelector('select').value='auto';
+      });
+      edit();
+    };
+    get('.ov-legend').onclick=e=>{
+      const button=e.target.closest('button');
+      if(!button)return;
+      const i=Number(button.dataset.series);
+      focus=focus===i?null:i;
+      page=0;
+      highlight();
+      table();
+    };
+    get('#ov-prev').onclick=()=>{page--;table();};
+    get('#ov-next').onclick=()=>{page++;table();};
+    get('#ov-add').onclick=()=>{const input=slot();edit();input.focus();};
+    get('#ov-edit').onclick=()=>fold(!get('.ov-slots').hidden);
     get('#ov-ma').onchange=draw;
     get('#ov-tolerance').onchange=table;
     get('.ov-controls').onclick=e=>{

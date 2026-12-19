@@ -37,10 +37,19 @@
 #market-overlay .ov-controls div:last-child {margin-left: auto;}
 #market-overlay :is(.ov-meta,.ov-sub) {justify-content: space-between; margin: 16px 0 10px;}
 #market-overlay .ov-meta strong {color: var(--ink);}
-#market-overlay .ov-legend {margin: 0 0 6px; align-items: stretch; gap: 0;}
-#market-overlay .ov-legend>div {flex: 1; padding: 5px 12px; border-left: 1px solid var(--line);}
-#market-overlay .ov-legend>div:first-child {border: 0; padding-left: 0;}
+#market-overlay .ov-slots {max-height: 186px; overflow-y: auto; max-width: 100%;}
+#market-overlay .ov-focus-hint {font-size: 13px; color: var(--muted); margin-bottom: 6px;}
+#market-overlay .ov-legend {margin: 0 0 6px; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr)); gap: 3px; align-items: stretch; max-height: 218px; overflow-y: auto;}
+#market-overlay .ov-legend button {text-align: left; background: var(--surface-muted); color: var(--ink); border: 1px solid transparent; border-radius: 4px; padding: 6px 10px; overflow-wrap: anywhere;}
+#market-overlay .ov-legend button:hover {background: var(--info-soft);}
+#market-overlay .ov-legend button[aria-pressed=true] {border-color: var(--info); background: var(--info-soft);}
+#market-overlay .ov-count {display: inline; font-weight: normal; margin-left: 8px;}
+#market-overlay .ov-pages button:disabled {opacity: .5; cursor: default;}
 #market-overlay .ov-legend b {font-size: 20px; margin-left: 14px;}
+@container (min-width: 801px) {
+  #market-overlay .ov-legend:has(button:nth-child(5)) {grid-template-columns: repeat(auto-fit,minmax(170px,1fr));}
+  #market-overlay .ov-legend:has(button:nth-child(5)) b {font-size: 16px; margin-left: 8px;}
+}
 #market-overlay small {display: block; margin-top: 3px;}
 #market-overlay .ov-scroll {overflow-x: auto;}
 #market-overlay svg {display: block; width: 100%; height: clamp(260px,37vh,500px); cursor: crosshair; touch-action: pan-x pan-y; font: 13px var(--font-ui); fill: var(--muted);}
@@ -57,7 +66,8 @@
   #market-overlay .ov-result {padding: 12px;}
   #market-overlay .ov-controls button {padding: 0 9px; font-size: 14px;}
   #market-overlay .ov-controls div:last-child {margin-left: 0;}
-  #market-overlay .ov-legend>div {min-width: 50%; border: 0; padding: 6px 4px 6px 0;}
+  #market-overlay .ov-legend {grid-template-columns: repeat(2,minmax(0,1fr));}
+  #market-overlay .ov-legend button {padding: 5px;}
   #market-overlay .ov-legend b {font-size: 16px; margin-left: 5px;}
 }
 @container (max-width: 490px) {
