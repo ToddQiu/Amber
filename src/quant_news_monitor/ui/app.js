@@ -1177,13 +1177,17 @@ function renderPortfolio(data) {
   const dailyCount = summary.daily_pnl_count ?? 0;
   const dailyNotes = portfolioDailyQuoteNotes(summary);
   const dailyTotal = summary.daily_pnl_total_count ?? summary.position_count ?? 0;
-  const exits = (portfolio.daily_closed || []).map(row =>
-    `${row.symbol} ${row.daily_pnl == null ? '待核对' : (row.daily_pnl > 0 ? '+' : '') + formatPortfolioMoney(row.daily_pnl, row.currency)}`);
+  const closedRows = portfolio.daily_closed || [];
+  const missingExits = closedRows.filter(row => row.daily_pnl_base == null).length;
+  const exits = closedRows.map(row =>
+    `${row.symbol} ${row.daily_pnl_base == null ? '待核对' : (row.daily_pnl > 0 ? '+' : '') + formatPortfolioMoney(row.daily_pnl, row.currency)}`);
   const coverage = [`可计 ${dailyCount}/${dailyTotal}`,
     !dailyCount && dailyTotal ? '等待有效报价' : summary.daily_pnl_complete === false ? '部分汇总' : '',
     ...exits.map(text => '清仓 ' + text), ...dailyNotes].filter(Boolean).join(' · ');
   dailyCoverage.hidden = !exits.length;
-  dailyCoverage.textContent = exits.length === 1 ? '清仓 ' + exits[0] : exits.length ? `当日清仓 ${exits.length} 项` : '';
+  dailyCoverage.textContent = missingExits
+    ? `${dailyCount ? '部分汇总 · ' : ''}清仓待核对 ${missingExits} 项`
+    : exits.length === 1 ? '清仓 ' + exits[0] : exits.length ? `含清仓 ${exits.length} 项` : '';
   dailyCoverage.title = coverage;
   document.getElementById('portfolio-daily-pnl').title = coverage;
   const dailyPctNode = document.getElementById('portfolio-daily-pnl-pct');

@@ -87,6 +87,12 @@ def session_trades(account, now):
     return groups
 
 
+def session_exits(account, now):
+    """Keep the same exit baselines in the quote worker and the shared book."""
+    return {key: fills[-1] for key, (_, fills) in session_trades(account, now).items()
+            if fills[-1].get("closed")}
+
+
 def _trade_day_pnl(row, trades, session, quote, now):
     """Reconstruct yesterday's units. Closed lots need no post-sale mark."""
     if any(t.get("fee") is None or t["currency"] != row["currency"] for t in trades):
@@ -361,7 +367,9 @@ def apply_account(result, snapshot, account, *, now=None):
     summary["daily_pnl_complete"] = not unresolved and len(daily_rows) == len(contributors)
     daily_basis = [r["daily_previous_value_base"] for r in daily_rows if r["daily_previous_value_base"] is not None]
     previous_value = sum(daily_basis) if len(daily_basis) == len(daily_rows) and all(v > 0 for v in daily_basis) else 0
-    summary["daily_pnl_pct"] = summary["daily_pnl_base"] / previous_value * 100 if previous_value > 0 else None
+    exits_valued = all(row["daily_pnl_base"] is not None for row in closed)
+    summary["daily_pnl_pct"] = (summary["daily_pnl_base"] / previous_value * 100
+                                if previous_value > 0 and exits_valued else None)
     summary["daily_pnl_delayed_count"] = delayed_count
     summary["daily_pnl_prior_session_count"] = prior_session_count
     summary["daily_pnl_quote_time"] = min(daily_times).isoformat() if daily_times else None

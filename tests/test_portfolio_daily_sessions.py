@@ -61,6 +61,35 @@ class PortfolioDailySessionTests(unittest.TestCase):
         next_day = self.sold([('sell', 10, 105, 2)], now='2026-11-16T16:00:00+00:00')
         self.assertEqual(next_day['summary']['daily_pnl_base'], 0)
 
+    def test_shared_book_keeps_only_its_own_session_exits_in_amount_and_return(self):
+        from types import SimpleNamespace
+        from quant_news_monitor.hosted_portfolio import _BookQuotes
+
+        now = at('2026-11-14T04:00:00+08:00')
+        trades = self.sold([('sell', 10, 105, 2)])['trades']['records']
+        book = dict(base_currency='USD', trades=trades,
+                    positions=[dict(market='US', symbol='HELD', currency='USD', quantity=5, average_cost=90)])
+        quotes = [dict(market=market, symbol=symbol, currency='USD', price=110, previous_close=100,
+                       quote_time=now.isoformat(), status='live', quote_session='regular')
+                  for market, symbol in [('US', 'HELD'), ('US', 'TEST'), ('HK', 'TEST'), ('US', 'OTHER')]]
+        monitor = SimpleNamespace(now=lambda: now, snapshot=lambda _: dict(status='live', quotes=quotes, fx_rates={'USD':7}))
+        scoped = _BookQuotes(monitor, SimpleNamespace(book=lambda: book, book_id='selected'))
+        snap = scoped.snapshot('selected')
+        self.assertEqual(snap['quotes'], quotes[:2])
+        def summary():
+            return build_portfolio_analysis(book['positions'], scoped.snapshot(), [], [], account=book, now=now)['summary']
+        full = summary()
+        self.assertEqual(full['daily_pnl_count'], 2)
+        self.assertEqual(full['daily_pnl_base'], 98)
+        self.assertAlmostEqual(full['daily_pnl_pct'], 98 / 1500 * 100)
+        quotes[1]['previous_close'] = None
+        partial = summary()
+        self.assertEqual(partial['daily_pnl_base'], 50)
+        self.assertFalse(partial['daily_pnl_complete'])
+        self.assertIsNone(partial['daily_pnl_pct'])
+        now = at('2026-11-16T16:00:00+00:00')
+        self.assertEqual(scoped.snapshot()['quotes'], quotes[:1])
+
     def test_quote_worker_follows_closed_symbol_only_for_its_session(self):
         import json
         from pathlib import Path

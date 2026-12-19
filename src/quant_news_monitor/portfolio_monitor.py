@@ -147,12 +147,11 @@ class PortfolioMonitor:
             targets = {(row['market'], row['symbol']): row for row in positions}
             from .security_master import CURRENCIES
             # Keep the session baseline after an exit without creating a holding.
-            from .portfolio_account import session_trades
+            from .portfolio_account import session_exits
             now = self.now()
             for account in portfolios(raw):
-                for key, (_, fills) in session_trades(account, now).items():
-                    if fills[-1].get("closed"):
-                        targets.setdefault(key, fills[-1])
+                for key, fill in session_exits(account, now).items():
+                    targets.setdefault(key, fill)
             for row in raw.get('stock_whitelist', []):
                 targets.setdefault((row['market'], row['symbol']), {
                     **row, 'currency': CURRENCIES.get(row['market'], 'CNY')})

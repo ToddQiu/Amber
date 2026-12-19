@@ -3,6 +3,7 @@ from . import investment
 from .config_store import ConfigStore
 from .etf_research import IDENTITY, latest_holdings
 from .instrument_analysis import InstrumentAnalysis
+from .portfolio_account import session_exits
 from .portfolio_book import DEFAULT_ID, get_portfolio
 from .research_ledger import ResearchLedger
 from .webapp import AppState
@@ -47,6 +48,7 @@ class _BookQuotes:
             raise ValueError("组合与当前共享组合不符")
         account = self.store.book()
         pairs = {(p["market"],p["symbol"]) for p in [*account.get("positions", []), *account.get("pending_positions", [])]}
+        pairs.update(session_exits(account, self.monitor.now()))
         visible = {symbol for _,symbol in pairs}
         snap = self.monitor.snapshot(self.store.book_id)
         snap["quotes"] = [q for q in snap.get("quotes", []) if q.get("symbol") in visible
