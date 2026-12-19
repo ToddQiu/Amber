@@ -62,6 +62,25 @@
 #market-overlay td strong {color: var(--info);}
 #market-overlay p {line-height: 1.7; margin: 10px 0;}
 #market-overlay summary {color: var(--info); cursor: pointer;}
+#market-overlay #ov-pick {color: var(--info); background: var(--info-soft);}
+#ov-dialog {width: min(720px,94vw); max-height: 92dvh; border: 1px solid var(--line); border-radius: 10px; padding: 20px; color: var(--ink); background: var(--surface);}
+#ov-dialog::backdrop {background: #172b4b52;}
+#market-overlay :is(.ov-picker-row,.ov-signal-row) {display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px;}
+#market-overlay .ov-picker-row :is(select,input) {flex: 1 1 220px; min-width: 0; max-width: 100%;}
+#market-overlay #ov-search {cursor: text; border: 1px solid var(--line-strong); border-radius: 5px;}
+#ov-note,#ov-clear {margin-right: auto;}
+#market-overlay .ov-options {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(270px,100%),1fr)); align-content: start; margin: 10px 0; height: min(40dvh,375px); overflow: auto; border-block: 1px solid var(--line);}
+#market-overlay .ov-options label {display: flex; align-items: center; gap: 8px; padding: 10px; cursor: pointer; min-width: 0;}
+#market-overlay .ov-options label:is(:hover,:has(:checked)) {background: var(--info-soft);}
+#market-overlay .ov-options input {width: 17px; height: 17px; min-height: 0; margin: 0; accent-color: var(--info); flex-shrink: 0;}
+#market-overlay .ov-options span {overflow-wrap: anywhere;}
+#market-overlay .ov-options small {margin: 0 0 0 auto;}
+#market-overlay #ov-event {margin-left: auto; max-width: 100%; color: var(--info); font-weight: 600;}
+#market-overlay .ov-marks path {cursor: pointer;}
+#market-overlay .ov-analysis {border-left: 3px solid var(--info); padding: 7px 14px; margin-top: 8px; background: var(--surface-muted); overflow-wrap: anywhere;}
+#market-overlay .ov-analysis p {margin: 2px 0;}
+#market-overlay .ov-analysis p:first-child {color: var(--ink); font-size: 16px;}
+#market-overlay #ov-dialog button:disabled {opacity: .5; cursor: default;}
 @container (max-width: 800px) {
   #market-overlay .ov-result {padding: 12px;}
   #market-overlay .ov-controls button {padding: 0 9px; font-size: 14px;}
