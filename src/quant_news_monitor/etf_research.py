@@ -228,6 +228,11 @@ def parse_import(data, filename, *, symbol="", as_of=""):
             rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
         except UnicodeError:
             raise ValueError("CSV 请使用 UTF-8 编码") from None
+        # iShares appends one quoted, multi-line disclosure after a blank record.
+        if (rows and rows[0] and rows[0][0].startswith("iShares ") and len(rows) > 2
+                and not rows[-2] and len(rows[-1]) == 1
+                and rows[-1][0].startswith("The content contained herein is owned or licensed by BlackRock")):
+            rows.pop()
         tables[symbol] = [[(cell, "") for cell in row] for row in rows]
     else:
         raise ValueError("仅支持 .xlsx 与 .csv")

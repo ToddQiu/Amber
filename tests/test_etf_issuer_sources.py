@@ -46,6 +46,31 @@ def http_error(code):
 
 
 class IssuerSourceTests(unittest.TestCase):
+    def test_semiconductor_swap_estimate_preserves_notional_and_checks_disclosure(self):
+        def soxx(day='Nov 25, 2026', count=30):
+            head = f'iShares Semiconductor ETF\nFund Holdings as of,"{day}"\nTicker,Name,Asset Class,Weight (%)\n'
+            stocks = ''.join(f'S{i},Company {i},Equity,{12 if i == 0 else 3}\n' for i in range(count))
+            return (head + stocks + 'USD,Cash,Cash,1\n\n"The content contained herein is owned or licensed by BlackRock"').encode()
+
+        def fetch(proxy):
+            return fetch_issuer_fund('SOXL', Mock(fetch=Mock(side_effect=[SOXL,proxy])), TODAY)
+
+        fund = fetch(soxx())
+        self.assertEqual(fund['swap_proxy']['as_of'], '2026-11-25')
+        self.assertEqual(fund['swap_proxy']['contracts'], 1)
+        self.assertEqual(len(fund['holdings']), 3)
+        risk = fund['risk_holdings']
+        self.assertEqual(len(risk), 31)
+        self.assertAlmostEqual(sum(h['weight'] for h in risk), 300)
+        self.assertEqual(risk[0]['weight'], 65)
+        self.assertAlmostEqual(risk[1]['weight'], 235 * 12 / 99)
+        self.assertTrue(all(h['estimated_via'] == 'SOXX' for h in risk[1:]))
+        for bad in [soxx(count=29), soxx('Nov 28, 2026'), soxx('Nov 01, 2026'),
+                    soxx().replace(b'S1,', b'S2,'), b'other fund', OSError('unavailable')]:
+            fallback = fetch(bad)
+            self.assertNotIn('swap_proxy', fallback)
+            self.assertEqual(fallback['risk_holdings'][1]['key'], 'INDEX:ICESEMIT')
+
     def test_soxl_raw_notional_weights_and_account_identity(self):
         fund = fetch_issuer_fund('SOXL', Mock(fetch=Mock(return_value=SOXL)), TODAY)
         self.assertEqual(fund['as_of'], '2026-11-27')

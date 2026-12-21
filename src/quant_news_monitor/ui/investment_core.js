@@ -162,16 +162,29 @@
         if (prior) {
           prior.amount+=source.amount;
           prior.weight+=source.weight;
+          if (source.proxy) {
+            prior.proxy=source.proxy;
+            prior.estimated=(prior.estimated||0)+source.estimated;
+          }
         } else row.sources.push(source);
       }
       combined.set(id, row);
     }
     for (const position of positions) {
       const id = key(position.market, position.symbol), amount = position.amount, fund = funds[id];
-      if (amount == null || !Number.isFinite(amount)) {complete = false; valued = false; missing.push(position.name + '：缺少有效市值或汇率'); continue;}
+      const isFund=fund||position.is_etf||['etf','fund','leveraged_etf','inverse_etf','etn'].includes(position.asset_type)
+        ||position.market==='FUND'||position.market==='US'&&['AIPO','SOXL','GDXU','INTW','BUG'].includes(position.symbol)||/\bETF\b|基金/i.test(position.name);
+      if (!Number.isFinite(amount)) {
+        complete = false; valued = false; missing.push(position.name + '：缺少有效市值或汇率');
+        if (!isFund) {
+          add(id,position.name,0,true);
+          combined.get(id).directMissing=true;
+        }
+        continue;
+      }
       total += amount;
       if (!fund) {
-        if (position.is_etf || ['etf','fund','leveraged_etf','inverse_etf','etn'].includes(position.asset_type) || position.market==='FUND' || position.market==='US'&&['AIPO','SOXL','GDXU','INTW','BUG'].includes(position.symbol) || /\bETF\b|基金/i.test(position.name)) {complete = false; missing.push(position.name + '：未取得有效成分披露');}
+        if (isFund) {complete = false; missing.push(position.name + '：未取得有效成分披露');}
         else add(id, position.name, amount, true);
         continue;
       }
@@ -184,13 +197,16 @@
         const mapped = amount * holding.weight / 100; covered += mapped;
         const identity=(holding.key||'').split(':');
         const holdingId = identity.length===2&&['CN','HK','US','KR','FUND','ASSET'].includes(identity[0])?key(identity[0],identity[1]):holding.key||id+':unmapped:'+index;
+        const proxy=holding.estimated_via && fund.swap_proxy;
         add(holdingId, holding.name, mapped, false, {key:id, fund:position.name, weight:holding.weight, amount:mapped,
+          proxy,estimated:proxy?mapped:0,
           as_of:fund.as_of, source_url:fund.source_url, reference, basis:fund.weight_basis, type:holding.type});
       }
       breakdown.push({key: id, name: position.name, as_of: fund.as_of, amount, mapped: covered, residual: reference ? null : amount - covered, coverage: fund.coverage, source_url: fund.source_url, weight_basis: fund.weight_basis, note: fund.risk_note});
     }
     const base = denominator > 0 ? denominator : valued && total > 0 ? total : null;
-    const rows = [...combined.values()].map(r => ({...r, total: round(r.direct + r.indirect), pct: base ? (r.direct + r.indirect) / base * 100 : null}))
+    const rows = [...combined.values()].map(r => r.directMissing?{...r,direct:null,total:null,pct:null}:
+      ({...r, total: round(r.direct + r.indirect), pct: base ? (r.direct + r.indirect) / base * 100 : null}))
       .sort((a, b) => b.total - a.total);
     return {rows, breakdown, missing, complete, denominator: base, total};
   }
@@ -203,16 +219,21 @@
     };
     // One line per underlying, with separate columns for every contributing product.
     const funds=new Map();
-    for (const row of rows) for (const s of row.sources) funds.set(s.key,s);
+    for (const row of rows) for (const s of row.sources) if (!funds.has(s.key)||s.proxy) funds.set(s.key,s);
     const headers=['底层代码','底层名称','金额来源','币种','直接持有','基金间接敞口','合计敞口','占组合比例 (%)','占比分母','敞口性质'];
-    for (const s of funds.values()) headers.push(...['贡献金额','披露或参考权重 (%)','报告日','产品名称','披露来源'].map(label=>s.key+' '+label));
+    for (const s of funds.values()) {
+      const labels=['贡献金额','披露或参考权重 (%)','报告日','产品名称','披露来源'];
+      if(s.proxy) labels.push('其中互换估算金额','估算依据','估算报告日','估算来源');
+      headers.push(...labels.map(label=>s.key+' '+label));
+    }
     const lines=[headers.map(cell).join(',')];
     for (const row of rows) {
-      const values=[row.key,row.name,mode,currency,row.direct,row.indirect,row.total,row.pct,base,row.reference?'含名义或目标敞口':'持仓'];
+      const values=[row.key,row.name,mode,currency,row.direct,row.indirect,row.total,row.pct,base,row.directMissing?'直接持有金额待补':row.reference?'含名义或目标敞口':'持仓'];
       const sources=new Map(row.sources.map(s=>[s.key,s]));
       for (const key of funds.keys()) {
         const s=sources.get(key);
         values.push(s?.amount,s?.weight,s?.as_of,s?.fund,s?.source_url);
+        if(funds.get(key).proxy) values.push(s?.estimated,s?.proxy?.symbol,s?.proxy?.as_of,s?.proxy?.source_url);
       }
       lines.push(values.map(cell).join(','));
     }

@@ -214,16 +214,50 @@ def _aipo(http, today):
     return _fund("AIPO", day, holdings, url, (day + table[1]).encode())
 
 
+SOXX_URL = "https://www.ishares.com/us/products/239705/ishares-phlx-semiconductor-etf/latest-holdings.csv"
+
+
+def _allocate_semiconductor_swaps(fund, rows, http):
+    """Keep the original positions intact and allocate only ICESEMIT swap exposure."""
+    swaps = [r for r in rows if r["key"] == "INDEX:ICESEMIT"]
+    if not swaps or http is None:
+        return rows
+    try:
+        raw = http.fetch(SOXX_URL, timeout=8, ttl=21600, max_bytes=1_000_000)
+        if raw.decode("utf-8-sig").splitlines()[:1] != ["iShares Semiconductor ETF"]:
+            return rows
+        proxy = parse_import(raw, "SOXX.csv", symbol="SOXX")["SOXX"]
+        age = date.fromisoformat(fund["as_of"]) - date.fromisoformat(proxy["as_of"])
+        stocks = [r for r in proxy["holdings"] if r["type"] == "stock"]
+        keys = {r["key"] for r in stocks}
+        total = math.fsum(r["weight"] for r in stocks)
+        if (not 0 <= age.days <= 7 or len(stocks) != 30 or len(keys) != 30
+                or not 95 <= total <= 105 or any(not r["key"].startswith("US:") or r["weight"] <= 0 for r in stocks)):
+            return rows
+    except (OSError, ValueError, KeyError, csv.Error, OverflowError):
+        return rows
+    weight = math.fsum(r["weight"] for r in swaps)
+    fund["swap_proxy"] = {"symbol": "SOXX", "as_of": proxy["as_of"], "source_url": SOXX_URL,
+                          "stock_weight": total, "swap_weight": weight, "contracts": len(swaps)}
+    fund["source_urls"].append(SOXX_URL)
+    result = [r for r in rows if r["key"] != "INDEX:ICESEMIT"]
+    for stock in stocks:
+        share = stock["weight"] / total
+        result.append({**_row(stock["symbol"], stock["name"], weight * share, "stock"),
+                       "estimated_via": "SOXX", "proxy_share": share})
+    return result
+
+
 def fetch_issuer_fund(symbol, http, today=None):
     today = today or datetime.now(timezone.utc).date().isoformat()
     try:
         fund = {"SOXL": _soxl, "INTW": _intw, "GDXU": _gdxu, "BUG": _bug, "AIPO": _aipo}[symbol](http, today)
-        return risk_disclosure(fund)
+        return risk_disclosure(fund, http)
     except (StopIteration, IndexError) as exc:
         raise ValueError("发行商持仓格式已变更，保留已有快照") from exc
 
 
-def risk_disclosure(fund):
+def risk_disclosure(fund, http=None):
     """Separate reference exposure from the issuer's actual assets / collateral.
 
     Only this field is used by the risk view. Account NAV and holdings quantities
@@ -253,7 +287,12 @@ def risk_disclosure(fund):
                              'name': 'NYSE 半导体指数互换' if row['name'] == 'ICESEMI SWAP ASSET LEG' else row['name'], 'type': 'index'})
             elif row['type'] != 'cash':
                 rows.append(row)
-        note = '实物股票及指数互换名义敞口，已含杠杆，不再乘 3；指数互换未分解为股票，现金抵押品不重复计入。'
+        rows = _allocate_semiconductor_swaps(fund, rows, http)
+        if fund.get('swap_proxy'):
+            note = (f"指数互换按 SOXX {fund['swap_proxy']['as_of']} 披露的 30 只股票相对权重估算，"
+                    "与实物股票合并。已含杠杆，不再乘 3，现金抵押品不计入。")
+        else:
+            note = '实物股票及指数互换名义敞口，已含杠杆，不再乘 3；指数互换未分解为股票，现金抵押品不重复计入。'
     elif symbol == 'GDXU':
         rows = [{**row, 'key': 'US:' + row['symbol'], 'weight': row['weight'] * 3} for row in fund['holdings']]
         note = '3 倍日目标 × 官方 GDX/GDXJ 指数权重，仅为参考敞口，不是 ETN 实际持股；尚未展开这两只 ETF 的矿业公司底仓。'

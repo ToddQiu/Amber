@@ -66,12 +66,14 @@
 .etf-view summary { cursor:pointer; color:var(--info); }
 .etf-notices summary { color:var(--warning); }
 .etf-rows .investment-table-wrap { margin:8px 0 14px; background:var(--surface); }
-.etf-rows table { table-layout:fixed; min-width:800px; }
-.etf-rows th:nth-child(2),.etf-rows th:nth-child(3) { width:14%; }
-.etf-rows th:nth-child(4) { width:15%; }
-.etf-rows th:nth-child(5) { width:25%; }
+.etf-rows table { table-layout:fixed; min-width:940px; }
+.etf-rows th:nth-child(2),.etf-rows th:nth-child(3) { width:11.5%; }
+.etf-rows th:nth-child(4) { width:12%; }
+.etf-rows th:nth-child(5) { width:15%; }
+.etf-rows th:nth-child(6) { width:22%; }
 .etf-rows :is(th,td) { padding:6px 10px; vertical-align:middle; white-space:nowrap; }
-.etf-rows td:nth-child(3),.etf-rows td:nth-child(4) { font-weight:700; }
+.etf-rows td:nth-child(4),.etf-rows td:nth-child(5) { font-weight:700; }
+.etf-rows .etf-none { color:var(--muted); }
 .etf-rows tr:hover { background:var(--info-soft); }
 .etf-rows :is(.etf-name,.etf-from) { display:flex; align-items:center; gap:8px; width:100%; padding:0; min-height:32px; font:inherit; cursor:pointer; background:none; border:none; color:inherit; text-align:left; }
 .etf-name strong,.etf-from span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -79,14 +81,15 @@
 .etf-name em { font-style:normal; font-size:12px; padding:1px 4px; background:var(--surface-muted); color:var(--muted); border:1px solid var(--line); border-radius:3px; }
 .etf-rows .etf-from,.etf-name span { color:var(--info); }
 .etf-from time { margin-left:auto; }
-.etf-rows meter { width:clamp(32px,5cqw,84px); height:10px; vertical-align:middle; margin-right:8px; }
+.etf-rows meter { width:56px; height:10px; vertical-align:middle; margin-right:8px; }
+.etf-rows .etf-pct { display:inline-block; min-width:4.4em; text-align:right; }
 .etf-rows meter::-webkit-meter-bar { background:#e9eff8; border:0; }
 .etf-rows meter::-webkit-meter-optimum-value { background:#507ac4; }
 @container (max-width:980px) {
   .etf-head h3 { flex-basis:100%; }
   .etf-rows meter { display:none; }
-  .etf-rows th:nth-child(4) { width:11%; }
-  .etf-rows th:nth-child(5) { width:27%; }
+  .etf-rows th:nth-child(5) { width:10%; }
+  .etf-rows th:nth-child(6) { width:24%; }
 }
 @container (max-width:600px) {
   .etf-head :is(input,select) { flex:1 1 130px; }

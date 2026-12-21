@@ -4,7 +4,7 @@
   const num = (value, digits = 2) => value == null || !Number.isFinite(value) ? '--' : value.toLocaleString('zh-CN', {maximumFractionDigits: digits, minimumFractionDigits: digits});
   const today = () => {const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
   const uid = prefix => prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,8);
-  const M = {items: [], id:'', tab:'holdings', mode:'actual', page:0, search:'', exposureKey:'pct', exposureOrder:'desc', planSort:{key:'',order:'desc'}, busy:false, preview:null, includeArchived:false, extraFunds:{}, fundChecks:{}, exposureSignature:'', sourceGeneration:0};
+  const M = {items: [], id:'', tab:'holdings', mode:'actual', page:0, search:'', exposureKey:'direct', exposureOrder:'desc', planSort:{key:'',order:'desc'}, busy:false, preview:null, includeArchived:false, extraFunds:{}, fundChecks:{}, exposureSignature:'', sourceGeneration:0};
   const portfolio = document.querySelector('[data-view="portfolio"]'), original = document.createElement('div');
   original.id = 'investment-original';
   const commandbar = portfolio.querySelector('.portfolio-commandbar');
@@ -243,21 +243,28 @@
     const result=C.exposure(inputs,exposureFunds(p),M.mode==='target'?p.budget:null);
     const currency=p?.currency||'CNY', modes={actual:'当前持仓',target:'配置计划',book:'方案账本'};
     const ticker=key=>key.split(':').at(-1);
-    const overlap=r=>r.sources.length+Number(Boolean(r.direct))>1;
-    const type=r=>r.key.startsWith('INDEX:')?'指数互换':r.sources.some(s=>s.basis==='index_reference')?'基金参考':r.reference?'参考':r.sources.some(s=>s.type==='fund')?'基金':'';
-    const scopes=[['all','全部',()=>true],['fund','基金穿透',r=>r.sources.length],['direct','直接持有',r=>r.direct],
+    const names={'US:GDX':'VanEck 金矿 ETF','US:GDXJ':'VanEck 小盘金银矿 ETF'};
+    const label=r=>names[r.key]||r.name;
+    const held=r=>r.directMissing||Boolean(r.direct);
+    const overlap=r=>r.sources.length+Number(held(r))>1;
+    const type=r=>r.sources.some(s=>s.proxy)?'含估算':r.key.startsWith('INDEX:')?'指数互换':r.sources.some(s=>s.basis==='index_reference')?'基金参考':r.reference?'参考':r.sources.some(s=>s.type==='fund')?'基金':'';
+    const scopes=[['all','全部',()=>true],['fund','基金穿透',r=>r.sources.length],['direct','直接持有',held],
       ['overlap','重复持有',overlap]];
     const scope=scopes.find(([key])=>key===M.scope)||scopes[0];
     if(!result.breakdown.some(f=>f.key===M.product))M.product='';
     const search=M.search.toLowerCase().trim();
     const matching=result.rows.filter(r=>(!M.product||r.sources.some(s=>s.key===M.product)) &&
-      [r.name,r.key,...r.sources.map(s=>s.fund+' '+s.key)].join(' ').toLowerCase().includes(search));
+      [r.name,label(r),r.key,...r.sources.map(s=>s.fund+' '+s.key)].join(' ').toLowerCase().includes(search));
     const dates=r=>[...new Set(r.sources.map(s=>s.as_of).filter(Boolean))].sort();
     const value=r=>M.exposureKey==='date'?dates(r).at(-1):M.exposureKey==='source'?r.sources.map(s=>s.key).join(' / '):r[M.exposureKey];
-    const filtered=matching.filter(scope[2]).sort((a,b)=>compareValues(value(a),value(b),M.exposureOrder));
+    const filtered=matching.filter(scope[2]).sort((a,b)=>{
+      if(M.exposureKey==='direct' && M.exposureOrder==='desc' && held(a)!==held(b))return held(a)?-1:1;
+      return compareValues(value(a),value(b),M.exposureOrder)||compareValues(a.total,b.total,'desc');
+    });
     M.page=Math.min(M.page,Math.max(0,Math.ceil(filtered.length/50)-1));
     const page=filtered.slice(M.page*50,M.page*50+50);
-    M.exposureView={rows:filtered,currency,mode:modes[M.mode],base:result.denominator};
+    M.exposureView={rows:filtered,allRows:result.rows,currency,mode:modes[M.mode],base:result.denominator};
+    const proxy=filtered.flatMap(r=>r.sources).find(s=>s.proxy)?.proxy;
     const notices=[...result.missing];
     let pending=0;
     for (const f of inputs.filter(r=>r.is_etf)) {
@@ -265,15 +272,14 @@
       if (status?.pending) pending++;
       for (const w of status?.warnings||[]) notices.push(f.symbol+' · '+w);
     }
-    const peak=Math.max(1,...filtered.map(r=>Math.abs(r.pct||0)));
     const row=(r,j)=>{
       const codes=r.sources.map(s=>ticker(s.key)), reports=dates(r);
-      const sources=[...(r.direct?[codes.length?'直持':'直接持有']:[]),...codes];
+      const sources=[...(held(r)?[codes.length?'直持':'直接持有']:[]),...codes];
       const source=sources.slice(0,2).join(' + ')+(sources.length>2?' 等 '+sources.length+' 项':'');
       const date=reports.length===1?reports[0]:reports.length?'多期':'';
       return `<tr><td><button type="button" class="etf-name" data-underlying="${M.page*50+j}" title="${esc(r.key+' · '+r.name+' · 点击查看构成')}">
-        <span>${esc(ticker(r.key))}</span><strong>${esc(r.name)}</strong>${type(r)?`<em>${type(r)}</em>`:''}</button></td>
-        ${money(r.indirect)}${money(r.total)}<td class="money">${r.pct==null?'--':`<meter min="0" max="${peak}" value="${Math.abs(r.pct)}" aria-hidden="true"></meter>${num(r.pct)}%`}</td>
+        <span>${esc(ticker(r.key))}</span><strong>${esc(label(r))}</strong>${type(r)?`<em>${type(r)}</em>`:''}</button></td>
+        ${held(r)?money(r.direct):'<td class="money etf-none">—</td>'}${money(r.indirect)}${money(r.total)}<td class="money">${r.pct==null?'--':`<meter min="0" max="100" value="${Math.min(100,Math.abs(r.pct))}" aria-hidden="true"></meter><span class="etf-pct">${num(r.pct)}%</span>`}</td>
         <td><button class="etf-from" type="button" data-underlying="${M.page*50+j}" title="${esc(sources.join(' + ')+' · 查看构成')}"><span>${esc(source||'直接持有')}</span><time>${esc(date)}</time>›</button></td></tr>`;
     };
     const detailsOpen=root.querySelector?.('.etf-info')?.open;
@@ -288,12 +294,13 @@
       <div class="etf-filters"><div role="group" aria-label="持有方式">${scopes.map(([key,label,test])=>`<button type="button" data-scope-etf="${key}" aria-pressed="${key===scope[0]}">${label} ${matching.filter(test).length}</button>`).join('')}</div>
         <span>${pending?'更新披露中 · ':''}${esc(currency)} · 占${M.mode==='target'?'总预算':'证券市值'}比例${result.rows.some(r=>r.reference)?' · 含杠杆参考敞口':''} · 点击标的查看构成</span>
       </div>
+      ${proxy?`<div class="etf-info">SOXL 指数互换已按 <a href="${esc(proxy.source_url)}" target="_blank" rel="noopener noreferrer">SOXX · ${esc(proxy.as_of)}</a> 的股票权重估算并计入各股。</div>`:''}
       ${notices.length?`<details class="etf-notices"><summary>${notices.length} 项数据说明，缺项未按零计算</summary>${notices.map(s=>`<p>${esc(s)}</p>`).join('')}</details>`:''}
-      <div class="etf-rows">${table([sortHeader('底层标的','name'),sortHeader('基金间接','indirect'),sortHeader('合计敞口','total'),sortHeader('占比','pct'),sortHeader('来源','source')+' / '+sortHeader('报告日','date')],page.map(row),[1,2,3])}</div>
+      <div class="etf-rows">${table([sortHeader('底层标的','name'),sortHeader('直接持有','direct'),sortHeader('基金间接','indirect'),sortHeader('合计敞口','total'),sortHeader('占比','pct'),sortHeader('来源','source')+' / '+sortHeader('报告日','date')],page.map(row),[1,2,3,4])}</div>
       ${filtered.length?'':`<p class="investment-empty">${!inputs.length?'当前组合还没有标的。':pending?'正在获取基金成分…':!result.rows.length?'暂无可计算的底层敞口。':'没有匹配的标的，请调整筛选条件。'}</p>`}
       ${filtered.length>50?`<div class="investment-toolbar"><button type="button" class="secondary-button" data-action="prev" ${M.page===0?'disabled':''}>上一页</button><span>${M.page+1} / ${Math.ceil(filtered.length/50)}</span><button type="button" class="secondary-button" data-action="next" ${(M.page+1)*50>=filtered.length?'disabled':''}>下一页</button></div>`:''}
       <details class="etf-info" ${detailsOpen?'open':''}><summary>产品披露与计算口径 · ${result.breakdown.length} 只产品</summary>
-        <p>合计敞口为直接持有加基金间接敞口。来源筛选保留该标的在组合中的全部贡献。重复持有指至少两种来源指向同一标的。条形按当前结果最大绝对占比缩放。</p>
+        <p>合计敞口为直接持有加基金间接敞口。来源筛选保留该标的在组合中的全部贡献。重复持有指至少两种来源指向同一标的。条形按占比绝对值显示，满格为 100%，超出时保留实际百分比。</p>
         <p>成分以报告日为准。杠杆产品的名义或日目标敞口可超 100%，不增加账户市值，不重复计算杠杆或现金抵押品。普通基金未映射余额可能包含现金、其他资产或披露精度差异。</p>
         ${table(['产品 / 披露范围','持仓报告日','产品市值','已披露敞口金额','未映射余额'],result.breakdown.map(r=>`<tr><td>${esc(r.name)}<small>${r.weight_basis==='notional_exposure'?'名义敞口（已含杠杆）':r.weight_basis==='index_reference'?'日目标参考敞口':r.coverage==='disclosed_top_holdings'?'部分重仓披露':r.coverage==='full'?'发行商完整披露':'导入持仓'}${r.source_url?` · <a href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer">来源</a>`:''}</small>${r.note?`<small>${esc(r.note)}</small>`:''}</td>${td(r.as_of)}${money(r.amount)}${money(r.mapped)}${money(r.residual)}</tr>`),[2,3,4])}
       </details></div>`;
@@ -349,13 +356,22 @@
   }
   function showUnderlying(index) {
     const view=M.exposureView, row=view.rows[index];
-    const lines=row.direct?[`<tr><td>直接持有</td><td>—</td><td>—</td>${money(row.direct)}</tr>`]:[];
+    const lines=row.direct||row.directMissing?[`<tr><td>直接持有</td><td>—</td><td>—</td>${money(row.direct)}</tr>`]:[];
+    const baskets=[];
     for(const s of row.sources) {
-      const kind=s.basis==='index_reference'?'日目标参考':s.type==='index'?'指数互换':s.reference?'名义敞口':'披露持仓';
+      const kind=s.proxy?'含互换估算':s.basis==='index_reference'?'日目标参考':s.type==='index'?'指数互换':s.reference?'名义敞口':'披露持仓';
+      if(s.proxy) baskets.push(`<p>SOXL 贡献 ${num(s.amount)} ${esc(view.currency)}，其中实物股票 ${num(s.amount-s.estimated)}，互换估算 ${num(s.estimated)}（按 SOXX ${esc(s.proxy.as_of)} 的股票相对权重分配）。</p>`);
       lines.push(`<tr><td title="${esc(s.fund)}">${esc(s.key)} · ${kind}</td>${td(s.as_of||'—')}<td class="money">${num(s.weight,4)}%</td>${money(s.amount)}</tr>`);
+      if(s.basis==='index_reference'){
+        const parts=view.allRows.flatMap(r=>r.sources.filter(x=>x.key===s.key && x.as_of===s.as_of).map(x=>({key:r.key,amount:x.amount})));
+        const sum=parts.reduce((total,x)=>total+x.amount,0);
+        const pct=view.base?'（'+num(sum/view.base*100)+'%）':'';
+        baskets.push(`<p>${esc(s.key)} 的参考构成：${parts.map(x=>esc(x.key)+' '+num(x.amount)).join(' + ')}，合计 ${num(sum)} ${esc(view.currency)}${pct}。该合计已分列在主表中。</p>`);
+      }
     }
     dialog.innerHTML=`<h2>${esc(row.name)}</h2><p>${esc(row.key)} · 合计敞口 ${num(row.total)} ${esc(view.currency)}${row.pct==null?'':' · 占比 '+num(row.pct)+'%'}</p>
       ${table(['来源','报告日','产品内权重','贡献金额'],lines,[2,3])}
+      ${baskets.join('')}
       ${row.sources.map(s=>`<p class="investment-note">${esc(s.key)} · ${esc(s.fund)}</p>`).join('')}
       ${row.reference?'<p class="investment-note">含名义或日目标敞口，用于衡量价格波动影响，不代表直接持有该金额的证券。</p>':''}
       <form method="dialog"><button class="secondary-button" type="submit">关闭</button></form>`;
@@ -407,7 +423,11 @@
   }
   for(const surface of [root,research]) {
     surface.addEventListener('click',async event=>{const button=event.target.closest('button');if(!button||M.busy)return;try{
-      if(button.dataset.scopeEtf){M.scope=button.dataset.scopeEtf;M.page=0;renderExposure(current()?.plan);return;}
+      if(button.dataset.scopeEtf){
+        M.scope=button.dataset.scopeEtf;
+        if(M.scope==='all'){M.search='';M.product='';M.exposureKey='direct';M.exposureOrder='desc';}
+        M.page=0;renderExposure(current()?.plan);return;
+      }
       if(button.dataset.underlying!==undefined)return showUnderlying(Number(button.dataset.underlying));
       if(button.dataset.sort)toggleSort(button);
       if(button.dataset.action)await action(button.dataset.action);
