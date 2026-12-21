@@ -30,6 +30,9 @@ class SourceConfig:
 class StorageConfig:
     database: Path
     alerts: Path
+    # Optional shared market-data research.db (public input kinds only).
+    # None (default) = legacy behaviour, desktop single-machine unchanged.
+    shared_research_database: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +139,10 @@ def load_config(path: str | Path) -> AppConfig:
         storage=StorageConfig(
             database=_resolve(base, str(storage_raw.get("database", "data/monitor.db"))),
             alerts=_resolve(base, str(storage_raw.get("alerts", "data/alerts.jsonl"))),
+            shared_research_database=(
+                _resolve(base, str(storage_raw["shared_research_database"]))
+                if storage_raw.get("shared_research_database") else None
+            ),
         ),
         watchlist=tuple(watchlist),
         poll_interval_seconds=max(1, min(86400, int(raw.get("poll_interval_seconds", max(1, int(raw.get("poll_interval_minutes", 2))) * 60)))),

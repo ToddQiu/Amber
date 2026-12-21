@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .models import NewsItem, canonical_news_url, iso_utc, utc_now
+from .shared_layer import SharedResearchReader, is_shared_input_kind
 
 
 SCHEMA = """
@@ -131,8 +132,12 @@ def paper_return(direction: int, entry: float, exit_price: float, policy: dict) 
 
 
 class ResearchLedger:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, shared_path: str | Path | None = None):
         self.path = Path(path)
+        # Optional shared market-data layer (public input kinds only).
+        # Default None keeps the exact legacy single-workspace behaviour.
+        self.shared = (SharedResearchReader(shared_path)
+                       if shared_path and Path(shared_path) != self.path else None)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.session() as db:
             db.executescript(SCHEMA)
@@ -333,6 +338,8 @@ class ResearchLedger:
         with self.session() as db:
             total = db.execute("SELECT COUNT(*) FROM input_versions v"+where, args).fetchone()[0]
             rows = db.execute("SELECT v.*, (SELECT MIN(observed_at) FROM input_versions p WHERE p.kind=v.kind AND p.identity=v.identity) AS first_received_at, (SELECT COUNT(*) FROM analysis_records a WHERE a.input_id=v.id) AS analysis_count FROM input_versions v"+where+" ORDER BY v.id DESC LIMIT ? OFFSET ?", (*args,max(1,min(limit,200)),max(0,offset))).fetchall()
+        if total == 0 and self.shared is not None and is_shared_input_kind(kind):
+            return self.shared.inputs(kind, limit, offset)
         return {"items": [{**dict(r), "payload": json.loads(r["payload"])} for r in rows], "total": total}
 
     def latest_payloads(self, kind: str) -> list[dict]:
@@ -352,6 +359,8 @@ class ResearchLedger:
             for row in legacy:
                 if row["identity"] not in seen:
                     rows.append(json.loads(row["payload"]))
+            if not rows and self.shared is not None and is_shared_input_kind(kind):
+                return self.shared.latest_payloads(kind)
             return rows
 
     def compact_rolling_cache(self) -> dict:
