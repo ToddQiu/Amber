@@ -155,7 +155,16 @@
     function add(id, name, amount, direct, source) {
       const row = combined.get(id) || {key: id, name, direct: 0, indirect: 0, sources: [], reference: false};
       row.reference ||= Boolean(source?.reference);
-      row[direct ? 'direct' : 'indirect'] += amount; if (source) row.sources.push(source); combined.set(id, row);
+      row[direct ? 'direct' : 'indirect'] += amount;
+      if (direct) row.name=name;
+      if (source) {
+        const prior=row.sources.find(s=>s.key===source.key && s.as_of===source.as_of);
+        if (prior) {
+          prior.amount+=source.amount;
+          prior.weight+=source.weight;
+        } else row.sources.push(source);
+      }
+      combined.set(id, row);
     }
     for (const position of positions) {
       const id = key(position.market, position.symbol), amount = position.amount, fund = funds[id];
@@ -169,13 +178,14 @@
       const reference = ['notional_exposure','index_reference'].includes(fund.weight_basis);
       const holdings = reference ? fund.risk_holdings || [] : fund.holdings || [];
       if (reference && !holdings.length) {complete = false; missing.push(position.name + '：衍生品敞口未解析');}
-      if (fund.risk_incomplete) {complete = false; missing.push(position.name + '：已显示可核实敞口，指数或基金层尚未完全展开');}
+      if (fund.risk_incomplete) complete = false;
       let covered = 0;
       for (const [index, holding] of holdings.entries()) {
         const mapped = amount * holding.weight / 100; covered += mapped;
         const identity=(holding.key||'').split(':');
         const holdingId = identity.length===2&&['CN','HK','US','KR','FUND','ASSET'].includes(identity[0])?key(identity[0],identity[1]):holding.key||id+':unmapped:'+index;
-        add(holdingId, holding.name, mapped, false, {fund: position.name, weight: holding.weight, amount: mapped, as_of: fund.as_of, source_url: fund.source_url, reference});
+        add(holdingId, holding.name, mapped, false, {key:id, fund:position.name, weight:holding.weight, amount:mapped,
+          as_of:fund.as_of, source_url:fund.source_url, reference, basis:fund.weight_basis, type:holding.type});
       }
       breakdown.push({key: id, name: position.name, as_of: fund.as_of, amount, mapped: covered, residual: reference ? null : amount - covered, coverage: fund.coverage, source_url: fund.source_url, weight_basis: fund.weight_basis, note: fund.risk_note});
     }
@@ -184,9 +194,33 @@
       .sort((a, b) => b.total - a.total);
     return {rows, breakdown, missing, complete, denominator: base, total};
   }
+  function exposureCsv(rows, currency, mode, base) {
+    const cell=value=>{
+      if (value==null) return '';
+      if (typeof value==='number') return Number.isFinite(value)?String(round(value,6)):'';
+      const clean=String(value).replace(/[\r\n\t]+/g,' ').replace(/"/g,'""');
+      return '"'+(/^\s*[=+@-]/.test(clean)?"'":'')+clean+'"';
+    };
+    // One line per underlying, with separate columns for every contributing product.
+    const funds=new Map();
+    for (const row of rows) for (const s of row.sources) funds.set(s.key,s);
+    const headers=['底层代码','底层名称','金额来源','币种','直接持有','基金间接敞口','合计敞口','占组合比例 (%)','占比分母','敞口性质'];
+    for (const s of funds.values()) headers.push(...['贡献金额','披露或参考权重 (%)','报告日','产品名称','披露来源'].map(label=>s.key+' '+label));
+    const lines=[headers.map(cell).join(',')];
+    for (const row of rows) {
+      const values=[row.key,row.name,mode,currency,row.direct,row.indirect,row.total,row.pct,base,row.reference?'含名义或目标敞口':'持仓'];
+      const sources=new Map(row.sources.map(s=>[s.key,s]));
+      for (const key of funds.keys()) {
+        const s=sources.get(key);
+        values.push(s?.amount,s?.weight,s?.as_of,s?.fund,s?.source_url);
+      }
+      lines.push(values.map(cell).join(','));
+    }
+    return '\ufeff'+lines.join('\r\n');
+  }
   function emptyPlan(name = '新配置方案') {
     return {schema: 1, id: 'plan-' + Date.now().toString(36), name, currency: 'CNY', budget: 0, cash_target: 0,
       as_of: '', source: {}, targets: [], funds: {}, research: [], valuations: [], reviews: [], trades: [], archived: false};
   }
-  return {clone, round, text, number, date, key, url, currencies, validatePlan, ledger, valuation, stress, exposure, emptyPlan};
+  return {clone, round, text, number, date, key, url, currencies, validatePlan, ledger, valuation, stress, exposure, exposureCsv, emptyPlan};
 });

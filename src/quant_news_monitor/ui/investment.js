@@ -241,19 +241,62 @@
     if(!p)M.mode='actual';
     const inputs=M.mode==='target'?p.targets:M.mode==='book'?ledgerRows(p):actualRows(p);
     const result=C.exposure(inputs,exposureFunds(p),M.mode==='target'?p.budget:null);
-    const value=r=>M.exposureKey==='date'?r.sources.map(s=>s.as_of||'').sort().at(-1):M.exposureKey==='source'?r.sources.map(s=>s.fund).join(' / '):r[M.exposureKey];
-    const filtered=result.rows.filter(r=>(r.name+' '+r.key).toLowerCase().includes(M.search.toLowerCase()))
-      .sort((a,b)=>compareValues(value(a),value(b),M.exposureOrder));
-    M.page=Math.min(M.page,Math.max(0,Math.ceil(filtered.length/50)-1)); const page=filtered.slice(M.page*50,M.page*50+50);
-    root.innerHTML=`<h3>ETF穿透</h3><div class="investment-toolbar"><select data-mode aria-label="穿透金额来源"><option value="actual" ${M.mode==='actual'?'selected':''}>当前持仓</option>${p?`<option value="target" ${M.mode==='target'?'selected':''}>配置计划</option><option value="book" ${M.mode==='book'?'selected':''}>方案账本</option>`:''}</select><input data-search type="search" placeholder="公司名称或代码" value="${esc(M.search)}" aria-label="搜索底层持仓"><span>${filtered.length} 个底层项目</span>${icon('refresh-etf','refresh-cw','更新成分披露')}</div>
-      <p class="investment-note">${M.mode==='target'?'按目标金额，比例以总预算为分母。':'按已有市值估算，比例以已选证券市值为分母。'}成分权重来自披露报告，非当日实时持仓。名义／日目标敞口可能超过 100%，仅用于风险分析，不增加账户市值；现金抵押品不重复计入，杠杆不重复相乘。</p>
-      ${inputs.filter(r=>r.is_etf).map(r=>{const status=M.fundChecks[C.key(r.market,r.symbol)];return status?.pending?`<p class="investment-note">${esc(r.name)} · 正在获取成分披露，已有数据继续展示</p>`:(status?.warnings||[]).map(w=>`<p class="investment-note">${esc(r.name)} · ${esc(w)}</p>`).join('');}).join('')}
-      ${!inputs.length?'<p class="investment-empty">当前组合还没有标的。添加 ETF / 基金后会自动获取可用成分披露。</p>':''}
-      ${result.missing.map(s=>`<p class="investment-error">${esc(s)}</p>`).join('')}
-      ${table([sortHeader('底层标的','name'),sortHeader('ETF 间接暴露','indirect'),sortHeader('敞口参考金额','total'),sortHeader('占比 %','pct'),sortHeader('来源','source')+' / '+sortHeader('报告日','date')],page.map(r=>`<tr><td><strong>${esc(r.name)}</strong><small>${esc(r.key)}${r.reference?' · 含参考敞口':''}</small></td>${money(r.indirect)}${money(r.total)}${money(r.pct)}<td>${r.sources.map(s=>`<small>${esc(s.fund)} · ${esc(s.as_of)} · ${num(s.amount)}</small>`).join('')||'直接持股'}</td></tr>`),[1,2,3])}
-      <div class="investment-toolbar"><button type="button" class="secondary-button" data-action="prev" ${M.page===0?'disabled':''}>上一页</button><span>${M.page+1} / ${Math.max(1,Math.ceil(filtered.length/50))}</span><button type="button" class="secondary-button" data-action="next" ${(M.page+1)*50>=filtered.length?'disabled':''}>下一页</button></div>
-      ${table(['产品 / 披露范围','持仓报告日','产品市值','已披露敞口金额','未映射余额'],result.breakdown.map(r=>`<tr><td>${esc(r.name)}<small>${r.weight_basis==='notional_exposure'?'名义敞口（已含杠杆）':r.weight_basis==='index_reference'?'日目标参考敞口':r.coverage==='disclosed_top_holdings'?'部分重仓披露':r.coverage==='full'?'发行商完整披露':'导入持仓'}${r.source_url?` · <a href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer">来源</a>`:''}</small>${r.note?`<small>${esc(r.note)}</small>`:''}</td>${td(r.as_of)}${money(r.amount)}${money(r.mapped)}${money(r.residual)}</tr>`),[2,3,4])}
-      <p class="investment-note">普通基金的未映射余额可能包含现金、其他资产或披露精度差异，负余额保留供核对。衍生品使用名义／日目标敞口，不计算资产余额，不将权重调整到 100%。</p>`;
+    const currency=p?.currency||'CNY', modes={actual:'当前持仓',target:'配置计划',book:'方案账本'};
+    const ticker=key=>key.split(':').at(-1);
+    const overlap=r=>r.sources.length+Number(Boolean(r.direct))>1;
+    const type=r=>r.key.startsWith('INDEX:')?'指数互换':r.sources.some(s=>s.basis==='index_reference')?'基金参考':r.reference?'参考':r.sources.some(s=>s.type==='fund')?'基金':'';
+    const scopes=[['all','全部',()=>true],['fund','基金穿透',r=>r.sources.length],['direct','直接持有',r=>r.direct],
+      ['overlap','重复持有',overlap]];
+    const scope=scopes.find(([key])=>key===M.scope)||scopes[0];
+    if(!result.breakdown.some(f=>f.key===M.product))M.product='';
+    const search=M.search.toLowerCase().trim();
+    const matching=result.rows.filter(r=>(!M.product||r.sources.some(s=>s.key===M.product)) &&
+      [r.name,r.key,...r.sources.map(s=>s.fund+' '+s.key)].join(' ').toLowerCase().includes(search));
+    const dates=r=>[...new Set(r.sources.map(s=>s.as_of).filter(Boolean))].sort();
+    const value=r=>M.exposureKey==='date'?dates(r).at(-1):M.exposureKey==='source'?r.sources.map(s=>s.key).join(' / '):r[M.exposureKey];
+    const filtered=matching.filter(scope[2]).sort((a,b)=>compareValues(value(a),value(b),M.exposureOrder));
+    M.page=Math.min(M.page,Math.max(0,Math.ceil(filtered.length/50)-1));
+    const page=filtered.slice(M.page*50,M.page*50+50);
+    M.exposureView={rows:filtered,currency,mode:modes[M.mode],base:result.denominator};
+    const notices=[...result.missing];
+    let pending=0;
+    for (const f of inputs.filter(r=>r.is_etf)) {
+      const status=M.fundChecks?.[C.key(f.market,f.symbol)];
+      if (status?.pending) pending++;
+      for (const w of status?.warnings||[]) notices.push(f.symbol+' · '+w);
+    }
+    const peak=Math.max(1,...filtered.map(r=>Math.abs(r.pct||0)));
+    const row=(r,j)=>{
+      const codes=r.sources.map(s=>ticker(s.key)), reports=dates(r);
+      const sources=[...(r.direct?[codes.length?'直持':'直接持有']:[]),...codes];
+      const source=sources.slice(0,2).join(' + ')+(sources.length>2?' 等 '+sources.length+' 项':'');
+      const date=reports.length===1?reports[0]:reports.length?'多期':'';
+      return `<tr><td><button type="button" class="etf-name" data-underlying="${M.page*50+j}" title="${esc(r.key+' · '+r.name+' · 点击查看构成')}">
+        <span>${esc(ticker(r.key))}</span><strong>${esc(r.name)}</strong>${type(r)?`<em>${type(r)}</em>`:''}</button></td>
+        ${money(r.indirect)}${money(r.total)}<td class="money">${r.pct==null?'--':`<meter min="0" max="${peak}" value="${Math.abs(r.pct)}" aria-hidden="true"></meter>${num(r.pct)}%`}</td>
+        <td><button class="etf-from" type="button" data-underlying="${M.page*50+j}" title="${esc(sources.join(' + ')+' · 查看构成')}"><span>${esc(source||'直接持有')}</span><time>${esc(date)}</time>›</button></td></tr>`;
+    };
+    const detailsOpen=root.querySelector?.('.etf-info')?.open;
+    root.innerHTML=`<div class="etf-view">
+      <div class="etf-head"><h3>底层持仓与敞口</h3>
+        <select data-mode aria-label="穿透金额来源">${Object.entries(modes).filter(([key])=>p||key==='actual').map(([key,label])=>`<option value="${key}" ${M.mode===key?'selected':''}>${label}</option>`).join('')}</select>
+        <select data-product aria-label="按来源基金筛选"><option value="">全部产品</option>${result.breakdown.map(f=>`<option value="${esc(f.key)}" ${M.product===f.key?'selected':''}>来源含 ${esc(ticker(f.key))} · ${esc(f.name)}</option>`).join('')}</select>
+        <input data-search type="search" placeholder="名称、代码或来源" value="${esc(M.search)}" aria-label="搜索底层持仓">
+        ${icon('refresh-etf','refresh-cw','更新成分披露')}
+        <button type="button" data-action="export-etf" class="primary-button" ${filtered.length?'':'disabled'} title="导出全部筛选结果（含所有分页）">导出 CSV · ${filtered.length} 项</button>
+      </div>
+      <div class="etf-filters"><div role="group" aria-label="持有方式">${scopes.map(([key,label,test])=>`<button type="button" data-scope-etf="${key}" aria-pressed="${key===scope[0]}">${label} ${matching.filter(test).length}</button>`).join('')}</div>
+        <span>${pending?'更新披露中 · ':''}${esc(currency)} · 占${M.mode==='target'?'总预算':'证券市值'}比例${result.rows.some(r=>r.reference)?' · 含杠杆参考敞口':''} · 点击标的查看构成</span>
+      </div>
+      ${notices.length?`<details class="etf-notices"><summary>${notices.length} 项数据说明，缺项未按零计算</summary>${notices.map(s=>`<p>${esc(s)}</p>`).join('')}</details>`:''}
+      <div class="etf-rows">${table([sortHeader('底层标的','name'),sortHeader('基金间接','indirect'),sortHeader('合计敞口','total'),sortHeader('占比','pct'),sortHeader('来源','source')+' / '+sortHeader('报告日','date')],page.map(row),[1,2,3])}</div>
+      ${filtered.length?'':`<p class="investment-empty">${!inputs.length?'当前组合还没有标的。':pending?'正在获取基金成分…':!result.rows.length?'暂无可计算的底层敞口。':'没有匹配的标的，请调整筛选条件。'}</p>`}
+      ${filtered.length>50?`<div class="investment-toolbar"><button type="button" class="secondary-button" data-action="prev" ${M.page===0?'disabled':''}>上一页</button><span>${M.page+1} / ${Math.ceil(filtered.length/50)}</span><button type="button" class="secondary-button" data-action="next" ${(M.page+1)*50>=filtered.length?'disabled':''}>下一页</button></div>`:''}
+      <details class="etf-info" ${detailsOpen?'open':''}><summary>产品披露与计算口径 · ${result.breakdown.length} 只产品</summary>
+        <p>合计敞口为直接持有加基金间接敞口。来源筛选保留该标的在组合中的全部贡献。重复持有指至少两种来源指向同一标的。条形按当前结果最大绝对占比缩放。</p>
+        <p>成分以报告日为准。杠杆产品的名义或日目标敞口可超 100%，不增加账户市值，不重复计算杠杆或现金抵押品。普通基金未映射余额可能包含现金、其他资产或披露精度差异。</p>
+        ${table(['产品 / 披露范围','持仓报告日','产品市值','已披露敞口金额','未映射余额'],result.breakdown.map(r=>`<tr><td>${esc(r.name)}<small>${r.weight_basis==='notional_exposure'?'名义敞口（已含杠杆）':r.weight_basis==='index_reference'?'日目标参考敞口':r.coverage==='disclosed_top_holdings'?'部分重仓披露':r.coverage==='full'?'发行商完整披露':'导入持仓'}${r.source_url?` · <a href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer">来源</a>`:''}</small>${r.note?`<small>${esc(r.note)}</small>`:''}</td>${td(r.as_of)}${money(r.amount)}${money(r.mapped)}${money(r.residual)}</tr>`),[2,3,4])}
+      </details></div>`;
     markSort(M.exposureKey,M.exposureOrder);
   }
   function renderResearch(p) {
@@ -304,8 +347,33 @@
       M.items=M.items.filter(r=>r.plan.id!==p.id);M.items.unshift(row);M.id=p.id;message('');saved=true;
     } finally {M.busy=false;if(saved)render();else enabled.forEach(b=>b.disabled=false);}
   }
+  function showUnderlying(index) {
+    const view=M.exposureView, row=view.rows[index];
+    const lines=row.direct?[`<tr><td>直接持有</td><td>—</td><td>—</td>${money(row.direct)}</tr>`]:[];
+    for(const s of row.sources) {
+      const kind=s.basis==='index_reference'?'日目标参考':s.type==='index'?'指数互换':s.reference?'名义敞口':'披露持仓';
+      lines.push(`<tr><td title="${esc(s.fund)}">${esc(s.key)} · ${kind}</td>${td(s.as_of||'—')}<td class="money">${num(s.weight,4)}%</td>${money(s.amount)}</tr>`);
+    }
+    dialog.innerHTML=`<h2>${esc(row.name)}</h2><p>${esc(row.key)} · 合计敞口 ${num(row.total)} ${esc(view.currency)}${row.pct==null?'':' · 占比 '+num(row.pct)+'%'}</p>
+      ${table(['来源','报告日','产品内权重','贡献金额'],lines,[2,3])}
+      ${row.sources.map(s=>`<p class="investment-note">${esc(s.key)} · ${esc(s.fund)}</p>`).join('')}
+      ${row.reference?'<p class="investment-note">含名义或日目标敞口，用于衡量价格波动影响，不代表直接持有该金额的证券。</p>':''}
+      <form method="dialog"><button class="secondary-button" type="submit">关闭</button></form>`;
+    dialog.showModal();
+  }
+  function downloadExposure() {
+    const {rows,currency,mode,base}=M.exposureView;
+    if(!rows.length)return;
+    const csv=C.exposureCsv(rows,currency,mode,base);
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+    link.download=`ETF穿透-${state.dashboard?.portfolio?.name||'组合'}-${mode}-${today()}.csv`;
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  }
   async function action(name) {
     const p=current()?.plan;
+    if(name==='export-etf')return downloadExposure();
     if(name==='refresh-etf'){for(const check of Object.values(M.fundChecks))check.next=0;syncPortfolio();return;}
     if(name==='refresh')return load();
     if(name==='submit')return;
@@ -339,13 +407,16 @@
   }
   for(const surface of [root,research]) {
     surface.addEventListener('click',async event=>{const button=event.target.closest('button');if(!button||M.busy)return;try{
+      if(button.dataset.scopeEtf){M.scope=button.dataset.scopeEtf;M.page=0;renderExposure(current()?.plan);return;}
+      if(button.dataset.underlying!==undefined)return showUnderlying(Number(button.dataset.underlying));
       if(button.dataset.sort)toggleSort(button);
       if(button.dataset.action)await action(button.dataset.action);
       if(button.dataset.deleteTrade&&confirm('删除这条流水并重新核算？若影响后续成交，操作会被拒绝。')){const p=C.clone(current().plan);p.trades=p.trades.filter(r=>r.id!==button.dataset.deleteTrade);await save(p);}
     }catch(e){message(e.message);}});
     surface.addEventListener('submit',event=>{event.preventDefault();if(M.busy)return;submit(event.target).catch(e=>message(e.message));});
     surface.addEventListener('change',event=>{if(event.target.matches('[data-plan]')){M.id=event.target.value;M.page=0;try{localStorage.setItem('stock.investment.selected',M.id);}catch(_){}render();}
-      if(event.target.matches('[data-mode]')){M.mode=event.target.value;M.page=0;renderExposure(current()?.plan);}
+      if(event.target.matches('[data-product]')){M.product=event.target.value;M.scope='all';M.page=0;renderExposure(current()?.plan);}
+      if(event.target.matches('[data-mode]')){M.mode=event.target.value;M.page=0;M.product='';M.scope='all';renderExposure(current()?.plan);}
       if(event.target.closest('[data-form="valuation"]')&&['target','scenario'].includes(event.target.name))fillValuation();});
   }
   root.addEventListener('input',event=>{if(event.target.matches('[data-search]')){M.search=event.target.value;M.page=0;const focus=event.target.selectionStart;renderExposure(current()?.plan);const input=root.querySelector('[data-search]');input.focus();try{input.setSelectionRange(focus,focus);}catch(_){}}});
@@ -369,6 +440,6 @@
     if(event.target.matches('[data-cancel-import]'))dialog.close();
     if(event.target.matches('[data-confirm-import]')){event.target.disabled=true;try{const row=await api('/api/investment/import',{method:'POST',body:M.preview});M.items=M.items.filter(r=>r.plan.id!==row.plan.id);M.items.unshift(row);M.id=row.plan.id;M.tab='plan';M.includeArchived=row.plan.archived;dialog.close();render();}catch(e){dialog.querySelector('[data-import-error]').textContent=e.message;event.target.disabled=false;}}
   });
-  window.addEventListener('portfolio-change',()=>{whitelist=null;whitelistRequest=null;whitelistList.replaceChildren();delete whitelistList.dataset.signature;M.sourceGeneration++;M.extraFunds={};M.fundChecks={};M.exposureSignature='';M.items=[];M.id='';M.tab='holdings';M.mode='actual';M.preview=null;dialog.close();render();load();});
+  window.addEventListener('portfolio-change',()=>{whitelist=null;whitelistRequest=null;whitelistList.replaceChildren();delete whitelistList.dataset.signature;M.sourceGeneration++;M.extraFunds={};M.fundChecks={};M.exposureSignature='';M.items=[];M.id='';M.tab='holdings';M.mode='actual';M.preview=null;M.product='';M.scope='all';M.search='';M.page=0;M.exposureView=null;dialog.close();render();load();});
   render();renderFx();load();
 })();

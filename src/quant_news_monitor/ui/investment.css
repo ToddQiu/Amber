@@ -51,6 +51,49 @@
 .investment-empty { padding:30px 0; color:#566276; }
 .investment-dialog { width:min(700px,calc(100% - 32px)); max-height:85vh; overflow:auto; border:1px solid #c8d0dc; border-radius:8px; padding:24px; }
 .investment-dialog::backdrop { background:#20252d80; }
+.etf-view { container-type:inline-size; font-variant-numeric:tabular-nums; }
+.etf-head,.etf-filters,.etf-filters [role=group] { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.etf-head h3 { margin:0 auto 0 0; font-size:19px; }
+.etf-head [data-product] { width:154px; }
+.etf-head input { width:180px; min-width:0; }
+.etf-head :is(select,input,button) { min-height:36px; font-size:14px; }
+.etf-filters { margin:16px 0 8px; justify-content:space-between; }
+.etf-filters [role=group] { gap:4px; }
+.etf-filters button { color:var(--muted); background:transparent; border:1px solid transparent; border-radius:5px; padding:6px 10px; font:inherit; font-size:14px; cursor:pointer; }
+.etf-filters button:is(:hover,[aria-pressed=true]) { color:var(--info); background:var(--info-soft); }
+.etf-filters button[aria-pressed=true] { font-weight:700; border-color:var(--line); }
+.etf-filters span,.etf-info,.etf-notices { font-size:13px; color:var(--muted); line-height:1.65; }
+.etf-view summary { cursor:pointer; color:var(--info); }
+.etf-notices summary { color:var(--warning); }
+.etf-rows .investment-table-wrap { margin:8px 0 14px; background:var(--surface); }
+.etf-rows table { table-layout:fixed; min-width:800px; }
+.etf-rows th:nth-child(2),.etf-rows th:nth-child(3) { width:14%; }
+.etf-rows th:nth-child(4) { width:15%; }
+.etf-rows th:nth-child(5) { width:25%; }
+.etf-rows :is(th,td) { padding:6px 10px; vertical-align:middle; white-space:nowrap; }
+.etf-rows td:nth-child(3),.etf-rows td:nth-child(4) { font-weight:700; }
+.etf-rows tr:hover { background:var(--info-soft); }
+.etf-rows :is(.etf-name,.etf-from) { display:flex; align-items:center; gap:8px; width:100%; padding:0; min-height:32px; font:inherit; cursor:pointer; background:none; border:none; color:inherit; text-align:left; }
+.etf-name strong,.etf-from span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.etf-name span,.etf-from time { font-size:13px; color:var(--muted); }
+.etf-name em { font-style:normal; font-size:12px; padding:1px 4px; background:var(--surface-muted); color:var(--muted); border:1px solid var(--line); border-radius:3px; }
+.etf-rows .etf-from,.etf-name span { color:var(--info); }
+.etf-from time { margin-left:auto; }
+.etf-rows meter { width:clamp(32px,5cqw,84px); height:10px; vertical-align:middle; margin-right:8px; }
+.etf-rows meter::-webkit-meter-bar { background:#e9eff8; border:0; }
+.etf-rows meter::-webkit-meter-optimum-value { background:#507ac4; }
+@container (max-width:980px) {
+  .etf-head h3 { flex-basis:100%; }
+  .etf-rows meter { display:none; }
+  .etf-rows th:nth-child(4) { width:11%; }
+  .etf-rows th:nth-child(5) { width:27%; }
+}
+@container (max-width:600px) {
+  .etf-head :is(input,select) { flex:1 1 130px; }
+  .etf-rows td:first-child,.etf-rows th:first-child { position:sticky; left:0; background:var(--surface); box-shadow:1px 0 var(--line); }
+  .etf-rows th:first-child { width:176px; }
+  .etf-filters button { padding:5px; }
+}
 .investment-review-item { padding:14px 0; border-bottom:1px solid #d8dfe8; }
 .investment-review-item p { white-space:pre-wrap; }
 @media(max-width:700px) { .investment-tabs button { padding:10px; } .investment-fields label { flex:1 1 140px; } .investment-fields input { width:100%; } .investment-table td,.investment-table th { padding:10px 8px; } .investment-toolbar select { flex:1 1 100%; } }
