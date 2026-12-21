@@ -34,7 +34,8 @@ class NewsMonitor:
         self.sources = sources
         if hasattr(analyzer, "watchlist"):
             analyzer.watchlist = config.watchlist
-        self.ledger = ResearchLedger(config.storage.database.parent / "research.db")
+        self.ledger = ResearchLedger(config.storage.database.parent / "research.db",
+                                     shared_path=config.storage.shared_research_database)
         self.analyzer = RecordingAnalyzer(analyzer,self.ledger)
         self.store = store
 
