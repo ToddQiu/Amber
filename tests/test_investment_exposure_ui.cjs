@@ -11,7 +11,7 @@ test('exposure separates direct holdings and sorts all rows before pagination', 
   let focused = false;
   const root = {innerHTML:'',querySelectorAll:()=>[],querySelector:()=>({focus:()=>{focused=true;}})};
   const plan = {funds:{}};
-  const context = vm.createContext({M,root,C:{exposure:()=>({rows,missing:[],breakdown:[]})},
+  const context = vm.createContext({M,root,state:{},C:{exposure:()=>({rows,missing:[],breakdown:[]})},
     actualRows:()=>[],exposureFunds:()=>({}),icon:()=>'',toolbar:()=>'',esc:String,num:String,money:v=>`<td>${v}</td>`,
     table:(headers,items)=>{tables.push({headers:Array.from(headers),items:Array.from(items)});return '';},
     current:()=>({plan}),plan});

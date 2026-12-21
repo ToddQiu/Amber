@@ -20,6 +20,44 @@ function harness(){
   return {M,state,portfolioContext,root,context,pending,renders,run:code=>vm.runInContext(code,context)};
 }
 const position=(symbol='588000.SS',value=1000)=>({market:'CN',symbol,name:'科创50',market_value_cny:value});
+
+test('cash follows account currency, updates, stays outside stock and fund filters, and exports once',()=>{
+  const h=harness(), portfolio=h.state.dashboard.portfolio;
+  portfolio.base_currency='USD';
+  portfolio.summary={cash_status:'estimated',cash_base:20,cash_details:[{amount_base:20}]};
+  portfolio.positions=[{...position('600519.SS'),market_value_base:80}];
+  Object.assign(h.context,{esc:String,num:String,money:String,icon:()=>'',markSort:()=>'',sortHeader:String,
+    compareValues:(a,b)=>b-a,table:(headers,rows)=>rows.join(''),ledgerRows:()=>[]});
+  vm.runInContext(exposure,h.context);
+  h.run('updateExposure()');
+  const view=()=>h.M.exposureView;
+  assert.equal(view().currency,'USD');
+  assert.equal(view().base,100);
+  assert.equal(view().rows.find(r=>r.key==='CASH:USD').pct,20);
+  const csv=C.exposureCsv(view().rows,view().currency,view().mode,view().base);
+  assert.equal(csv.match(/CASH:USD/g).length,1);
+  assert.match(csv,/"库存现金","当前持仓","USD",20,0,20,20,100,"自动估算"/);
+  portfolio.summary={cash_status:'manual',cash_base:0};
+  h.run('updateExposure()');
+  assert.equal(view().base,80);
+  assert.equal(view().rows.find(r=>r.cash).pct,0);
+  for(const scope of ['fund','direct','overlap']){
+    h.M.scope=scope;h.run('renderExposure()');
+    assert.equal(view().rows.some(r=>r.cash),false);
+  }
+  h.M.scope='all';
+  portfolio.summary={cash_status:'unavailable',cash_base:null};
+  h.run('updateExposure()');
+  assert.equal(view().rows.length,1);
+  assert.match(h.root.innerHTML,/现金待核实/);
+  h.M.mode='target';
+  h.run("renderExposure({targets:[],cash_target:30,budget:200,currency:'CNY'})");
+  assert.equal(view().rows[0].pct,15);
+  h.M.mode='book';
+  h.run("renderExposure({targets:[],trades:[{account:'A',currency:'CNY',kind:'deposit',amount:45,fee:0}],currency:'CNY'})");
+  assert.equal(view().rows[0].total,45);
+  assert.equal(view().rows[0].pct,100);
+});
 const fund=(symbol='588000.SS',date='2026-09-30',weight=25)=>({symbol,as_of:date,coverage:'disclosed_top_holdings',holdings:[{key:'CN:600519.SS',name:'A',weight}]});
 
 test('actual ETF exposure needs no configuration plan and retains partial disclosure weights',()=>{

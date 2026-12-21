@@ -149,7 +149,7 @@
     const complete = rows.every(r => r.amount === 0 || r.pnl != null);
     return {rows, complete, known_pnl: rows.reduce((s, r) => s + (r.pnl || 0), 0), pnl: complete ? rows.reduce((s, r) => s + (r.pnl || 0), 0) : null};
   }
-  function exposure(positions, funds, denominator = null) {
+  function exposure(positions, funds, denominator = null, cash = null) {
     const combined = new Map(), breakdown = [], missing = [];
     let total = 0, complete = true, valued = true;
     function add(id, name, amount, direct, source) {
@@ -204,6 +204,11 @@
       }
       breakdown.push({key: id, name: position.name, as_of: fund.as_of, amount, mapped: covered, residual: reference ? null : amount - covered, coverage: fund.coverage, source_url: fund.source_url, weight_basis: fund.weight_basis, note: fund.risk_note});
     }
+    if (cash && Number.isFinite(cash.amount)) {
+      total += cash.amount;
+      const id = 'CASH:' + cash.currency;
+      combined.set(id, {key:id, name:cash.name, cash:cash.source, direct:cash.amount, indirect:0, sources:[], reference:false});
+    }
     const base = denominator > 0 ? denominator : valued && total > 0 ? total : null;
     const rows = [...combined.values()].map(r => r.directMissing?{...r,direct:null,total:null,pct:null}:
       ({...r, total: round(r.direct + r.indirect), pct: base ? (r.direct + r.indirect) / base * 100 : null}))
@@ -228,7 +233,7 @@
     }
     const lines=[headers.map(cell).join(',')];
     for (const row of rows) {
-      const values=[row.key,row.name,mode,currency,row.direct,row.indirect,row.total,row.pct,base,row.directMissing?'直接持有金额待补':row.reference?'含名义或目标敞口':'持仓'];
+      const values=[row.key,row.name,mode,currency,row.direct,row.indirect,row.total,row.pct,base,row.cash||(row.directMissing?'直接持有金额待补':row.reference?'含名义或目标敞口':'持仓')];
       const sources=new Map(row.sources.map(s=>[s.key,s]));
       for (const key of funds.keys()) {
         const s=sources.get(key);
