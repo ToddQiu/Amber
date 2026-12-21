@@ -5,6 +5,8 @@ import re
 from http import HTTPStatus
 from urllib.parse import urlsplit
 
+from .hosted_accounts import login_rate_key
+
 APP_ID = "wxc4a019c56f77fadc"
 SESSION_PATH = "/api/mini/session"
 
@@ -70,14 +72,28 @@ def session(handler):
             name, password = data.get("name"), data.get("password")
             if not isinstance(name, str) or not isinstance(password, str) or not 1 <= len(password) <= 256 or len(name) > 80:
                 raise ValueError("请填写账号和密码")
-            if name.strip().casefold() == "admin":
-                user = "stock" if hmac.compare_digest(hashlib.sha256(("admin:" + password).encode()).digest(),
-                                                       handler.server.credential_digest) else None
-            else:
-                user = accounts.authenticate(name, password)
+            # Same failure limiter (and bucket) as the web login form.
+            rate_key = login_rate_key(name, handler.client_address[0])
+            retry = handler.server.login_limiter.retry_after(rate_key)
+            if retry:
+                handler._retry_after = retry
+                handler._send_json({"error": "登录尝试过于频繁，请稍后再试"},
+                                   status=HTTPStatus.TOO_MANY_REQUESTS)
+                return
+            try:
+                if name.strip().casefold() == "admin":
+                    user = "stock" if hmac.compare_digest(hashlib.sha256(("admin:" + password).encode()).digest(),
+                                                           handler.server.credential_digest) else None
+                else:
+                    user = accounts.authenticate(name, password)
+            except ValueError:
+                handler.server.login_limiter.record_failure(rate_key)
+                raise
             if not user:
+                handler.server.login_limiter.record_failure(rate_key)
                 handler._send_json({"error": "账号或密码错误，或账号已停用"}, status=HTTPStatus.UNAUTHORIZED)
                 return
+            handler.server.login_limiter.record_success(rate_key)
             accounts.logout(token)
         else:
             raise ValueError("账号操作无效")

@@ -148,14 +148,26 @@ class IssuerSourceTests(unittest.TestCase):
             market = b'{"chart":{"result":[{"meta":{"symbol":"SOXL","instrumentType":"ETF"}}]}}'
             with patch('quant_news_monitor.etf_sources._http.fetch', return_value=market), \
                     patch('quant_news_monitor.etf_sources.fetch_issuer_fund', return_value=fund):
-                result = load_etf(ledger, 'SOXL')
+                result = load_etf(ledger, 'SOXL', TODAY)
             self.assertEqual(result['fund']['weight_basis'], 'notional_exposure')
             self.assertFalse(result['warnings'])
+            self.assertEqual((result['fund']['age_days'], result['fund']['stale']), (2, False))
             with patch('quant_news_monitor.etf_sources._http.fetch', return_value=market), \
                     patch('quant_news_monitor.etf_sources.fetch_issuer_fund', side_effect=ValueError('披露日期尚未到达')):
-                result = load_etf(ledger, 'SOXL')
-            self.assertEqual(result['fund'], fund)
+                result = load_etf(ledger, 'SOXL', TODAY)
+            # Returned copy carries staleness marking; stored snapshot does not.
+            self.assertEqual(result['fund']['holdings'], fund['holdings'])
+            self.assertEqual(result['disclosure']['status'], 'current')
             self.assertIn('披露日期尚未到达', result['warnings'][0])
+            self.assertEqual(latest_holdings(ledger)['version'], 1)
+            self.assertNotIn('stale', latest_holdings(ledger)['payload']['funds']['SOXL'])
+            with patch('quant_news_monitor.etf_sources._http.fetch', return_value=market), \
+                    patch('quant_news_monitor.etf_sources.fetch_issuer_fund', side_effect=OSError('down')):
+                result = load_etf(ledger, 'SOXL', '2026-12-20')
+            self.assertTrue(result['fund']['stale'])
+            self.assertTrue(result['fund']['expired'])
+            self.assertEqual(result['fund']['disclosure_label'], '披露已过期')
+            self.assertTrue(any('披露已过期' in warning for warning in result['warnings']))
             self.assertEqual(latest_holdings(ledger)['version'], 1)
 
     def test_company_evidence_does_not_label_derivative_exposure_as_asset_coverage(self):

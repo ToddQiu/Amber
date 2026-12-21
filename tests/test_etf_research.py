@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 from openpyxl import Workbook
 
 from quant_news_monitor.etf_research import (
-    holding_key, holding_type, import_payload, parse_import, parse_weight, save_holdings,
+    disclosure_status, holding_key, holding_type, import_payload, latest_holdings,
+    parse_import, parse_weight, save_holdings,
 )
 from quant_news_monitor.research_ledger import ResearchLedger
 
@@ -82,6 +83,45 @@ class EtfImportTests(unittest.TestCase):
             self.assertEqual(second["version"], 2)
             self.assertEqual(set(snapshot["payload"]["funds"]), {"BUG", "WCLD"})
             self.assertEqual(set(ledger.input_detail(first["input_id"])["payload"]["funds"]), {"BUG"})
+
+    def test_disclosure_age_threshold_is_14_calendar_days(self):
+        self.assertFalse(disclosure_status("2026-12-07", "2026-12-21")["stale"])
+        stale = disclosure_status("2026-12-06", "2026-12-21")
+        self.assertEqual((stale["age_days"], stale["stale"], stale["expired"], stale["label"]),
+                         (15, True, True, "披露已过期"))
+        self.assertEqual(disclosure_status("2026-12-22", "2026-12-21")["status"], "future")
+        self.assertEqual(disclosure_status("", "2026-12-21")["status"], "unknown")
+
+    def test_future_disclosure_date_is_rejected_at_parse_and_save(self):
+        with self.assertRaisesRegex(ValueError, "在未来"):
+            parse_import(CSV, "bug.csv", symbol="BUG", today="2026-10-04")
+        self.assertEqual(parse_import(CSV, "bug.csv", symbol="BUG", today="2026-10-05")["BUG"]["as_of"],
+                         "2026-10-05")
+        with TemporaryDirectory() as directory:
+            ledger = ResearchLedger(Path(directory) / "research.db")
+            fund = parse_import(CSV, "bug.csv", symbol="BUG", today="2026-10-05")["BUG"]
+            with self.assertRaisesRegex(ValueError, "在未来.*未导入任何持仓"):
+                save_holdings(ledger, {"BUG": {**fund, "as_of": "2026-10-06"}}, today="2026-10-05")
+            self.assertEqual(latest_holdings(ledger)["payload"]["funds"], {})
+
+    def test_older_import_cannot_roll_back_newer_disclosure(self):
+        with TemporaryDirectory() as directory:
+            ledger = ResearchLedger(Path(directory) / "research.db")
+            fund = parse_import(CSV, "bug.csv", symbol="BUG", today="2026-10-05")["BUG"]
+            saved = save_holdings(ledger, {"BUG": fund}, today="2026-10-05")
+            self.assertFalse(saved["disclosures"]["BUG"]["stale"])
+            older = {**fund, "as_of": "2026-10-01"}
+            newer_other = {**fund, "symbol": "WCLD", "as_of": "2026-10-05"}
+            with self.assertRaisesRegex(ValueError, "早于已有披露 2026-10-05.*未导入任何持仓"):
+                save_holdings(ledger, {"BUG": older, "WCLD": newer_other}, today="2026-10-05")
+            latest = latest_holdings(ledger)
+            self.assertEqual(latest["version"], saved["version"])
+            self.assertEqual(set(latest["payload"]["funds"]), {"BUG"})
+            self.assertEqual(latest["payload"]["funds"]["BUG"]["as_of"], "2026-10-05")
+            # Same date may overwrite: idempotent re-import / corrected file.
+            again = save_holdings(ledger, {"BUG": fund}, today="2026-10-05")
+            self.assertEqual(again["same_date_overwrite"], ["BUG"])
+            self.assertEqual(again["input_id"], saved["input_id"])
 
     def test_invalid_file_is_rejected_before_persistence(self):
         for data, filename in ((b"not a zip", "test.xlsx"), (CSV, "test.exe"), (b"x" * 1_000_001, "bug.csv")):

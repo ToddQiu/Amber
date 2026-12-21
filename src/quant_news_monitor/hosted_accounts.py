@@ -5,6 +5,7 @@ import hmac
 import re
 import secrets
 import sqlite3
+import threading
 import time
 
 
@@ -21,6 +22,76 @@ def login_name(value):
     if not re.fullmatch(r"[\w.@+-]{2,80}", value):
         raise ValueError("账号须为 2 至 80 个字母、数字、汉字或邮箱字符")
     return value
+
+
+def login_rate_key(account, source):
+    """Bucket for one account from one source.
+
+    ``source`` must be the socket peer address, never a forwarded header:
+    behind the reverse proxy every request shares the proxy's address, so
+    the account half of the key is what separates users there, and a forged
+    X-Forwarded-For cannot reset or move a bucket. The account is hashed so
+    submitted names (or a legacy invitation code) are not kept in memory.
+    Unknown and known accounts are keyed identically, so hitting the limit
+    reveals nothing about whether an account exists.
+    """
+    normalized = str(account).strip().casefold()[:80]
+    return hashlib.sha256(normalized.encode()).hexdigest(), str(source)[:64]
+
+
+class LoginRateLimiter:
+    """Sliding-window cap on failed credential checks, per login_rate_key.
+
+    After ``limit`` failures inside ``window`` seconds further attempts are
+    refused before any password hashing runs, until the oldest failure
+    ages out; refused attempts are not recorded, so spamming cannot extend
+    the lockout. A success clears the bucket. State is in-memory only (a
+    restart resets it) and bounded to ``max_keys`` buckets.
+    """
+
+    def __init__(self, *, limit=8, window=300.0, max_keys=4096, clock=time.monotonic):
+        self.limit = limit
+        self.window = window
+        self.max_keys = max_keys
+        self._clock = clock
+        self._failures = {}
+        self._lock = threading.Lock()
+
+    def _recent(self, key, now):
+        # Caller holds the lock. Drop this bucket's expired failures.
+        stamps = [at for at in self._failures.get(key, ()) if now - at < self.window]
+        if stamps:
+            self._failures[key] = stamps
+        else:
+            self._failures.pop(key, None)
+        return stamps
+
+    def retry_after(self, key):
+        """Seconds until another attempt is allowed, or 0 if allowed now."""
+        now = self._clock()
+        with self._lock:
+            stamps = self._recent(key, now)
+            if len(stamps) < self.limit:
+                return 0.0
+            return max(0.0, stamps[0] + self.window - now)
+
+    def record_failure(self, key):
+        now = self._clock()
+        with self._lock:
+            stamps = self._recent(key, now)
+            if len(stamps) >= self.limit:
+                return
+            if not stamps and len(self._failures) >= self.max_keys:
+                for other in list(self._failures):
+                    self._recent(other, now)
+                while len(self._failures) >= self.max_keys:
+                    oldest = min(self._failures, key=lambda other: self._failures[other][-1])
+                    del self._failures[oldest]
+            self._failures[key] = [*stamps, now]
+
+    def record_success(self, key):
+        with self._lock:
+            self._failures.pop(key, None)
 
 
 class HostedAccounts:

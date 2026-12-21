@@ -38,7 +38,10 @@ test('known swap exposure finds shared company without collateral or multiplying
 test('ETN risk basket remains at ETF level, missing issuer remains unknown, ordinary overlap needs same date',()=>{
  const result=C.lookthrough([{market:'US',symbol:'GDXU',value:100},{market:'US',symbol:'AIPO',value:100,asset_type:'stock'}],{
   GDXU:{weight_basis:'index_reference',risk_incomplete:true,risk_holdings:[{key:'US:GDX',name:'GDX',type:'fund',weight:232.53},{key:'US:GDXJ',name:'GDXJ',type:'fund',weight:67.47}]}});
- assert.equal(result.rows.find(r=>r.target==='US:GDX').value,232.53);
+ // GDX+GDXJ now roll up to 金矿 ETF on the research page too, as on the investment page.
+  const gold=result.rows.find(r=>r.target==='US:GDX / US:GDXJ');
+  assert.equal(gold.name,'金矿 ETF');assert.equal(gold.value,300);
+  assert.deepEqual(gold.parts.map(r=>[r.target,r.value]),[['US:GDX',232.53],['US:GDXJ',67.47]]);
  assert.equal(result.overlaps.length,0);assert.equal(result.complete,false);
  assert.equal(result.pairs[0].overlap,null);assert.equal(result.pairs[0].count,null);
  assert.deepEqual(result.missingFunds,['US:AIPO']);
