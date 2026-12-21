@@ -4,6 +4,68 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('src/quant_news_monitor/ui/investment.js', 'utf8');
 
+test('company share classes and gold miner funds roll up once, with the original legs in CSV',()=>{
+  const C=require('../src/quant_news_monitor/ui/investment_core');
+  const inputs=[['GOOG',11598.65],['AIPO',10000],['GDXU',20000]].map(([symbol,amount])=>({symbol,market:'US',name:symbol,amount}));
+  const funds={
+    'US:AIPO':{holdings:[{key:'US:GOOGL',name:'Alphabet Inc',weight:7.1863}]},
+    'US:GDXU':{as_of:'2026-12-18',weight_basis:'index_reference',risk_holdings:[
+      {key:'US:GDX',name:'Gold Miners',type:'fund',weight:157.43165},
+      {key:'US:GDXJ',name:'Junior Gold Miners',type:'fund',weight:46.78025}]}
+  };
+  const before=JSON.stringify(funds);
+  const result=C.exposure(inputs,funds,null,{amount:8401.35,currency:'CNY',name:'库存现金',source:'手动录入'});
+  assert.equal(result.denominator,50000);
+  assert.equal(result.rows.length,3);
+  const [gold,alphabet,cash]=result.rows;
+  assert.equal(gold.code,'GDX / GDXJ');
+  assert.equal(gold.sources.length,1);
+  assert.ok(Math.abs(gold.sources[0].weight-204.2119)<1e-8);
+  assert.equal(gold.total,40842.38);
+  assert.ok(Math.abs(gold.pct-81.68476)<1e-8);
+  assert.deepEqual(gold.parts.map(p=>Number(p.sources[0].amount.toFixed(2))),[31486.33,9356.05]);
+  assert.deepEqual([alphabet.name,alphabet.direct,alphabet.total,alphabet.sources.length],['Alphabet',11598.65,12317.28,1]);
+  assert.equal(cash.total,8401.35);
+  const csv=C.exposureCsv(result.rows,'CNY','当前持仓',result.denominator);
+  assert.equal(csv.split('\r\n').length,4);
+  assert.match(csv,/US:GOOG \/ 直接持有 \/ 11598\.65；US:GOOGL \/ US:AIPO \/ 718\.63/);
+  assert.match(csv,/US:GDX \/ US:GDXU \/ 31486\.33；US:GDXJ \/ US:GDXU \/ 9356\.05/);
+  assert.equal(JSON.stringify(funds),before);
+});
+
+test('one class stays unchanged and similar tickers or markets never silently merge',()=>{
+  const C=require('../src/quant_news_monitor/ui/investment_core');
+  const inputs=['GOOG','TXN','TXNM'].map(symbol=>({symbol,market:'US',name:'Same',amount:100}));
+  inputs.push({symbol:'GOOGL',market:'ASSET',name:'Same',amount:100});
+  const result=C.exposure(inputs,{});
+  assert.equal(result.rows.length,4);
+  assert.ok(result.rows.every(r=>!r.parts));
+  inputs.push({symbol:'GOOGL',market:'US',name:'Alphabet',amount:null});
+  const grouped=C.exposure(inputs,{});
+  const a=grouped.rows.find(r=>r.parts);
+  assert.equal(a.total,null);
+  assert.equal(a.pct,null);
+  assert.equal(grouped.denominator,null);
+  assert.equal(a.parts[0].direct,100);
+});
+
+test('fund settlement legs keep their signs and do not change spendable cash or the denominator',()=>{
+  const C=require('../src/quant_news_monitor/ui/investment_core');
+  const positions=['AIPO','BUG'].map(symbol=>({symbol,market:'US',name:symbol,amount:100}));
+  const result=C.exposure(positions,{
+    'US:AIPO':{holdings:[{type:'cash',name:'Cash & Other',weight:1}]},
+    'US:BUG':{holdings:[{type:'cash',name:'CASH',weight:2},{type:'other',name:'OTHER PAYABLE & RECEIVABLES',weight:-0.5},
+      {type:'other',name:'Unknown instrument',weight:3}]}},null,{name:'库存现金',amount:50,currency:'CNY',source:'手动录入'});
+  assert.equal(result.denominator,250);
+  assert.equal(result.rows.length,3);
+  assert.equal(result.rows.find(r=>r.cash).total,50);
+  const row=result.rows.find(r=>r.key==='GROUP:CASH');
+  assert.equal(row.total,2.5);
+  assert.equal(row.pct,1);
+  assert.deepEqual(row.sources.map(s=>s.amount),[1,1.5]);
+  assert.equal(row.parts.length,3);
+});
+
 test('exposure separates direct holdings and sorts all rows before pagination', () => {
   const rows = Array.from({length:61}, (_, i) => ({name:`Asset ${i}`,key:`US:${i}`,direct:5,indirect:i,total:i+5,pct:i-1,sources:[]}));
   rows.push({name:'Unknown',key:'US:UNKNOWN',direct:0,indirect:null,total:null,pct:null,sources:[]});

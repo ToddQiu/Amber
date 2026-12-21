@@ -150,7 +150,7 @@
     return {rows, complete, known_pnl: rows.reduce((s, r) => s + (r.pnl || 0), 0), pnl: complete ? rows.reduce((s, r) => s + (r.pnl || 0), 0) : null};
   }
   function exposure(positions, funds, denominator = null, cash = null) {
-    const combined = new Map(), breakdown = [], missing = [];
+    const combined = new Map(), breakdown = [], missing = [], settlementKeys = [];
     let total = 0, complete = true, valued = true;
     function add(id, name, amount, direct, source) {
       const row = combined.get(id) || {key: id, name, direct: 0, indirect: 0, sources: [], reference: false};
@@ -201,6 +201,10 @@
         add(holdingId, holding.name, mapped, false, {key:id, fund:position.name, weight:holding.weight, amount:mapped,
           proxy,estimated:proxy?mapped:0,
           as_of:fund.as_of, source_url:fund.source_url, reference, basis:fund.weight_basis, type:holding.type});
+        if (!reference && !holding.key && (holding.type==='cash' ||
+            holding.type==='other' && /^(?:KOREAN WON|OTHER PAYABLE & RECEIVABLES)$/i.test(holding.name))) {
+          settlementKeys.push(holdingId);
+        }
       }
       breakdown.push({key: id, name: position.name, as_of: fund.as_of, amount, mapped: covered, residual: reference ? null : amount - covered, coverage: fund.coverage, source_url: fund.source_url, weight_basis: fund.weight_basis, note: fund.risk_note});
     }
@@ -209,6 +213,24 @@
       const id = 'CASH:' + cash.currency;
       combined.set(id, {key:id, name:cash.name, cash:cash.source, direct:cash.amount, indirect:0, sources:[], reference:false});
     }
+    // Roll up verified groups before filtering. Keep each original leg for drill-down and export.
+    function group(keys, name, settlement=false) {
+      const parts = keys.map(k=>combined.get(k)).filter(Boolean);
+      if (parts.length < (settlement ? 1 : 2)) return;
+      const id = settlement ? 'GROUP:CASH' : keys.join(' / ');
+      add(id, name, parts.reduce((sum,r)=>sum+r.direct,0), true);
+      const row = combined.get(id);
+      row.parts = parts;
+      row.code = settlement ? 'CASH' : keys.map(k=>k.split(':')[1]).join(' / ');
+      row.directMissing = parts.some(r=>r.directMissing);
+      for (const part of parts) {
+        for (const source of part.sources) add(id, name, source.amount, false, {...source});
+        combined.delete(part.key);
+      }
+    }
+    group(['US:GOOG','US:GOOGL'], 'Alphabet');
+    group(['US:GDX','US:GDXJ'], '金矿 ETF');
+    group([...new Set(settlementKeys)], '基金内现金及结算', true);
     const base = denominator > 0 ? denominator : valued && total > 0 ? total : null;
     const rows = [...combined.values()].map(r => r.directMissing?{...r,direct:null,total:null,pct:null}:
       ({...r, total: round(r.direct + r.indirect), pct: base ? (r.direct + r.indirect) / base * 100 : null}))
@@ -231,6 +253,8 @@
       if(s.proxy) labels.push('其中互换估算金额','估算依据','估算报告日','估算来源');
       headers.push(...labels.map(label=>s.key+' '+label));
     }
+    const grouped=rows.some(row=>row.parts);
+    if (grouped) headers.push('合并明细（标的 / 来源 / 金额）');
     const lines=[headers.map(cell).join(',')];
     for (const row of rows) {
       const values=[row.key,row.name,mode,currency,row.direct,row.indirect,row.total,row.pct,base,row.cash||(row.directMissing?'直接持有金额待补':row.reference?'含名义或目标敞口':'持仓')];
@@ -240,6 +264,12 @@
         values.push(s?.amount,s?.weight,s?.as_of,s?.fund,s?.source_url);
         if(funds.get(key).proxy) values.push(s?.estimated,s?.proxy?.symbol,s?.proxy?.as_of,s?.proxy?.source_url);
       }
+      if (grouped) values.push(row.parts?.flatMap(part=>{
+        const label=part.key.includes(':unmapped:')?part.name:part.key;
+        const entries=part.sources.map(s=>label+' / '+s.key+' / '+round(s.amount));
+        if (part.direct||part.directMissing) entries.unshift(label+' / 直接持有 / '+(part.directMissing?'待补':round(part.direct)));
+        return entries;
+      }).join('；'));
       lines.push(values.map(cell).join(','));
     }
     return '\ufeff'+lines.join('\r\n');
