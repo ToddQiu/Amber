@@ -6,6 +6,23 @@
   'use strict';
   const clone = value => JSON.parse(JSON.stringify(value));
   const round = (value, digits = 6) => Math.round((value + Number.EPSILON) * 10 ** digits) / 10 ** digits;
+  // No trading calendar in the browser core: >14 calendar days is the
+  // equivalent of roughly >10 trading days (two trading weeks). Python
+  // etf_research.disclosure_status uses the same 14-calendar-day rule.
+  const DISCLOSURE_STALE_DAYS = 14;
+  function disclosureAge(asOf, now = Date.now()) {
+    const day = typeof asOf === 'string' ? asOf.slice(0, 10) : '';
+    const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day + 'T00:00:00Z') : NaN;
+    const today = typeof now === 'string' ? Date.parse(now.slice(0, 10) + 'T00:00:00Z')
+      : Math.floor((now instanceof Date ? now.getTime() : now) / 86400000) * 86400000;
+    if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day)
+      return {as_of: asOf || null, age_days: null, stale: true, expired: true, status: 'unknown', label: '披露日期缺失或无效'};
+    const age = Math.round((today - at) / 86400000);
+    if (age < 0) return {as_of: day, age_days: age, stale: true, expired: true, status: 'future', label: '披露日期在未来'};
+    const stale = age > DISCLOSURE_STALE_DAYS;
+    return {as_of: day, age_days: age, stale, expired: stale, status: stale ? 'stale' : 'current',
+      label: stale ? '披露已过期' : '披露未过期'};
+  }
   function text(value, max = 2000) {
     if (value == null) return '';
     if (typeof value !== 'string' || value.length > max) throw new Error('文字格式或长度无效');
@@ -149,8 +166,9 @@
     const complete = rows.every(r => r.amount === 0 || r.pnl != null);
     return {rows, complete, known_pnl: rows.reduce((s, r) => s + (r.pnl || 0), 0), pnl: complete ? rows.reduce((s, r) => s + (r.pnl || 0), 0) : null};
   }
-  function exposure(positions, funds, denominator = null, cash = null) {
-    const combined = new Map(), breakdown = [], missing = [], settlementKeys = [];
+  function exposure(positions, funds, denominator = null, cash = null, options = {}) {
+    const combined = new Map(), breakdown = [], missing = [], settlementKeys = [], staleDisclosures = [];
+    const now = options && options.now != null ? options.now : Date.now();
     let total = 0, complete = true, valued = true;
     function add(id, name, amount, direct, source) {
       const row = combined.get(id) || {key: id, name, direct: 0, indirect: 0, sources: [], reference: false};
@@ -192,6 +210,13 @@
       const holdings = reference ? fund.risk_holdings || [] : fund.holdings || [];
       if (reference && !holdings.length) {complete = false; missing.push(position.name + '：衍生品敞口未解析');}
       if (fund.risk_incomplete) complete = false;
+      const disclosure = disclosureAge(fund.as_of, now);
+      if (disclosure.stale) {
+        complete = false;
+        staleDisclosures.push({key: id, name: position.name, ...disclosure});
+        missing.push(position.name + '：' + disclosure.label + (disclosure.age_days == null ? '' :
+          '（报告日 ' + disclosure.as_of + '，已 ' + disclosure.age_days + ' 个日历日，阈值 ' + DISCLOSURE_STALE_DAYS + ' 日）'));
+      }
       let covered = 0;
       for (const [index, holding] of holdings.entries()) {
         const mapped = amount * holding.weight / 100; covered += mapped;
@@ -200,13 +225,13 @@
         const proxy=holding.estimated_via && fund.swap_proxy;
         add(holdingId, holding.name, mapped, false, {key:id, fund:position.name, weight:holding.weight, amount:mapped,
           proxy,estimated:proxy?mapped:0,
-          as_of:fund.as_of, source_url:fund.source_url, reference, basis:fund.weight_basis, type:holding.type});
+          as_of:fund.as_of, age_days:disclosure.age_days, stale:disclosure.stale, expired:disclosure.expired, disclosure_status:disclosure.status, source_url:fund.source_url, reference, basis:fund.weight_basis, type:holding.type});
         if (!reference && !holding.key && (holding.type==='cash' ||
             holding.type==='other' && /^(?:KOREAN WON|OTHER PAYABLE & RECEIVABLES)$/i.test(holding.name))) {
           settlementKeys.push(holdingId);
         }
       }
-      breakdown.push({key: id, name: position.name, as_of: fund.as_of, amount, mapped: covered, residual: reference ? null : amount - covered, coverage: fund.coverage, source_url: fund.source_url, weight_basis: fund.weight_basis, note: fund.risk_note});
+      breakdown.push({key: id, name: position.name, as_of: fund.as_of, age_days: disclosure.age_days, stale: disclosure.stale, expired: disclosure.expired, disclosure_status: disclosure.status, disclosure_label: disclosure.label, amount, mapped: covered, residual: reference ? null : amount - covered, coverage: fund.coverage, source_url: fund.source_url, weight_basis: fund.weight_basis, note: fund.risk_note});
     }
     if (cash && Number.isFinite(cash.amount)) {
       total += cash.amount;
@@ -232,12 +257,19 @@
     group(['US:GDX','US:GDXJ'], '金矿 ETF');
     group([...new Set(settlementKeys)], '基金内现金及结算', true);
     const base = denominator > 0 ? denominator : valued && total > 0 ? total : null;
+    const denominatorDefinition = options && options.denominator_definition ? options.denominator_definition
+      : denominator > 0 ? '调用方提供的占比分母（配置计划为总预算，方案账本为账本余额）'
+      : cash && Number.isFinite(cash.amount) ? '证券市值+库存现金'
+      : '证券市值（库存现金不可用或未提供，待核实）';
     const rows = [...combined.values()].map(r => r.directMissing?{...r,direct:null,total:null,pct:null}:
       ({...r, total: round(r.direct + r.indirect), pct: base ? (r.direct + r.indirect) / base * 100 : null}))
       .sort((a, b) => b.total - a.total);
-    return {rows, breakdown, missing, complete, denominator: base, total};
+    Object.defineProperty(rows, 'exposureMeta', {value: {complete, missing: [...missing], stale_disclosures: staleDisclosures,
+      denominator: base, denominator_definition: denominatorDefinition}, enumerable: false});
+    return {rows, breakdown, missing, complete, denominator: base, denominator_definition: denominatorDefinition,
+      stale_disclosures: staleDisclosures, disclosure_stale_days: DISCLOSURE_STALE_DAYS, total};
   }
-  function exposureCsv(rows, currency, mode, base) {
+  function exposureCsv(rows, currency, mode, base, meta = null) {
     const cell=value=>{
       if (value==null) return '';
       if (typeof value==='number') return Number.isFinite(value)?String(round(value,6)):'';
@@ -255,6 +287,21 @@
     }
     const grouped=rows.some(row=>row.parts);
     if (grouped) headers.push('合并明细（标的 / 来源 / 金额）');
+    headers.push('占比分母定义','完整性说明','披露状态');
+    const info = meta || rows.exposureMeta || null;
+    const denominatorDefinition = info?.denominator_definition ||
+      (mode === '当前持仓' ? '证券市值+库存现金（现金不可用时为证券市值）'
+        : mode === '配置计划' ? '总预算' : /账本/.test(mode || '') ? '方案账本余额' : '占比分母金额见「占比分母」列');
+    const staleSources = [...funds.values()].filter(s => s.stale || s.expired);
+    const completeness = info ? (info.complete && !(info.missing || []).length && !(info.stale_disclosures || []).length
+        ? '完整：无缺失或过期披露警告'
+        : '不完整：' + [...(info.missing || []),
+            ...(info.stale_disclosures || []).map(d => (d.name || d.key) + ' 披露已过期（报告日 ' + d.as_of + '，已 ' + d.age_days + ' 个日历日）')]
+            .filter((v, i, a) => a.indexOf(v) === i).join('；') || '不完整：存在缺失或过期披露')
+      : staleSources.length || rows.some(r => r.directMissing)
+        ? '不完整：' + [...staleSources.map(s => s.fund + ' 披露已过期（报告日 ' + s.as_of + '，已 ' + s.age_days + ' 个日历日）'),
+            ...(rows.some(r => r.directMissing) ? ['直接持有金额待补'] : [])].join('；')
+        : '行内未见过期披露或直接持有缺失；基金披露缺失等完整性警告未随行数据传入，须与页面完整性标记一同核对';
     const lines=[headers.map(cell).join(',')];
     for (const row of rows) {
       const values=[row.key,row.name,mode,currency,row.direct,row.indirect,row.total,row.pct,base,row.cash||(row.directMissing?'直接持有金额待补':row.reference?'含名义或目标敞口':'持仓')];
@@ -270,6 +317,12 @@
         if (part.direct||part.directMissing) entries.unshift(label+' / 直接持有 / '+(part.directMissing?'待补':round(part.direct)));
         return entries;
       }).join('；'));
+      const rowSources = row.parts ? row.parts.flatMap(part => part.sources) : row.sources;
+      const stale = rowSources.filter(s => s.stale || s.expired);
+      values.push(denominatorDefinition, completeness,
+        !rowSources.length ? '无基金披露来源（直接持有或现金）'
+        : stale.length ? stale.map(s => s.fund + ' 披露已过期（报告日 ' + s.as_of + '，已 ' + s.age_days + ' 个日历日）').join('；')
+        : '披露未过期（报告日 ' + rowSources.map(s => s.as_of).filter(Boolean).sort()[0] + '）');
       lines.push(values.map(cell).join(','));
     }
     return '\ufeff'+lines.join('\r\n');
@@ -278,5 +331,5 @@
     return {schema: 1, id: 'plan-' + Date.now().toString(36), name, currency: 'CNY', budget: 0, cash_target: 0,
       as_of: '', source: {}, targets: [], funds: {}, research: [], valuations: [], reviews: [], trades: [], archived: false};
   }
-  return {clone, round, text, number, date, key, url, currencies, validatePlan, ledger, valuation, stress, exposure, exposureCsv, emptyPlan};
+  return {clone, round, text, number, date, key, url, currencies, validatePlan, ledger, valuation, stress, exposure, exposureCsv, emptyPlan, disclosureAge, DISCLOSURE_STALE_DAYS};
 });

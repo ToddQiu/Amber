@@ -6,6 +6,23 @@
   const date = x => typeof x === 'string' && Number.isFinite(Date.parse(x)) ? Date.parse(x) : null;
   const day = x => new Date(x).toISOString().slice(0,10);
   const key = r => r.target || r.market + ':' + r.symbol;
+  // Same rule as investment_core.js and Python etf_research.disclosure_status:
+  // no trading calendar here, so >14 calendar days stands in for roughly
+  // >10 trading days (two trading weeks).
+  const DISCLOSURE_STALE_DAYS = 14;
+  function disclosureAge(asOf, now = Date.now()) {
+    const d = typeof asOf === 'string' ? asOf.slice(0, 10) : '';
+    const at = /^\d{4}-\d{2}-\d{2}$/.test(d) ? Date.parse(d + 'T00:00:00Z') : NaN;
+    const today = typeof now === 'string' ? Date.parse(now.slice(0, 10) + 'T00:00:00Z')
+      : Math.floor((now instanceof Date ? now.getTime() : now) / DAY) * DAY;
+    if (!Number.isFinite(at) || day(at) !== d)
+      return {as_of: asOf || null, age_days: null, stale: true, expired: true, status: 'unknown', label: '披露日期缺失或无效'};
+    const age = Math.round((today - at) / DAY);
+    if (age < 0) return {as_of: d, age_days: age, stale: true, expired: true, status: 'future', label: '披露日期在未来'};
+    const stale = age > DISCLOSURE_STALE_DAYS;
+    return {as_of: d, age_days: age, stale, expired: stale, status: stale ? 'stale' : 'current',
+      label: stale ? '披露已过期' : '披露未过期'};
+  }
   const isFund = r => r.is_etf || ['etf','etn','fund','leveraged_etf','inverse_etf'].includes(String(r.asset_type||'').toLowerCase()) || r.market==='FUND' || /\bETF\b|基金/i.test(r.name||'') || r.market==='US'&&['AIPO','SOXL','INTW','GDXU','BUG'].includes(r.symbol);
   const sectorNames = {'Finance':'金融','Non-Energy Minerals':'非能源矿产','Communications':'通信','Technology Services':'科技服务','Electronic Technology':'电子科技','Health Technology':'医疗科技','Health Services':'医疗服务','Energy Minerals':'能源矿产','Utilities':'公用事业','Consumer Durables':'耐用消费品','Consumer Non-Durables':'非耐用消费品','Consumer Services':'消费服务','Retail Trade':'零售','Industrial Services':'工业服务','Producer Manufacturing':'工业制造','Process Industries':'加工工业','Transportation':'交通运输','Commercial Services':'商业服务','Distribution Services':'分销服务','Miscellaneous':'其他'};
   Object.assign(sectorNames,{'Technology':'科技','Financial Services':'金融服务','Communication Services':'通信服务','Consumer Cyclical':'可选消费','Consumer Defensive':'必需消费','Healthcare':'医疗保健','Health Care':'医疗保健','Basic Materials':'基础材料','Energy':'能源','Industrials':'工业','Real Estate':'房地产','Information Technology':'信息技术','Consumer Discretionary':'可选消费','Consumer Staples':'必需消费','Financials':'金融','Materials':'材料'});
@@ -95,11 +112,14 @@
     const top5Limit=finite(account.top5_limit)?account.top5_limit:80;
     if(top5>top5Limit)alerts.push('前五大持仓占比 '+top5.toFixed(1)+'%，超过上限 '+top5Limit+'%');
     const valued=rows.filter(r=>r.value!==null),classified=valued.filter(r=>r.sector).reduce((s,r)=>s+Math.abs(r.value),0),gross=valued.reduce((s,r)=>s+Math.abs(r.value),0);
-    return {complete,known,total:complete?known:null,missing:rows.filter(r=>r.value===null).length,
+    const denominatorDefinition=options.basis==='invested'?'证券市值（仓位口径；现金占比仍以证券市值+库存现金+应收-应付为分母）'
+      :'证券市值+库存现金+应收-应付（净资产口径，与穿透的证券市值+库存现金口径不同）';
+    return {complete,known,total:complete?known:null,denominator:complete?denominator:null,denominator_definition:denominatorDefinition,
+      missing:rows.filter(r=>r.value===null).length,
       max:weight(sorted[0]?.value||0),top5,cash:complete&&known>0?cash/known*100:null,largest:sorted.slice(0,5).map(r=>({...r,weight:weight(r.value)})),
       coverage:{valued:valued.length,total:rows.length,sector: gross>0?classified/gross*100:null,unknownValue:gross-classified},
       sector:sectors,market:allocation('market'),currency:allocation('currency'),alerts,correlations:correlations(histories,Date.now(),options),
-      note:complete?(options.basis==='invested'?'仓位以证券市值为分母，现金仍按总资产展示。':'仓位以含现金的总资产为分母。')+'计价币种不等于公司收入敞口；缺少行业资料不代表低行业风险。':'估值或汇率不全：仅显示已知金额，暂停完整组合占比和超限判断。'};
+      note:complete?(options.basis==='invested'?'仓位以证券市值为分母，现金仍按净资产（证券市值+库存现金+应收-应付）展示。':'仓位以净资产为分母（证券市值+库存现金+应收-应付），与穿透占比的证券市值+库存现金口径不同。')+'计价币种不等于公司收入敞口；缺少行业资料不代表低行业风险。':'估值或汇率不全：仅显示已知金额，暂停完整组合占比和超限判断。'};
   }
   function researchHistory(history={},asOf=Date.now()) {
     const points=bars(history?.points,asOf),adjusted=points.length>0&&points.every(r=>finite(r.adjusted_close)&&r.adjusted_close>0);
@@ -225,12 +245,17 @@
       samples:points.length,source:history?.source||'',adjusted:prepared.adjusted,basis:'7 个已完成的交易日收益区间；波动率按252日年化；'+(prepared.adjusted?'使用来源提供的复权收盘':'未取得复权序列，仅为价格变化')};
   }
   function lookthrough(positions,funds={},account={}) {
-    const exposures=new Map(),unknown=[],dates=[],missingFunds=[];
+    const exposures=new Map(),unknown=[],dates=[],missingFunds=[],staleDisclosures=[],settlementIds=[];
     let total=0,complete=true;
+    const now=account.now!=null?account.now:Date.now();
     const derivative=f=>['notional_exposure','index_reference'].includes(f?.weight_basis);
     const holdings=f=>derivative(f)?f.risk_holdings||[]:f?.holdings||[];
     const find=p=>funds[key(p)]||funds[p.symbol];
     const fundPositions=positions.filter(p=>find(p)||isFund(p)||/etf|fund/i.test(p.type||''));
+    // Same settlement rule as investment_core exposure(): unkeyed fund cash and
+    // payable/receivable legs are netted into one row, never UNRESOLVED rows.
+    const settlement=(h,reference)=>!reference&&!(h.key||h.target)&&((h.type||'stock')==='cash'||
+      (h.type||'stock')==='other'&&/^(?:KOREAN WON|OTHER PAYABLE & RECEIVABLES)$/i.test(h.name||''));
     function add(id,name,value,origin,type='stock',reference=false){
       const row=exposures.get(id)||{target:id,name,value:0,origins:[],type,reference:false};row.value+=value;row.origins.push(origin);row.reference ||= reference;exposures.set(id,row);
     }
@@ -238,24 +263,56 @@
       const value=finite(row.market_value_base)?row.market_value_base:row.value;
       if(!finite(value)){complete=false;unknown.push(key(row)+' 缺少市值');continue;}total+=value;
       const fund=find(row);
-      if(!fund){if(fundPositions.includes(row)){unknown.push(key(row)+' 底层数据缺失，无法判断重叠');missingFunds.push(key(row));dates.push({target:key(row),status:'底层数据缺失'});}else add(key(row),row.name||key(row),value,key(row));continue;}
+      if(!fund){if(fundPositions.includes(row)){unknown.push(key(row)+' 底层数据缺失，无法判断重叠');missingFunds.push(key(row));dates.push({target:key(row),status:'底层数据缺失',age_days:null,stale:true,expired:true,disclosure_status:'unknown',disclosure_label:'披露日期缺失或无效'});}else add(key(row),row.name||key(row),value,key(row));continue;}
       const reference=derivative(fund),hs=holdings(fund);
+      const disclosure=disclosureAge(fund.as_of||fund.holdings_date,now);
       dates.push({target:key(row),as_of:fund.as_of||fund.holdings_date||null,source:fund.source,source_url:fund.source_url,
-        status:reference?(fund.weight_basis==='index_reference'?'日目标参考敞口':'名义敞口（已含杠杆）'):fund.partial?'部分持仓披露':'持仓披露',note:fund.risk_note||fund.provenance||''});
+        age_days:disclosure.age_days,stale:disclosure.stale,expired:disclosure.expired,
+        disclosure_status:disclosure.status,disclosure_label:disclosure.label,
+        status:(reference?(fund.weight_basis==='index_reference'?'日目标参考敞口':'名义敞口（已含杠杆）'):fund.partial?'部分持仓披露':'持仓披露')+(disclosure.stale?'；'+disclosure.label:''),
+        note:fund.risk_note||fund.provenance||''});
       if(reference&&!hs.length){unknown.push(key(row)+' 衍生品敞口未解析，不能按普通资产权重穿透');continue;}
       if(fund.risk_incomplete)unknown.push(key(row)+' 已显示可核实敞口，指数或基金层尚未完全展开');
       if(fund.partial)unknown.push(key(row)+' 仅取得公开重仓，底仓范围不完整');
-      if(!reference&&hs.some(h=>(h.type||'stock')!=='cash'&&(!(h.key||h.target)||(h.type||'stock')!=='stock')))unknown.push(key(row)+' 部分资产尚未映射到可核实的股票');
+      if(!reference&&hs.some(h=>!settlement(h,reference)&&(h.type||'stock')!=='cash'&&
+        (!(h.key||h.target)||!['stock'].includes(h.type||'stock')&&!['US:GDX','US:GDXJ'].includes(h.key||h.target))))
+        unknown.push(key(row)+' 部分资产尚未映射到可核实的股票');
+      if(disclosure.stale){staleDisclosures.push({target:key(row),...disclosure});
+        unknown.push(key(row)+' '+disclosure.label+(disclosure.age_days==null?'':'（报告日 '+disclosure.as_of+'，已 '+disclosure.age_days+' 个日历日，阈值 '+DISCLOSURE_STALE_DAYS+' 日）'));}
       let sum=0;
       for(const holding of hs) {
         if(!finite(holding.weight)){unknown.push(key(row)+' 持仓权重无效');continue;}sum+=holding.weight;
+        if(settlement(holding,reference)){settlementIds.push('GROUP:CASH');
+          add('GROUP:CASH','基金内现金及结算',value*holding.weight/100,key(row),'cash',reference);continue;}
         const id=holding.key||holding.target||'UNRESOLVED:'+key(row)+':'+(holding.symbol||holding.name);
         add(id,holding.name||holding.symbol,value*holding.weight/100,key(row),holding.type||'stock',reference);
       }
       if(!reference&&Math.abs(100-sum)>0.05)unknown.push(key(row)+' 披露权重合计 '+sum.toFixed(2)+'%，未补齐或归一化');
     }
-    const denominator=account.basis==='total'?finite(account.cash_base)&&account.receivable_base!==null&&account.payable_base!==null?total+account.cash_base+(account.receivable_base||0)-(account.payable_base||0):null:total;
-    const rows=[...exposures.values()].map(r=>({...r,weight:complete&&denominator>0?r.value/denominator*100:null,overlap:new Set(r.origins).size>1})).sort((a,b)=>b.value-a.value);
+    // Verified roll-ups, mirroring investment_core exposure(): both legs must
+    // be present, a single leg keeps its own identity. Original legs stay in
+    // parts for drill-down; fund settlement is never an overlap.
+    function group(ids,name,type){
+      const parts=ids.map(id=>exposures.get(id)).filter(Boolean);
+      if(parts.length<2)return;
+      const id=ids.join(' / ');
+      const row={target:id,name,code:ids.map(x=>x.split(':')[1]).join(' / '),type,parts,
+        value:parts.reduce((sum,r)=>sum+r.value,0),origins:parts.flatMap(r=>r.origins),
+        reference:parts.some(r=>r.reference)};
+      parts.forEach(r=>exposures.delete(r.target));exposures.set(id,row);
+    }
+    group(['US:GOOG','US:GOOGL'],'Alphabet','stock');
+    group(['US:GDX','US:GDXJ'],'金矿 ETF','fund');
+    const settlementRow=exposures.get('GROUP:CASH');
+    if(settlementRow){settlementRow.code='CASH';settlementRow.settlement=true;}
+    // DECISIONS denominator, same as the investment page: securities market
+    // value plus inventory cash. Receivables/payables stay in the net-assets
+    // concentration denominator (portfolio()), not in lookthrough weights.
+    const cashAvailable=finite(account.cash_base);
+    const denominator=total+(cashAvailable?account.cash_base:0);
+    const denominatorDefinition=cashAvailable?'证券市值+库存现金':'证券市值（库存现金不可用或未提供，待核实）';
+    const rows=[...exposures.values()].map(r=>({...r,weight:complete&&denominator>0?r.value/denominator*100:null,
+      overlap:r.settlement?false:new Set(r.origins).size>1})).sort((a,b)=>b.value-a.value);
     const names=[...new Set(fundPositions.map(p=>funds[key(p)]?key(p):funds[p.symbol]?p.symbol:key(p)))],pairs=[];
     for(let i=0;i<names.length;i++)for(let j=i+1;j<names.length;j++){
       const fs=[funds[names[i]],funds[names[j]]];
@@ -265,8 +322,12 @@
       const reason=fs.some(f=>!f)?'底层数据缺失':fs.some(derivative)?'含杠杆或指数敞口，不作普通权重重叠率':fs[0].as_of!==fs[1].as_of?'披露日期不同':'权重范围不完整或含负权重';
       pairs.push({a:names[i],b:names[j],count:maps.every(m=>m.size)?shared.length:null,overlap:valid?shared.reduce((s,[id,w])=>s+Math.min(w,maps[1].get(id)),0):null,reason:valid?'':reason});
     }
-    return {rows,overlaps:rows.filter(r=>r.overlap&&r.type==='stock'),pairs,unknown,dates,missingFunds,fundCount:fundPositions.length,complete:complete&&!unknown.length,
-      note:'参考敞口金额用于风险分析，不计入账户市值。股票底仓与名义敞口按各自披露计算，不重复加入基金外层或现金抵押品，不再叠乘杠杆；普通权重重叠率仅用于同日、完整、无负权重的股票基金。'};
+    return {rows,overlaps:rows.filter(r=>r.overlap&&r.type==='stock'),pairs,unknown,dates,missingFunds,
+      fundCount:fundPositions.length,complete:complete&&!unknown.length,total,
+      denominator:denominator>0?denominator:null,denominator_definition:denominatorDefinition,
+      cash_base:cashAvailable?account.cash_base:null,stale_disclosures:staleDisclosures,
+      disclosure_stale_days:DISCLOSURE_STALE_DAYS,
+      note:'占比分母为'+denominatorDefinition+'，与投资页穿透一致，不含应收应付与基金抵押品。披露超过'+DISCLOSURE_STALE_DAYS+'个日历日（约10个交易日）标记披露已过期且不计完整。参考敞口金额用于风险分析，不计入账户市值。股票底仓与名义敞口按各自披露计算，不重复加入基金外层或现金抵押品，不再叠乘杠杆；普通权重重叠率仅用于同日、完整、无负权重的股票基金。'};
   }
   const eventKey=e=>JSON.stringify([e.target,e.event_id||'',e.event_id?'':e.title,e.event_id?'':e.source_url||'']);
   function latestEvents(events,asOf=Date.now()) {
@@ -862,6 +923,6 @@
     result.note+=' 所用PE是当前前瞻PE，不是未来期末PE；未做独立现金流折现，不能把结果当成未来可兑现价格。';
     return result;
   }
-  const api={finite,pearson,bars,returns,portfolio,correlations,portfolioPerformance,lookthrough,retrospective,researchHistory,eventStudy,eventKey,rememberEvents,newsEventLeads,eventDraft,eventFollowup,peers,peerRows,peerProfile,peerAnalysis,dividendTerms,dividendDisclosure,dedupePosts,attention,sampleAttention,propagation,attentionPrice,attentionBacktest,ATTENTION_VERSION,validateImport,freeze,backtest,portfolioReport,researchMetrics,peerInsights,earningsOutlook,valuationScenario,consensusSnapshot,consensusModel,classificationRows,classificationName};
+  const api={finite,pearson,bars,returns,portfolio,correlations,portfolioPerformance,lookthrough,retrospective,researchHistory,eventStudy,eventKey,rememberEvents,newsEventLeads,eventDraft,eventFollowup,peers,peerRows,peerProfile,peerAnalysis,dividendTerms,dividendDisclosure,dedupePosts,attention,sampleAttention,propagation,attentionPrice,attentionBacktest,ATTENTION_VERSION,validateImport,freeze,backtest,portfolioReport,researchMetrics,peerInsights,earningsOutlook,valuationScenario,consensusSnapshot,consensusModel,classificationRows,classificationName,disclosureAge,DISCLOSURE_STALE_DAYS};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.STockPortfolioResearch=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

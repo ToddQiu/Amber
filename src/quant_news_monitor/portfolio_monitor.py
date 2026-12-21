@@ -9,7 +9,7 @@ from typing import Any, Callable
 
 from .adr_monitor import _fetch_yahoo_quote
 from .config_store import ConfigStore
-from .fund_data import fetch_china_fund_quote
+from .fund_data import fetch_china_fund_quote, fund_nav_is_current
 from .models import iso_utc, utc_now
 from .news_impact import first_directional_event
 from .startup_cache import SnapshotStore, restore_quotes
@@ -120,7 +120,16 @@ class PortfolioMonitor:
         with self._lock:
             result = copy.deepcopy(self._snapshot)
             for quote in result.get("quotes", []):
-                if quote.get("status") == "live" and not quote.get("nav_date"):
+                if quote.get("nav_date") or quote.get("status") == "nav":
+                    # Fund NAVs are dated, not live. Re-judge freshness on
+                    # every read so a restored or ageing NAV cannot keep
+                    # an old "live" label; fetch errors stay visible.
+                    nav_current = fund_nav_is_current(quote.get("nav_date"), self.now())
+                    quote["nav_stale"] = not nav_current
+                    quote["quote_time"] = None
+                    if quote.get("status") in {"live", "nav", "closed", None} and not quote.get("error"):
+                        quote["status"] = "nav" if nav_current else "stale"
+                elif quote.get("status") == "live":
                     try:
                         age = (self.now() - datetime.fromisoformat(quote["quote_time"])).total_seconds()
                     except (KeyError, TypeError, ValueError):
@@ -215,12 +224,21 @@ class PortfolioMonitor:
                             if (result.get("regular_quote_time") and result.get("regular_quote_time") == old.get("regular_quote_time")
                                     and result.get("regular_previous_close") is None):
                                 result["regular_previous_close"] = old.get("regular_previous_close")
-                            if result.get("status") == "stale":
+                            if key in fund_symbols:
+                                nav_current = fund_nav_is_current(result.get("nav_date"), self.now())
+                                result = {**result, "quote_time": None, "nav_stale": not nav_current,
+                                          "status": "nav" if nav_current else "stale"}
+                                if not nav_current:
+                                    errors.append(f"{key}: 基金净值已过期（净值日 {result.get('nav_date') or '未知'}）")
+                            elif result.get("status") == "stale":
                                 errors.append(f"{key}: {result.get('quote_error') or '报价已过期'}")
                             quotes.append(
                                 {
                                     **result,
-                                    "status": result.get("status") or "live",
+                                    # Funds default to "nav", never "live"; the
+                                    # non-fund default is unchanged for the
+                                    # existing quote fetchers.
+                                    "status": result.get("status") or ("nav" if key in fund_symbols else "live"),
                                     "source": result.get("source") or "Yahoo Finance",
                                     "source_url": result.get("source_url")
                                     or f"https://finance.yahoo.com/quote/{key}/",
@@ -363,6 +381,14 @@ def build_portfolio_analysis(
         quantity = float(position.get("quantity") or 0.0)
         average_cost = float(position.get("average_cost") or 0.0)
         quote = quotes.get(symbol) or {}
+        if market == "FUND" or quote.get("nav_date") or quote.get("status") == "nav":
+            # Normalize before every downstream check (daily P&L, trend,
+            # principal return) so an expired NAV reads as stale and a
+            # current one as "nav", whatever label the snapshot carried.
+            nav_current = fund_nav_is_current(quote.get("nav_date"), now or utc_now())
+            quote = {**quote, "quote_time": None, "nav_stale": not nav_current}
+            if quote.get("nav_date") and quote.get("status") in {"live", "nav", "closed", None} and not quote.get("error"):
+                quote["status"] = "nav" if nav_current else "stale"
         from .security_master import cached_identity, preferred_name
         try:
             identity = cached_identity(market, symbol)
@@ -445,6 +471,7 @@ def build_portfolio_analysis(
                 "change_pct": change_pct,
                 "quote_time": quote.get("quote_time"),
                 "nav_date": quote.get("nav_date"),
+                "nav_stale": bool(quote.get("nav_stale")),
                 "price_kind": "repo_principal" if is_repo else quote.get("price_kind") or "market_quote",
                 "price_label": "每份本金" if is_repo else quote.get("price_label") or "最新价",
                 "repo_rate_pct": repo_rate,
@@ -590,7 +617,7 @@ def _position_analysis(item: dict[str, Any]) -> dict[str, Any]:
         risks.append(f"浮亏 {float(pnl_pct):.1f}%")
     if int(item.get("news_count") or 0) == 0:
         risks.append("近期消息样本不足")
-    if item.get("quote_status") != "live":
+    if item.get("quote_status") not in {"live", "nav"}:
         risks.append("行情可能不是最新")
     if item.get("quote_session") in {"pre", "post", "overnight"}:
         risks.append("盘前、盘后及夜盘流动性与价差风险")

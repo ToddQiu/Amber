@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-from .etf_research import etf_symbol, latest_holdings, parse_import, save_holdings, _SAVE_LOCK
+from .etf_research import disclosure_status, etf_symbol, latest_holdings, parse_import, save_holdings, _SAVE_LOCK
 from .etf_issuers import SUPPORTED as ISSUER_FUNDS, fetch_issuer_fund
 from .news_transport import NewsHttpClient
 
@@ -34,13 +34,39 @@ def holdings_source(symbol):
     return None
 
 
-def load_etf(ledger, symbol):
+def _annotate_disclosure(result, today=None):
+    """Attach fresh staleness marking to the returned copy; the stored
+    snapshot itself is never rewritten just because time passed."""
+    fund = result.get("fund")
+    if not fund:
+        result["disclosure"] = None
+        return result
+    status = disclosure_status(fund.get("as_of"), today)
+    result["fund"] = {**fund, "age_days": status["age_days"], "stale": status["stale"],
+                      "expired": status["expired"], "disclosure_status": status["status"],
+                      "disclosure_label": status["label"], "disclosure": status}
+    result["disclosure"] = status
+    return result
+
+
+def _stale_warning(result, today=None):
+    fund = result.get("fund")
+    if not fund:
+        return
+    status = disclosure_status(fund.get("as_of"), today)
+    if status["stale"]:
+        age = "日期无效" if status["age_days"] is None else f"报告日 {status['as_of']}，已 {status['age_days']} 个日历日"
+        result["warnings"].append(
+            f"保留的快照{status['label']}（{age}，阈值 {status['threshold_days']} 日），不计入完整披露。")
+
+
+def load_etf(ledger, symbol, today=None):
     symbol = etf_symbol(symbol)
     snapshot = latest_holdings(ledger)
     result = {"symbol": symbol, "fund": snapshot["payload"]["funds"].get(symbol), "input_id": snapshot.get("id"),
               "market": None, "warnings": [], "checked_at": datetime.now(timezone.utc).isoformat()}
     if re.fullmatch(r"\d{6}(?:\.(?:SS|SH|SZ))?", symbol):
-        return _load_cn_fund(ledger, symbol, result)
+        return _load_cn_fund(ledger, symbol, result, today)
     # Only the ticker leaves the device; no holdings quantities or personal research.
     try:
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(symbol)}?interval=1d&range=3mo"
@@ -59,11 +85,11 @@ def load_etf(ledger, symbol):
     if source or symbol in ISSUER_FUNDS:
         try:
             if symbol in ISSUER_FUNDS:
-                fund = fetch_issuer_fund(symbol, _http)
+                fund = fetch_issuer_fund(symbol, _http, today)
             else:
                 url, extension = source
                 raw = _http.fetch(url, timeout=10, ttl=21600, max_bytes=1_000_000)
-                fund = parse_import(raw, symbol + extension, symbol=symbol)[symbol]
+                fund = parse_import(raw, symbol + extension, symbol=symbol, today=today)[symbol]
                 fund.update(source_url=url, source="发行商公开持仓", provenance="发行商公开持仓文件；权重未归一化", coverage="full", partial=False)
             with _SAVE_LOCK:
                 old = latest_holdings(ledger)["payload"]["funds"].get(symbol)
@@ -79,17 +105,19 @@ def load_etf(ledger, symbol):
         except (OSError, ValueError, KeyError, TypeError) as exc:
             detail = str(exc) if symbol in ISSUER_FUNDS and isinstance(exc, ValueError) else "发行商持仓暂未取得"
             result["warnings"].append(detail + "；保留已有快照，可导入官方 Excel / CSV。")
+            _stale_warning(result, today)
     else:
         result["warnings"].append("该 ETF 尚未接通自动完整持仓来源；可导入官方 Excel / CSV，随后自动计算对比。")
-    return result
+        _stale_warning(result, today)
+    return _annotate_disclosure(result, today)
 
 
-def _load_cn_fund(ledger, symbol, result):
+def _load_cn_fund(ledger, symbol, result, today=None):
     # The existing fund adapter validates the product identity and disclosure date.
     from .instrument_fundamentals import fund_evidence
     from .security_master import normalize
     try:
-        evidence = fund_evidence(symbol, datetime.now(timezone.utc).date().isoformat())
+        evidence = fund_evidence(symbol, str(today)[:10] if today else datetime.now(timezone.utc).date().isoformat())
         profile = next((row for row in evidence if row.get("investment_focus")), None)
         if profile:
             result["product"] = {"investment_focus": profile["investment_focus"], "product_source": profile.get("source", ""),
@@ -97,7 +125,8 @@ def _load_cn_fund(ledger, symbol, result):
         report = next((row for row in evidence if row.get("holdings") and row.get("as_of")), None)
         if not report:
             result["warnings"].append("未取得该基金的有效成分披露；保留已有快照，非股票型基金可能没有股票持仓。")
-            return result
+            _stale_warning(result, today)
+            return _annotate_disclosure(result, today)
         holdings = []
         for row in report["holdings"]:
             code = row.get("symbol", "")
@@ -132,7 +161,8 @@ def _load_cn_fund(ledger, symbol, result):
             result["input_id"] = latest_holdings(ledger).get("id")
     except (OSError, ValueError, KeyError, TypeError):
         result["warnings"].append("基金公开披露暂未取得；保留已有快照，稍后自动重试。")
-    return result
+        _stale_warning(result, today)
+    return _annotate_disclosure(result, today)
 
 
 def is_fund_position(position):
@@ -181,7 +211,8 @@ def cached_etf(ledger, symbol):
             checks[symbol] = (time.monotonic() + (900 if result["warnings"] else 21600), future)
     # Manual imports may have happened while the public read was cached.
     latest = latest_holdings(ledger)
-    return {**result, "fund": latest["payload"]["funds"].get(symbol, result.get("fund")), "input_id": latest.get("id")}
+    return _annotate_disclosure(
+        {**result, "fund": latest["payload"]["funds"].get(symbol, result.get("fund")), "input_id": latest.get("id")})
 
 
 def ensure_etf_holdings(ledger, positions):

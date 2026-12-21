@@ -7,6 +7,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -20,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .webapp import AppState, DashboardHandler, UI_DIR
-from .hosted_accounts import HostedAccounts
+from .hosted_accounts import HostedAccounts, LoginRateLimiter, login_rate_key
 from . import hosted_mini
 from .config import member_credentials
 from .config_store import ConfigStore
@@ -175,6 +176,9 @@ class HostedServer(ThreadingHTTPServer):
         self._admin_directory_revision = 0
         self._request = threading.local()
         self.credential_digest = hashlib.sha256(("admin:" + key).encode("ascii")).digest()
+        # Failed-login limiter shared by the form, Basic Auth, activation
+        # and mini-program entry points; see LoginRateLimiter.
+        self.login_limiter = LoginRateLimiter()
         self._slots = threading.BoundedSemaphore(32)
         super().__init__(address, HostedHandler)
         from .shared_services import SharedMarketPool
@@ -368,6 +372,7 @@ class HostedHandler(DashboardHandler):
         super().setup()
 
     def handle_one_request(self):
+        self._retry_after = 0.0
         token = member_credentials.set(None)
         try:
             return super().handle_one_request()
@@ -375,6 +380,8 @@ class HostedHandler(DashboardHandler):
             member_credentials.reset(token)
 
     def end_headers(self):
+        if getattr(self, "_retry_after", 0):
+            self.send_header("Retry-After", str(math.ceil(self._retry_after)))
         if getattr(self, "_shared_revoked", False):
             self.send_header("X-STock-Shared-Revoked", "1")
         self.send_header("X-Frame-Options", "DENY")
@@ -432,14 +439,23 @@ class HostedHandler(DashboardHandler):
         if token:
             return self.server.accounts.identify(token)
         authorizations = self.headers.get_all("Authorization", [])
-        credentials = b""
         if len(authorizations) == 1 and authorizations[0].startswith("Basic "):
             try:
                 credentials = base64.b64decode(authorizations[0][6:], validate=True)
             except (ValueError, binascii.Error):
-                pass
-        if hmac.compare_digest(hashlib.sha256(credentials).digest(), self.server.credential_digest):
-            return "stock"
+                credentials = b""
+            username = credentials.split(b":", 1)[0].decode("utf-8", "replace")
+            rate_key = login_rate_key(username, self.client_address[0])
+            retry = self.server.login_limiter.retry_after(rate_key)
+            if retry:
+                # Refuse before hashing; a valid session cookie below still
+                # works, so an attacker cannot lock the admin out entirely.
+                self._retry_after = retry
+            elif hmac.compare_digest(hashlib.sha256(credentials).digest(), self.server.credential_digest):
+                self.server.login_limiter.record_success(rate_key)
+                return "stock"
+            else:
+                self.server.login_limiter.record_failure(rate_key)
         return self.server.accounts.identify(self._cookie())
 
     def _trusted_request(self):
@@ -511,7 +527,9 @@ class HostedHandler(DashboardHandler):
                 return False
             self.server._request.user = user
             return True
-        if self.command == "GET" and urlsplit(self.path).path in {"/", "/index.html"}:
+        if getattr(self, "_retry_after", 0):
+            self._send_json({"error":"登录尝试过于频繁，请稍后再试"}, status=HTTPStatus.TOO_MANY_REQUESTS)
+        elif self.command == "GET" and urlsplit(self.path).path in {"/", "/index.html"}:
             self._html(views.signin(), 401)
         else:
             self._send_json({"error":"请登录 STock"}, status=HTTPStatus.UNAUTHORIZED)
@@ -722,21 +740,43 @@ class HostedHandler(DashboardHandler):
                 password = fields.get("password","")
                 if not 1 <= len(password) <= 256:
                     raise ValueError("请检查账号和密码")
-                if route.endswith("activate"):
-                    user = accounts.activate(fields.get("code","").strip(),password,ticket=fields.get("ticket",""))
-                elif fields.get("name","").strip().casefold() == "admin":
-                    verifier = hashlib.sha256(("admin:"+password).encode()).digest()
-                    user = "stock" if hmac.compare_digest(verifier,self.server.credential_digest) else None
-                else:
-                    user = accounts.authenticate(fields.get("name",""),password)
+                if route.endswith("activate") and not 12 <= len(password) <= 256:
+                    # Same check as accounts.activate, before the limiter, so
+                    # choosing a short new password is not a failed guess.
+                    raise ValueError("请设置 12 至 256 个字符的密码")
+                rate_key = login_rate_key(
+                    fields.get("code","") if route.endswith("activate") else fields.get("name",""),
+                    self.client_address[0])
+                retry = self.server.login_limiter.retry_after(rate_key)
+                if retry:
+                    self._retry_after = retry
+                    self._html(views.signin(route.endswith("activate"), "登录尝试过于频繁，请稍后再试",
+                                            code=fields.get("code",""), ticket=fields.get("ticket","")), 429)
+                    return
+                try:
+                    if route.endswith("activate"):
+                        user = accounts.activate(fields.get("code","").strip(),password,ticket=fields.get("ticket",""))
+                    elif fields.get("name","").strip().casefold() == "admin":
+                        verifier = hashlib.sha256(("admin:"+password).encode()).digest()
+                        user = "stock" if hmac.compare_digest(verifier,self.server.credential_digest) else None
+                    else:
+                        user = accounts.authenticate(fields.get("name",""),password)
+                except ValueError:
+                    self.server.login_limiter.record_failure(rate_key)
+                    raise
                 if not user:
+                    self.server.login_limiter.record_failure(rate_key)
                     raise ValueError("账号或密码错误，或账号已停用")
+                self.server.login_limiter.record_success(rate_key)
                 accounts.logout(self._cookie())
                 self._redirect("/",accounts.session(user))
                 return
             user = self._user()
             if not user:
-                self._html(views.signin(),401)
+                if getattr(self, "_retry_after", 0):
+                    self._html(views.signin(False, "登录尝试过于频繁，请稍后再试"), 429)
+                else:
+                    self._html(views.signin(),401)
                 return
             if post and route == "/account/logout":
                 accounts.logout(self._cookie())

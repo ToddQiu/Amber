@@ -48,7 +48,7 @@ export STOCK_DOMAIN=app.your-real-domain.com
 docker compose -f deploy/compose.yaml build
 ```
 
-2. 生成随机访问密码。目录仅所有者可访问；挂载的单个文件允许容器内非 root 用户读取。密码不会进入镜像或 Git。不要把输出粘到公开页面。
+2. 生成随机访问密码。目录仅所有者可访问；密钥文件权限 0600、属主为容器运行用户 uid 10001（`deploy/Dockerfile` 的 `stock`，Compose 未改用户），同机其他用户和进程不可读，容器内仍可读。密码不会进入镜像或 Git。不要把输出粘到公开页面。
 
 ```bash
 set -euC
@@ -56,10 +56,11 @@ install -d -m 700 deploy/secrets
 test ! -e deploy/secrets/admin-key.txt
 docker run --rm --entrypoint python stock-full:local \
   -c "import secrets; print(secrets.token_urlsafe(32))" > deploy/secrets/admin-key.txt
-chmod 444 deploy/secrets/admin-key.txt
+sudo chown 10001:10001 deploy/secrets/admin-key.txt
+sudo chmod 600 deploy/secrets/admin-key.txt
 ```
 
-若密码文件已存在，保留原文件，跳过生成步骤；不要重定向覆盖它。
+若密码文件已存在，保留原文件，跳过生成步骤；不要重定向覆盖它，但仍须按下面「已有部署」一节收紧其权限。
 
 3. 启动 HTTPS 和完整后台：
 
@@ -67,6 +68,19 @@ chmod 444 deploy/secrets/admin-key.txt
 docker compose -f deploy/compose.yaml up -d
 docker compose -f deploy/compose.yaml ps
 ```
+
+## 已有部署：收紧 admin-key.txt 权限
+
+旧版本把 `admin-key.txt` 设为 0444，同机任何本地用户可读。仓库改动不会自动改变已运行服务器上的文件，须在服务器上手动执行一次（自动部署程序 `deploy/manage.py` 在下次 `install` 升级时也会收紧 `/opt/stock/admin-key.txt`，但不要等到那时）：
+
+```bash
+# 自动部署（manage.py）路径；手动 Compose 则把路径换成 deploy/secrets/admin-key.txt
+sudo chown 10001:10001 /opt/stock/admin-key.txt
+sudo chmod 600 /opt/stock/admin-key.txt
+ls -l /opt/stock/admin-key.txt   # 应为 -rw------- 且属主 10001
+```
+
+然后用原部署方式重启 app 服务（手动 Compose：`docker compose -f deploy/compose.yaml up -d --force-recreate app`），确认服务健康且管理员能登录，再算迁移完成。若当前生产是 systemd 部署而非 Docker，属主改为该服务的运行用户（不要照抄 10001），权限同样 600，重启服务后验证登录。
 
 管理员使用账号 `stock` 和服务器私有的 `admin-key.txt` 登录。在「我的账号 → 邀请成员」填写账号 ID 和群组，将统一登录网址、账号和生成的密码私发给本人。首次登录须在 72 小时内完成。成员可在「我的账号」修改密码。停用账号会注销已有会话。升级旧共享站时，自动部署程序为管理员生成全新密钥，原工作区归管理员。
 

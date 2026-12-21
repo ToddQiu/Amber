@@ -9,7 +9,7 @@ import json
 import math
 import re
 import threading
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 from xml.etree.ElementTree import ParseError
@@ -23,6 +23,44 @@ SYMBOLS = ("IGV", "XSW", "WCLD", "BUG")
 IDENTITY = "IGV-XSW-WCLD-BUG"
 MAX_FILE_BYTES = 1_000_000
 _SAVE_LOCK = threading.RLock()
+# No trading calendar on this path: >14 calendar days stands in for roughly
+# >10 trading days (two trading weeks). Both JS lookthrough cores use the
+# same 14-calendar-day rule, so a disclosure is stale everywhere at once.
+DISCLOSURE_STALE_CALENDAR_DAYS = 14
+
+
+def _today(value=None):
+    if value is None:
+        return datetime.now(timezone.utc).date()
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def disclosure_status(as_of, today=None):
+    """Age/staleness of one holdings disclosure, for UI marking.
+
+    ``stale`` and ``expired`` are the same flag under both names the UI uses;
+    a missing, invalid or future date is never treated as current.
+    """
+    raw = text(as_of)[:10]
+    try:
+        disclosed = date.fromisoformat(raw)
+    except ValueError:
+        return {"as_of": raw or None, "age_days": None, "stale": True, "expired": True,
+                "status": "unknown", "label": "披露日期缺失或无效",
+                "threshold_days": DISCLOSURE_STALE_CALENDAR_DAYS}
+    age = (_today(today) - disclosed).days
+    if age < 0:
+        status, label, stale = "future", "披露日期在未来", True
+    elif age > DISCLOSURE_STALE_CALENDAR_DAYS:
+        status, label, stale = "stale", "披露已过期", True
+    else:
+        status, label, stale = "current", "披露未过期", False
+    return {"as_of": disclosed.isoformat(), "age_days": age, "stale": stale, "expired": stale,
+            "status": status, "label": label, "threshold_days": DISCLOSURE_STALE_CALENDAR_DAYS}
 
 
 def etf_symbol(value):
@@ -172,7 +210,7 @@ def parse_table(rows):
     return holdings, start
 
 
-def parse_import(data, filename, *, symbol="", as_of=""):
+def parse_import(data, filename, *, symbol="", as_of="", today=None):
     symbol = etf_symbol(symbol) if symbol else ""
     if not data or len(data) > MAX_FILE_BYTES:
         raise ValueError("请选择不超过 1 MB 的 Excel 或 CSV")
@@ -263,6 +301,8 @@ def parse_import(data, filename, *, symbol="", as_of=""):
         holding_date = holding_date or parse_date(as_of)
         if not holding_date:
             raise ValueError(f"{key} 缺少持仓日期，请补充日期后重新导入")
+        if holding_date > _today(today).isoformat():
+            raise ValueError(f"{key} 持仓日期 {holding_date} 在未来，拒绝导入")
         funds[key] = {"symbol": key, "as_of": holding_date, "filename": Path(filename).name,
                       "source_sha256": hashlib.sha256(data).hexdigest(), "holdings": holdings,
                       "source_urls": sources.get(key, []),
@@ -270,9 +310,9 @@ def parse_import(data, filename, *, symbol="", as_of=""):
     return funds
 
 
-def save_holdings(ledger, funds):
+def save_holdings(ledger, funds, today=None):
     with _SAVE_LOCK:
-        return _save_holdings(ledger, funds)
+        return _save_holdings(ledger, funds, today)
 
 
 def latest_holdings(ledger):
@@ -281,12 +321,31 @@ def latest_holdings(ledger):
     return {**dict(latest), "payload": json.loads(latest["payload"])} if latest else {"payload": {"funds": {}}}
 
 
-def _save_holdings(ledger, funds):
+def _save_holdings(ledger, funds, today=None):
     latest = latest_holdings(ledger)
     previous = latest["payload"]
+    # Reject the whole import rather than silently rolling a disclosure back:
+    # a future date, or an as_of older than the stored one, imports nothing.
+    # The same date may overwrite (idempotent re-import or a corrected file).
+    disclosures, same_date = {}, []
+    for symbol, fund in funds.items():
+        status = disclosure_status(fund.get("as_of") if isinstance(fund, dict) else None, today)
+        if status["status"] == "future":
+            raise ValueError(f"{symbol} 持仓日期 {status['as_of']} 在未来，拒绝导入；未导入任何持仓")
+        if status["status"] == "unknown":
+            raise ValueError(f"{symbol} 缺少有效持仓日期，拒绝导入；未导入任何持仓")
+        old_as_of = text((previous["funds"].get(symbol) or {}).get("as_of"))[:10]
+        if old_as_of and status["as_of"] < old_as_of:
+            raise ValueError(
+                f"{symbol} 导入披露日期 {status['as_of']} 早于已有披露 {old_as_of}，"
+                "拒绝用旧文件覆盖；未导入任何持仓")
+        if old_as_of == status["as_of"]:
+            same_date.append(symbol)
+        disclosures[symbol] = status
     merged = {**previous["funds"], **funds}
     saved = ledger.observe("etf_holdings", IDENTITY, {"funds": merged}, expected_version=latest.get("version", 0))
-    return {"imported": list(funds), "version": saved["version"], "input_id": saved["id"]}
+    return {"imported": list(funds), "version": saved["version"], "input_id": saved["id"],
+            "disclosures": disclosures, "same_date_overwrite": same_date}
 
 
 def import_payload(ledger, payload):

@@ -35,6 +35,19 @@ UI_PATHS = ("/app.js", "/portfolio_chart.js", "/korea_stocks.js", "/assets_view.
             "/backtest.js", "/backtest.css", "/assistant.js", "/assistant.css")
 
 
+# The app container runs as this uid (deploy/Dockerfile: useradd --uid
+# 10001 stock, USER stock; compose.yaml sets no other user), so the admin
+# key file must be owned by it to stay readable inside the container once
+# it is no longer world-readable.
+APP_UID = 10001
+
+
+def restrict_admin_key(path, uid=APP_UID):
+    """Owner-only admin key: readable by the container uid, nobody else."""
+    os.chown(path, uid, uid)
+    os.chmod(path, 0o600)
+
+
 def digest(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -246,12 +259,16 @@ class Deployment:
         if shutil.disk_usage(self.root).free < 12 * 1024**3:
             raise ValueError("At least 12 GiB free disk required for build and backup")
         run(["bash", str(destination / "deploy/install-docker.sh")], stdin=subprocess.DEVNULL)
-        if not (self.root / "admin-key.txt").exists():
+        admin_key = self.root / "admin-key.txt"
+        if not admin_key.exists():
             if previous and previous.get("accounts"):
                 raise ValueError("Existing deployment lost its administrator key; restore it first")
-            with (self.root / "admin-key.txt").open("x") as output:
+            descriptor = os.open(admin_key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(descriptor, "w") as output:
                 output.write(secrets.token_urlsafe(32) + "\n")
-            os.chmod(self.root / "admin-key.txt", 0o444)
+        # Tighten a pre-existing world-readable key on upgrade as well; the
+        # running container already read it, the next one reads as APP_UID.
+        restrict_admin_key(admin_key)
         state = {"domain": domain, "public_ip": public_ip, "release": checksum, "accounts": True,
                  "image": "stock-full:" + checksum[:16],
                  "volume": previous["volume"] if previous else (pending["volume"] if pending

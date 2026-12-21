@@ -4,6 +4,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .fund_data import fund_nav_is_current
 from .models import iso_utc
 
 
@@ -71,19 +72,31 @@ def quote_usable(quote: dict, now: datetime, *, fund: bool = False, market: str 
     if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 0:
         return False
     status = quote.get("status", "live")
+    if fund or market == "FUND" or quote.get("nav_date") or status == "nav":
+        # A confirmed NAV is judged by its nav_date against the trading
+        # calendar (see fund_data), never by a fabricated quote_time and
+        # never as a live quote. Legacy snapshots may still carry "live"
+        # or "closed" on a fund quote; those pass only while the NAV is
+        # the expected latest one. Expired NAVs do not support valuation
+        # or return figures.
+        return (
+            status in {"nav", "live", "closed"}
+            and not quote.get("error")
+            and fund_nav_is_current(quote.get("nav_date"), now)
+        )
     if (status not in {"live", "closed"} and not (allow_delayed and status == "delayed")) or quote.get("error"):
         return False
     stamp = _time(quote.get("quote_time"))
     if not stamp:
         return False
-    # Confirmed NAV and verified closing prices are usable, unlike restored/error fallbacks.
+    # Verified closing prices are usable, unlike restored/error fallbacks.
     closed = status == "closed"
     if market in {"CN", "HK", "KR"} and not closed:
         from .portfolio_chart import chart_session_status
         closed = chart_session_status(market, str(quote.get("symbol", "")),
                                       {"stats": {"latest_timestamp": stamp.timestamp()}}, now=now) == "closed"
     # Alerting on a reference quote does not make it a verified close or a live valuation.
-    limit = 7 * 86400 if (fund or closed) and status != "delayed" else 20 * 60
+    limit = 7 * 86400 if closed and status != "delayed" else 20 * 60
     return -300 <= (now - stamp).total_seconds() <= limit
 
 

@@ -45,6 +45,16 @@ class MiniCloudTests(unittest.TestCase):
         self.assertEqual(self.request('/api/portfolios', token=info['token'])[0], 401)
         self.assertEqual(self.accounts.identify(web), user)
 
+    def test_failed_mini_logins_are_rate_limited(self):
+        self.member("Todd")
+        for _ in range(8):
+            status, _, _ = self.request(SESSION_PATH, "POST",
+                                        {"name": "Todd", "password": "wrong-password"})
+            self.assertEqual(status, 401)
+        status, _, _ = self.request(SESSION_PATH, "POST",
+                                    {"name": "Todd", "password": "password-for-test"})
+        self.assertEqual(status, 429)
+
     def test_native_session_does_not_relax_browser_csrf(self):
         token = self.login("admin", self.fixture.key)["token"]
         for headers in ({"Origin": "https://evil.example"}, {"Origin": "https://stock.example.com"},

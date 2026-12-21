@@ -16,6 +16,69 @@ FUND_SEARCH_ENDPOINT = (
 FUND_NAV_ENDPOINT = "https://api.fund.eastmoney.com/f10/lsjz"
 FUND_SOURCE_NAME = "天天基金"
 _FUND_CODE_PATTERN = re.compile(r"^\d{6}$")
+_CHINA_TIMEZONE = timezone(timedelta(hours=8))
+# A confirmed NAV is never a live quote. Domestic funds disclose the T-day
+# NAV on the T evening or T+1, and QDII funds can lag one more session, so
+# a NAV up to two sessions behind the last completed CN session is the
+# normal latest value; anything older is expired, not merely delayed.
+FUND_NAV_MAX_LAG_SESSIONS = 2
+# Without the exchange calendar, fall back to calendar days: a Friday NAV
+# viewed after a Monday holiday plus QDII lag is at most five days old.
+# Long holidays may then read as expired, which fails safe (no valuation
+# is presented as current) until the calendar dependency is available.
+FUND_NAV_FALLBACK_MAX_AGE_DAYS = 5
+_SESSION_CALENDAR: Any = None
+
+
+def fund_nav_is_current(
+    nav_date: Any,
+    now: datetime | None = None,
+    *,
+    calendar: Any = None,
+) -> bool:
+    """Whether ``nav_date`` is still the expected latest confirmed NAV."""
+    try:
+        nav_day = datetime.strptime(str(nav_date or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return False
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    if nav_day > moment.astimezone(_CHINA_TIMEZONE).date():
+        return False
+    try:
+        sessions = calendar if calendar is not None else _session_calendar()
+        last_completed = sessions.last_completed("CN", moment).date
+        lag = 0
+        cursor = last_completed
+        while cursor > nav_day:
+            lag += 1
+            if lag > FUND_NAV_MAX_LAG_SESSIONS:
+                return False
+            cursor = sessions.previous("CN", cursor).date
+        return True
+    except (ImportError, ValueError, OverflowError):
+        age_days = (moment.astimezone(_CHINA_TIMEZONE).date() - nav_day).days
+        return 0 <= age_days <= FUND_NAV_FALLBACK_MAX_AGE_DAYS
+
+
+def fund_nav_status(
+    nav_date: Any,
+    now: datetime | None = None,
+    *,
+    calendar: Any = None,
+) -> str:
+    """Display status for a fund NAV: ``nav`` when current, else ``stale``."""
+    return "nav" if fund_nav_is_current(nav_date, now, calendar=calendar) else "stale"
+
+
+def _session_calendar() -> Any:
+    global _SESSION_CALENDAR
+    if _SESSION_CALENDAR is None:
+        from .market_sessions import SessionCalendar
+
+        _SESSION_CALENDAR = SessionCalendar()
+    return _SESSION_CALENDAR
 
 
 def search_china_funds(
@@ -99,14 +162,18 @@ def fetch_china_fund_quote(
         else _finite_number(latest.get("JZZZL")) or 0.0
     )
     nav_date = str(latest.get("FSRQ") or "")
-    quote_time = _nav_quote_time(nav_date)
+    nav_current = fund_nav_is_current(nav_date)
     return {
         "symbol": normalized,
         "price": price,
         "previous_close": previous_close,
         "change_pct": change_pct,
-        "quote_time": quote_time,
+        # A NAV has a date, not a quote time; do not fabricate one. The
+        # key stays for shape compatibility with existing consumers.
+        "quote_time": None,
         "nav_date": nav_date,
+        "status": "nav" if nav_current else "stale",
+        "nav_stale": not nav_current,
         "price_kind": "confirmed_nav",
         "price_label": "已确认净值",
         "source": FUND_SOURCE_NAME,
@@ -263,12 +330,3 @@ def _finite_number(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return parsed if math.isfinite(parsed) else None
-
-
-def _nav_quote_time(value: str) -> str | None:
-    try:
-        date = datetime.strptime(value, "%Y-%m-%d")
-    except ValueError:
-        return None
-    china_timezone = timezone(timedelta(hours=8))
-    return date.replace(hour=23, tzinfo=china_timezone).isoformat()

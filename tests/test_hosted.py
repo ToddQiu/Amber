@@ -123,6 +123,29 @@ class HostedRoutesTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_failed_logins_are_rate_limited_and_success_clears(self):
+        def form(fields):
+            return self.request("/account/login", "POST", fields,
+                                {"Content-Type": "application/x-www-form-urlencoded",
+                                 "Authorization": None})
+        wrong = {"name": "admin", "password": "wrong-password"}
+        for _ in range(7):
+            self.assertEqual(form(wrong)[0], 400)
+        status, headers, _ = form({"name": "admin", "password": self.key})
+        self.assertEqual(status, 303)
+        cookie = headers["Set-Cookie"].split(";")[0]
+        # Success cleared the bucket: eight fresh failures are needed.
+        for _ in range(8):
+            self.assertEqual(form(wrong)[0], 400)
+        self.assertEqual(form({"name": "admin", "password": self.key})[0], 429)
+        # Basic Auth shares the admin bucket, but the live session still works.
+        self.assertEqual(self.request("/api/health")[0], 429)
+        self.assertEqual(self.request("/", overrides={"Authorization": None, "Cookie": cookie})[0], 200)
+        # Unknown accounts are limited identically, revealing no existence.
+        for _ in range(8):
+            self.assertEqual(form({"name": "Nobody", "password": "wrong-password"})[0], 400)
+        self.assertEqual(form({"name": "Nobody", "password": "wrong-password"})[0], 429)
+
     def test_stock_can_read_all_workspace_holdings(self):
         accounts = self.server.accounts
         for name in ("Guest01", "Guest02"):
