@@ -198,3 +198,56 @@ def test_us_trade_recorded_after_beijing_midnight_keeps_market_session_without_r
     assert sale["trade_date"] == "2026-12-05"
     sale["trade_date"] = "2026-12-03"
     assert series(book)["03"]["parts"]["US:AAPL"] == 29
+
+
+BUG = dict(market="US", symbol="BUG", currency="USD", name="Global X Cybersecurity ETF")
+BUG_HISTORY = {"US:BUG": {"currency": "USD", "points": [
+    {"time": "2026-12-01", "close": 50}, {"time": "2026-12-02", "close": 51},
+    {"time": "2026-12-03", "close": 49}, {"time": "2026-12-04", "close": 52},
+    {"time": "2026-12-07", "close": 53}, {"time": "2026-12-08", "close": 54}]}}
+
+
+def bug_buy(day, qty, price, **overrides):
+    return {**BUG, "trade_date": "2026-12-" + day, "action": "buy", "quantity": qty,
+            "gross_amount": qty * price, "origin": "opening", "fee": 1, **overrides}
+
+
+def test_excluded_bug_without_opening_record_names_reason_and_amounts():
+    book = {"base_currency": "USD", "positions": [{**BUG, "quantity": 100}],
+            "trades": [bug_buy("01", 40, 50)]}
+    result = daily_pnl(book, BUG_HISTORY, 2026, {"USD": 7}, now=NOW)
+    assert result["excluded"] == [{"key": "US:BUG", "name": "Global X Cybersecurity ETF",
+                                   "reason": "no_opening_record",
+                                   "detail": "期初数量 0 股，本年还原 40 股，当前持仓 100 股；当前市值约 5,400.00 USD"}]
+    assert any("缺期初记录，未计入 Global X Cybersecurity ETF" in note for note in result["notes"])
+    assert not any("US:BUG" in day.get("parts", {}) for day in result["days"])
+
+
+def test_excluded_bug_with_opening_record_reports_quantity_mismatch():
+    book = {"base_currency": "USD", "positions": [{**BUG, "quantity": 50}],
+            "position_imports": [{**BUG, "recorded_at": "2025-12-30T12:00:00+00:00",
+                                  "action": "initial", "quantity": 100}],
+            "trades": [bug_buy("01", 10, 50)]}
+    result = daily_pnl(book, BUG_HISTORY, 2026, {"USD": 7}, now=NOW)
+    assert [item["reason"] for item in result["excluded"]] == ["quantity_mismatch"]
+    assert "期初 100 股，还原 110 股，当前持仓 50 股" in result["excluded"][0]["detail"]
+    assert any("数量不符，未计入 Global X Cybersecurity ETF" in note for note in result["notes"])
+
+
+def test_excluded_bug_with_wrong_trade_currency_reports_invalid_flow():
+    book = {"base_currency": "USD", "positions": [{**BUG, "quantity": 100}],
+            "trades": [bug_buy("01", 100, 50, currency="CNY")]}
+    result = daily_pnl(book, BUG_HISTORY, 2026, {"USD": 7}, now=NOW)
+    assert [item["reason"] for item in result["excluded"]] == ["invalid_flow"]
+    assert "流水币种与市场币种不符" in result["excluded"][0]["detail"]
+
+
+def test_excluded_bug_when_us_calendar_unavailable():
+    from quant_news_monitor.market_sessions import CalendarUnavailable
+    book = {"base_currency": "USD", "positions": [{**BUG, "quantity": 100}],
+            "trades": [bug_buy("01", 100, 50)]}
+    with patch("quant_news_monitor.portfolio_daily._sessions",
+               side_effect=CalendarUnavailable("no calendar")):
+        result = daily_pnl(book, BUG_HISTORY, 2026, {"USD": 7}, now=NOW)
+    assert [item["reason"] for item in result["excluded"]] == ["calendar_unavailable"]
+    assert any("日历不可用，未计入 Global X Cybersecurity ETF" in note for note in result["notes"])
