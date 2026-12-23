@@ -130,6 +130,7 @@
         <p class="dp-count"><span class="gain">盈利 ${totals.gains} 天</span><span class="loss">亏损 ${totals.losses} 天</span>${totals.from?totals.from.slice(5)+' 至 '+totals.to.slice(5):''}</p>
         ${message?`<p role="status" class="dp-warn">${esc(message)}</p>`:''}
         ${packet.notes.map(note=>`<p class="dp-warn">${esc(note)}</p>`).join('')}
+        ${packet.excluded?.length?`<div class="dp-excluded"><strong>未计入的持仓</strong>${packet.excluded.map(e=>`<p class="dp-warn">${esc(e.name)} · ${esc({no_opening_record:'缺期初记录',quantity_mismatch:'数量不符',invalid_flow:'流水异常',calendar_unavailable:'日历不可用'}[e.reason]||e.reason)}（${esc(e.detail)}）</p>`).join('')}</div>`:''}
         ${detail(chosen)}</aside></div>
         <details class="dp-method" ${root.querySelector('details[open]')?'open':''}><summary>计算口径与来源 · ${packet.observed_at?'行情采集 '+esc(new Date(packet.observed_at).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}))+' 北京时间':'等待年度行情'}</summary>
         <p>${simulate?'以当前数量模拟往日价差，不代表当时实际持仓，不计成交与股息。':'从期初登记日收盘或实际建仓起，按各市场交易日计算。每日盈亏为收盘市值减前收市值，减买入、加卖出、扣记录费用、加当日到账净股息。'}

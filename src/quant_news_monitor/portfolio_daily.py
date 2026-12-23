@@ -87,6 +87,18 @@ def _positive(value):
     return type(value) in (int, float) and isfinite(value) and value > 0
 
 
+def _fmt_qty(value):
+    return f"{value:,.4f}".rstrip("0").rstrip(".") or "0"
+
+
+_EXCLUDED_REASONS = {
+    "no_opening_record": "缺期初记录",
+    "quantity_mismatch": "数量不符",
+    "invalid_flow": "流水异常",
+    "calendar_unavailable": "日历不可用",
+}
+
+
 def _prices(history, market):
     if history.get("currency") != CURRENCIES[market]:
         return {}
@@ -205,6 +217,7 @@ def daily_pnl(book, histories, year, fx, *, now=None, simulate=False, statement=
                 dividends[row["payment_date"]].append(row)
 
     missing, notes = [], []
+    excluded = []
     if not simulate and any(row.get("origin") == "manual" for row in book.get("trades", [])):
         notes.append("仅补录、未变更持仓的历史流水不参与还原")
     if not simulate and len(trades) < sum(row.get("origin") in ("opening","adjust") for row in book.get("trades", [])):
@@ -217,24 +230,57 @@ def daily_pnl(book, histories, year, fx, *, now=None, simulate=False, statement=
         current = positions.get(key, {}).get("quantity", 0)
         qty = current if simulate else 0
         opening = qty
-        invalid = False
+        negative = currency_mismatch = False
+        pre_year_flows = False
         for stamp, rows in sorted(flows[key].items()):
             qty += sum(row["quantity"] * (-1 if row["action"] == "sell" else 1) for row in rows)
             # A statement balance supplies units only. Its cost can be in a different currency.
-            if qty < -1e-6 or any(row["action"] != "initial" and row["currency"] != currency for row in rows):
-                invalid = True
+            if qty < -1e-6:
+                negative = True
+            if any(row["action"] != "initial" and row["currency"] != currency for row in rows):
+                currency_mismatch = True
             if stamp < first:
+                pre_year_flows = True
                 opening = qty
-        if invalid or not isclose(qty, current, abs_tol=1e-6):
+        rate = 1 if currency == base else (rates[currency] / rates[base]
+                if _positive(rates.get(currency)) and _positive(rates.get(base)) else None)
+        history = histories.get(key, {})
+        prices = _prices(history, market)
+        latest = prices[max(prices)] if prices else None
+        # Excluded holdings are never silently dropped: record the exact
+        # reason and the amounts involved, so the page can say why a holding
+        # is missing instead of lumping every cause into one generic note.
+        # latest * current is only a scale reference for the excluded
+        # holding's present value, never a substitute for its P&L.
+        magnitude = (f"；当前市值约 {current * latest * rate:,.2f} {base}"
+                     if latest and rate and current else "")
+        reason = detail = None
+        if negative or currency_mismatch:
+            reason = "invalid_flow"
+            detail = ("还原数量为负" if negative else "") + \
+                ("；流水币种与市场币种不符" if currency_mismatch else "")
+            detail = detail.lstrip("；") + f"；当前持仓 {_fmt_qty(current)} 股"
+        elif not isclose(qty, current, abs_tol=1e-6):
+            if not pre_year_flows:
+                reason = "no_opening_record"
+                detail = (f"期初数量 0 股，本年还原 {_fmt_qty(qty)} 股，"
+                          f"当前持仓 {_fmt_qty(current)} 股")
+            else:
+                reason = "quantity_mismatch"
+                detail = (f"期初 {_fmt_qty(opening)} 股，还原 {_fmt_qty(qty)} 股，"
+                          f"当前持仓 {_fmt_qty(current)} 股")
+        if reason:
+            excluded.append({"key": key, "name": name, "reason": reason,
+                             "detail": detail + magnitude})
             missing.append(name)
             continue
         if not opening and not any(day.startswith(str(year)) for day in flows[key]):
             continue
-        rate = 1 if currency == base else (rates[currency] / rates[base]
-                if _positive(rates.get(currency)) and _positive(rates.get(base)) else None)
         try:
             sessions = _sessions("CN" if market == "FUND" else market, year)
         except CalendarUnavailable:
+            excluded.append({"key": key, "name": name, "reason": "calendar_unavailable",
+                             "detail": "交易日历不可用" + magnitude})
             missing.append(name)
             continue
         history = histories.get(key, {})
@@ -251,8 +297,8 @@ def daily_pnl(book, histories, year, fx, *, now=None, simulate=False, statement=
             bench_sessions = _sessions("CN" if market == "FUND" else market, year)
         except CalendarUnavailable:
             pass
-    if missing:
-        notes.append("缺期初记录、数量不符或日历不可用，未计入 " + "、".join(missing))
+    for item in excluded:
+        notes.append(f"{_EXCLUDED_REASONS[item['reason']]}，未计入 {item['name']}（{item['detail']}）")
     if any(row.get("include_in_market_value") for kind in ("unresolved_positions", "receivable_positions")
            for row in book.get(kind, [])):
         notes.append("登记估值没有可比收盘价，未计入")
@@ -372,4 +418,5 @@ def daily_pnl(book, histories, year, fx, *, now=None, simulate=False, statement=
                      "benchmark": benchmark_rate, "gaps": gaps,
                      "parts": {k: round(v, 8) for k, v in parts.items()}})
     return {"year": year, "base": base, "days": days, "names": titles, "notes": notes,
-            "benchmark": benchmark, "simulated": simulate, "today": until.isoformat()}
+            "excluded": excluded, "benchmark": benchmark, "simulated": simulate,
+            "today": until.isoformat()}
