@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from quant_news_monitor.etf_issuers import fetch_issuer_fund
 from quant_news_monitor.etf_research import latest_holdings, save_holdings
-from quant_news_monitor.etf_sources import load_etf
+from quant_news_monitor.etf_sources import _enrich_industries, load_etf
 from quant_news_monitor.research_ledger import ResearchLedger
 
 
@@ -36,6 +36,15 @@ AIPO = b'''<a data-slug="aipo"></a>Data as of 11/30/2026.
 <table id="table-full-holdings"><tr><th>Ticker</th><th>Name</th><th>CUSIP</th><th>ETF Weight</th><th>Shares</th></tr>
 <tr><td>PWR</td><td>Quanta Services Inc</td><td>74762E102</td><td>9.30%</td><td>110,080</td></tr>
 <tr><td></td><td>CASH</td><td></td><td>-2.53%</td><td>-123</td></tr></table>'''
+ARKK = (b'date,fund,company,ticker,cusip,shares,market value ($),weight (%)\n'
+        b'11/27/2026,ARKK,TESLA INC,TSLA,88160R101,1,1,10\n'
+        b'11/27/2026,ARKK,COINBASE GLOBAL INC,COIN,19260Q107,1,1,9\n'
+        b'11/27/2026,ARKK,OPENAI,,PRIVATE1,1,1,8\n'
+        b'11/27/2026,ARKK,GOLDMAN SACHS US TREASURY FUND,,CASH1,1,1,7\n'
+        b'11/27/2026,ARKK,EXAMPLE INDEX ETF,EXF,000000001,1,1,6\n'
+        + b''.join(b'11/27/2026,ARKK,COMPANY %d,C%d,00000000%d,1,1,5\n' % (i, i, i) for i in range(7))
+        + b'11/27/2026,ARKQ,OTHER FUND CO,OTH,000000009,1,1,50\n'
+        b'"The data contained herein is for informational purposes only."\n')
 TODAY = '2026-11-29'
 
 
@@ -141,6 +150,59 @@ class IssuerSourceTests(unittest.TestCase):
         self.assertEqual(fund['holdings'][1]['type'], 'cash')
         self.assertAlmostEqual(fund['coverage_pct'], 6.77)
 
+    def test_arkk_daily_csv_classifies_private_cash_and_fund_rows(self):
+        fund = fetch_issuer_fund('ARKK', Mock(fetch=Mock(return_value=ARKK)), TODAY)
+        self.assertEqual(fund['as_of'], '2026-11-27')
+        self.assertEqual(fund['weight_basis'], 'net_assets')
+        self.assertEqual(len(fund['holdings']), 12)
+        by_name = {h['name']: h for h in fund['holdings']}
+        self.assertEqual((by_name['TESLA INC']['type'], by_name['TESLA INC']['key']), ('stock', 'US:TSLA'))
+        self.assertEqual(by_name['OPENAI']['type'], 'other')
+        self.assertEqual(by_name['GOLDMAN SACHS US TREASURY FUND']['type'], 'cash')
+        self.assertEqual(by_name['EXAMPLE INDEX ETF']['type'], 'fund')
+        self.assertNotIn('OTHER FUND CO', by_name)
+        for invalid in (ARKK.replace(b'11/27/2026', b'11/30/2026'),
+                        ARKK.replace(b'weight (%)', b'weight'),
+                        ARKK.replace(b',ARKK,', b',ARKQ,')):
+            with self.assertRaises(ValueError):
+                fetch_issuer_fund('ARKK', Mock(fetch=Mock(return_value=invalid)), TODAY)
+
+    def test_enrich_industries_fills_known_and_leaves_unknown_blank(self):
+        fund = {'holdings': [
+                    {'key': 'US:ZZZZ', 'name': 'Zeta', 'type': 'stock', 'weight': 60},
+                    {'key': '', 'name': 'CASH', 'type': 'cash', 'weight': 40}],
+                'risk_holdings': [
+                    {'key': 'US:ZZZZ', 'name': 'Zeta', 'type': 'stock', 'weight': 60}]}
+        profile = {'US:ZZZZ': {'name': 'Zeta', 'sector': 'Technology',
+                               'industry': 'Semiconductors'}}
+        with patch('quant_news_monitor.security_profiles.fetch_profiles',
+                   return_value=profile) as fetch:
+            enriched = _enrich_industries(fund)
+        self.assertEqual(enriched['holdings'][0]['industry'], 'Semiconductors')
+        self.assertEqual(enriched['risk_holdings'][0]['industry'], 'Semiconductors')
+        self.assertNotIn('industry', enriched['holdings'][1])
+        self.assertNotIn('industry', fund['holdings'][0])
+        fetch.assert_called_once_with('US', ['ZZZZ'])
+        with patch('quant_news_monitor.security_profiles.fetch_profiles',
+                   side_effect=OSError('down')):
+            blank = _enrich_industries({'holdings': [
+                {'key': 'US:YYYY', 'name': 'Why', 'type': 'stock', 'weight': 1}]})
+        self.assertNotIn('industry', blank['holdings'][0])
+
+    def test_latest_holdings_enriches_saved_snapshot_on_read(self):
+        fund = fetch_issuer_fund('ARKK', Mock(fetch=Mock(return_value=ARKK)), TODAY)
+        profile = {'US:TSLA': {'name': 'Tesla', 'sector': 'Consumer Durables',
+                               'industry': 'Motor Vehicles'}}
+        with TemporaryDirectory() as path:
+            ledger = ResearchLedger(Path(path) / 'research.db')
+            save_holdings(ledger, {'ARKK': fund})
+            with patch('quant_news_monitor.security_profiles.fetch_profiles',
+                       return_value=profile):
+                latest = latest_holdings(ledger)
+        holdings = latest['payload']['funds']['ARKK']['holdings']
+        self.assertEqual(holdings[0]['industry'], 'Motor Vehicles')
+        self.assertNotIn('industry', fund['holdings'][0])
+
     def test_loader_retains_old_snapshot_on_invalid_date_and_keeps_basis(self):
         with TemporaryDirectory() as path:
             ledger = ResearchLedger(Path(path) / 'research.db')
@@ -155,8 +217,12 @@ class IssuerSourceTests(unittest.TestCase):
             with patch('quant_news_monitor.etf_sources._http.fetch', return_value=market), \
                     patch('quant_news_monitor.etf_sources.fetch_issuer_fund', side_effect=ValueError('披露日期尚未到达')):
                 result = load_etf(ledger, 'SOXL', TODAY)
-            # Returned copy carries staleness marking; stored snapshot does not.
-            self.assertEqual(result['fund']['holdings'], fund['holdings'])
+            # Returned copy carries staleness marking and industry labels;
+            # the stored snapshot itself is unchanged.
+            stripped = [{k: v for k, v in row.items() if k not in ('sector', 'industry')}
+                        for row in result['fund']['holdings']]
+            self.assertEqual(stripped, fund['holdings'])
+            self.assertEqual(result['fund']['holdings'][0]['industry'], 'Semiconductors')
             self.assertEqual(result['disclosure']['status'], 'current')
             self.assertIn('披露日期尚未到达', result['warnings'][0])
             self.assertEqual(latest_holdings(ledger)['version'], 1)

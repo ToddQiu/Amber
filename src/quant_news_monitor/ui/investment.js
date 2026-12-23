@@ -148,7 +148,7 @@
   function actualRows(p, currency=p?.currency||'CNY') {
     const portfolio=state.dashboard?.portfolio;
     return (portfolio?.positions||[]).map(r=>({...r, amount:currency===portfolio.base_currency && r.market_value_base!==undefined?r.market_value_base:currency==='CNY'?r.market_value_cny:r.currency===currency?r.market_value:null,
-      is_etf:Boolean(p?.funds?.[C.key(r.market,r.symbol)]||M.extraFunds[C.key(r.market,r.symbol)]||p?.targets?.find(t=>t.key===C.key(r.market,r.symbol))?.is_etf||['etf','fund','leveraged_etf','inverse_etf','etn'].includes(r.asset_type)||r.market==='FUND'||r.market==='US'&&['AIPO','SOXL','GDXU','INTW','BUG'].includes(r.symbol)||r.market==='CN'&&/^(15|50|51|52|56|58)\d{4}(?:\.|$)/.test(r.symbol)||/\bETF\b|基金/i.test(r.name))}));
+      is_etf:Boolean(p?.funds?.[C.key(r.market,r.symbol)]||M.extraFunds[C.key(r.market,r.symbol)]||p?.targets?.find(t=>t.key===C.key(r.market,r.symbol))?.is_etf||['etf','fund','leveraged_etf','inverse_etf','etn'].includes(r.asset_type)||r.market==='FUND'||r.market==='US'&&['AIPO','SOXL','GDXU','INTW','BUG','ARKK'].includes(r.symbol)||r.market==='CN'&&/^(15|50|51|52|56|58)\d{4}(?:\.|$)/.test(r.symbol)||/\bETF\b|基金/i.test(r.name))}));
   }
   function exposureFunds(p) {
     const funds={...(p?.funds||{})};
@@ -262,7 +262,7 @@
     if(!result.breakdown.some(f=>f.key===M.product))M.product='';
     const search=M.search.toLowerCase().trim();
     const matching=result.rows.filter(r=>(!M.product||r.sources.some(s=>s.key===M.product)) &&
-      [r.name,label(r),r.key,r.code,...(r.parts||[]).map(part=>part.name+' '+label(part)),...r.sources.map(s=>s.fund+' '+s.key)].join(' ').toLowerCase().includes(search));
+      [r.name,label(r),r.key,r.code,r.industry||'',...(r.parts||[]).map(part=>part.name+' '+label(part)),...r.sources.map(s=>s.fund+' '+s.key)].join(' ').toLowerCase().includes(search));
     const dates=r=>[...new Set(r.sources.map(s=>s.as_of).filter(Boolean))].sort();
     const value=r=>M.exposureKey==='date'?dates(r).at(-1):M.exposureKey==='source'?r.sources.map(s=>s.key).join(' / '):r[M.exposureKey];
     const filtered=matching.filter(scope[2]).sort((a,b)=>{
@@ -286,7 +286,7 @@
       const source=sources.slice(0,2).join(' + ')+(sources.length>2?' 等 '+sources.length+' 项':'');
       const date=reports.length===1?reports[0]:reports.length?'多期':'';
       return `<tr><td><button type="button" class="etf-name" data-underlying="${M.page*50+j}" title="${esc(r.key+' · '+r.name+' · 点击查看构成')}">
-        <span>${esc(r.code||ticker(r.key))}</span><strong>${esc(label(r))}</strong>${type(r)?`<em>${type(r)}</em>`:''}</button></td>
+        <span>${esc(r.code||ticker(r.key))}</span><strong>${esc(label(r))}</strong>${r.industry?`<em>${esc(window.STockPortfolioResearch?.classificationName(r.industry)||r.industry)}</em>`:''}${type(r)?`<em>${type(r)}</em>`:''}</button></td>
         ${held(r)?money(r.direct):'<td class="money etf-none">—</td>'}${money(r.indirect)}${money(r.total)}<td class="money">${r.pct==null?'--':`<meter min="0" max="100" value="${Math.min(100,Math.abs(r.pct))}" aria-hidden="true"></meter><span class="etf-pct">${num(r.pct)}%</span>`}</td>
         <td><button class="etf-from" type="button" data-underlying="${M.page*50+j}" title="${esc(sources.join(' + ')+' · 查看构成')}"><span>${esc(source||'直接持有')}</span><time>${esc(date)}</time>›</button></td></tr>`;
     };

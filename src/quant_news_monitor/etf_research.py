@@ -318,7 +318,16 @@ def save_holdings(ledger, funds, today=None):
 def latest_holdings(ledger):
     with ledger.session() as db:
         latest = db.execute("SELECT * FROM input_versions WHERE kind='etf_holdings' AND identity=? ORDER BY id DESC LIMIT 1", (IDENTITY,)).fetchone()
-    return {**dict(latest), "payload": json.loads(latest["payload"])} if latest else {"payload": {"funds": {}}}
+    if not latest:
+        return {"payload": {"funds": {}}}
+    payload = json.loads(latest["payload"])
+    try:
+        from .etf_sources import _enrich_industries
+        payload = {**payload, "funds": {key: _enrich_industries(fund)
+                                        for key, fund in payload.get("funds", {}).items()}}
+    except Exception:
+        pass
+    return {**dict(latest), "payload": payload}
 
 
 def _save_holdings(ledger, funds, today=None):

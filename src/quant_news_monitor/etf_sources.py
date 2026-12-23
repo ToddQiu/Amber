@@ -186,6 +186,65 @@ def is_fund_position(position):
             or bool(re.search(r"\bETF\b|基金", str(position.get("name", "")), re.I)))
 
 
+def _enrich_industries(fund):
+    """Attach sector/industry to disclosure holdings for display.
+
+    Classification comes from the same TradingView public directory used
+    for direct positions; results are remembered in memory so repeat
+    reads do not refetch. The saved snapshot is never mutated, and a
+    holding whose classification cannot be verified stays blank.
+    """
+    if not isinstance(fund, dict) or not fund.get("holdings"):
+        return fund
+    from .security_master import cached_identity, remember_profiles
+    from .security_profiles import REGIONS, fetch_profiles
+    holdings = [dict(row) for row in fund["holdings"]]
+    missing = {}
+    for row in holdings:
+        if row.get("industry") or row.get("type") not in (None, "stock"):
+            continue
+        market, sep, symbol = str(row.get("key") or "").partition(":")
+        if not sep or market not in REGIONS or not symbol:
+            continue
+        try:
+            identity = cached_identity(market, symbol) or {}
+        except ValueError:
+            identity = {}
+        if identity.get("industry"):
+            row["sector"] = identity.get("sector")
+            row["industry"] = identity["industry"]
+        else:
+            missing.setdefault(market, set()).add(symbol)
+    for market, symbols in missing.items():
+        symbols = sorted(symbols)
+        for start in range(0, len(symbols), 50):
+            try:
+                found = fetch_profiles(market, symbols[start:start + 50])
+            except Exception:
+                continue
+            if found:
+                remember_profiles(found)
+    for row in holdings:
+        if row.get("industry"):
+            continue
+        market, sep, symbol = str(row.get("key") or "").partition(":")
+        if not sep or market not in REGIONS:
+            continue
+        try:
+            identity = cached_identity(market, symbol) or {}
+        except ValueError:
+            continue
+        if identity.get("industry"):
+            row["sector"] = identity.get("sector")
+            row["industry"] = identity["industry"]
+    result = {**fund, "holdings": holdings}
+    if fund.get("risk_holdings"):
+        bare = {key: value for key, value in fund.items() if key != "risk_holdings"}
+        result["risk_holdings"] = _enrich_industries(
+            {**bare, "holdings": fund["risk_holdings"]})["holdings"]
+    return result
+
+
 def cached_etf(ledger, symbol):
     """Share in-flight disclosure reads across HTTP and analysis workers, per ledger."""
     symbol = etf_symbol(symbol)
@@ -212,7 +271,7 @@ def cached_etf(ledger, symbol):
     # Manual imports may have happened while the public read was cached.
     latest = latest_holdings(ledger)
     return _annotate_disclosure(
-        {**result, "fund": latest["payload"]["funds"].get(symbol, result.get("fund")), "input_id": latest.get("id")})
+        {**result, "fund": _enrich_industries(latest["payload"]["funds"].get(symbol, result.get("fund"))), "input_id": latest.get("id")})
 
 
 def ensure_etf_holdings(ledger, positions):
