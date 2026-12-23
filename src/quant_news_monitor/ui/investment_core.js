@@ -91,7 +91,7 @@
       p.funds[id] = {market: fund.market, symbol: key(fund.market, fund.symbol).split(':')[1], name: text(fund.name, 120),
         as_of: date(fund.as_of), source_urls: list(fund.source_urls || [], 10, '来源').map(url),
         holdings: list(fund.holdings, 2500, '成分持仓').map(row => ({key: row.key ? key(row.market, row.symbol) : '', market: text(row.market, 10),
-          symbol: text(row.symbol, 32), name: text(row.name, 120), type: ['stock', 'cash', 'future', 'other'].includes(row.type) ? row.type : 'other',
+          symbol: text(row.symbol, 32), name: text(row.name, 120), type: ['stock', 'cash', 'future', 'other'].includes(row.type) ? row.type : 'other', sector: text(row.sector, 80), industry: text(row.industry, 80),
           weight: number(row.weight, '持仓权重', false, -1000, 1000), source_row: number(row.source_row, '来源行', true, 0, 10000)}))};
     }
     p.research = list(input.research || [], 500, '研究').map(row => ({target: text(row.target, 40), name: text(row.name, 120),
@@ -170,8 +170,9 @@
     const combined = new Map(), breakdown = [], missing = [], settlementKeys = [], staleDisclosures = [];
     const now = options && options.now != null ? options.now : Date.now();
     let total = 0, complete = true, valued = true;
-    function add(id, name, amount, direct, source) {
-      const row = combined.get(id) || {key: id, name, direct: 0, indirect: 0, sources: [], reference: false};
+    function add(id, name, amount, direct, source, industry) {
+      const row = combined.get(id) || {key: id, name, direct: 0, indirect: 0, sources: [], reference: false, industry: ''};
+      if (!row.industry && industry) row.industry = industry;
       row.reference ||= Boolean(source?.reference);
       row[direct ? 'direct' : 'indirect'] += amount;
       if (direct) row.name=name;
@@ -191,7 +192,7 @@
     for (const position of positions) {
       const id = key(position.market, position.symbol), amount = position.amount, fund = funds[id];
       const isFund=fund||position.is_etf||['etf','fund','leveraged_etf','inverse_etf','etn'].includes(position.asset_type)
-        ||position.market==='FUND'||position.market==='US'&&['AIPO','SOXL','GDXU','INTW','BUG'].includes(position.symbol)||/\bETF\b|基金/i.test(position.name);
+        ||position.market==='FUND'||position.market==='US'&&['AIPO','SOXL','GDXU','INTW','BUG','ARKK'].includes(position.symbol)||/\bETF\b|基金/i.test(position.name);
       if (!Number.isFinite(amount)) {
         complete = false; valued = false; missing.push(position.name + '：缺少有效市值或汇率');
         if (!isFund) {
@@ -203,7 +204,7 @@
       total += amount;
       if (!fund) {
         if (isFund) {complete = false; missing.push(position.name + '：未取得有效成分披露');}
-        else add(id, position.name, amount, true);
+        else add(id, position.name, amount, true, null, position.industry || position.sector);
         continue;
       }
       const reference = ['notional_exposure','index_reference'].includes(fund.weight_basis);
@@ -225,7 +226,7 @@
         const proxy=holding.estimated_via && fund.swap_proxy;
         add(holdingId, holding.name, mapped, false, {key:id, fund:position.name, weight:holding.weight, amount:mapped,
           proxy,estimated:proxy?mapped:0,
-          as_of:fund.as_of, age_days:disclosure.age_days, stale:disclosure.stale, expired:disclosure.expired, disclosure_status:disclosure.status, source_url:fund.source_url, reference, basis:fund.weight_basis, type:holding.type});
+          as_of:fund.as_of, age_days:disclosure.age_days, stale:disclosure.stale, expired:disclosure.expired, disclosure_status:disclosure.status, source_url:fund.source_url, reference, basis:fund.weight_basis, type:holding.type}, holding.industry || holding.sector);
         if (!reference && !holding.key && (holding.type==='cash' ||
             holding.type==='other' && /^(?:KOREAN WON|OTHER PAYABLE & RECEIVABLES)$/i.test(holding.name))) {
           settlementKeys.push(holdingId);
@@ -243,7 +244,7 @@
       const parts = keys.map(k=>combined.get(k)).filter(Boolean);
       if (parts.length < (settlement ? 1 : 2)) return;
       const id = settlement ? 'GROUP:CASH' : keys.join(' / ');
-      add(id, name, parts.reduce((sum,r)=>sum+r.direct,0), true);
+      add(id, name, parts.reduce((sum,r)=>sum+r.direct,0), true, null, parts.find(r=>r.industry)?.industry);
       const row = combined.get(id);
       row.parts = parts;
       row.code = settlement ? 'CASH' : keys.map(k=>k.split(':')[1]).join(' / ');

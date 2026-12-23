@@ -131,9 +131,18 @@ class IssuerTests(unittest.TestCase):
             with patch("quant_news_monitor.etf_sources._http.fetch", side_effect=OSError("offline")), \
                     patch("quant_news_monitor.etf_sources.fetch_issuer_fund", side_effect=ValueError("未来披露日期")):
                 result = load_etf(ledger, "AIPO")
-            self.assertEqual(result["fund"], old)
+            # Returned copy carries staleness marking and industry labels;
+            # the retained snapshot itself is unchanged.
+            fund = {k: v for k, v in result["fund"].items()
+                    if k not in ("age_days", "stale", "expired", "disclosure_status",
+                                 "disclosure_label", "disclosure")}
+            fund["holdings"] = [{k: v for k, v in row.items()
+                                 if k not in ("sector", "industry")}
+                                for row in fund["holdings"]]
+            self.assertEqual(fund, old)
             self.assertEqual(latest_holdings(ledger)["version"], 1)
-            self.assertIn("未来披露日期", result["warnings"][-1])
+            self.assertTrue(any("未来披露日期" in warning
+                                for warning in result["warnings"]))
 
     def test_foreign_fund_research_does_not_classify_exposure_as_stock_assets(self):
         from quant_news_monitor.instrument_fundamentals import foreign_fund_evidence

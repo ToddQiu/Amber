@@ -17,7 +17,7 @@ from .etf_research import holding_key, holding_type, parse_import
 from .news_transport import retry_delay
 
 
-SUPPORTED = {"SOXL", "INTW", "GDXU", "BUG", "AIPO"}
+SUPPORTED = {"SOXL", "INTW", "GDXU", "BUG", "AIPO", "ARKK"}
 _INTW_LOCK = threading.Lock()
 _INTW_CACHE = {}
 
@@ -248,10 +248,41 @@ def _allocate_semiconductor_swaps(fund, rows, http):
     return result
 
 
+def _arkk(http, today):
+    url = "https://assets.ark-funds.com/fund-documents/funds-etf-csv/ARK_INNOVATION_ETF_ARKK_HOLDINGS.csv"
+    raw = http.fetch(url, timeout=10, ttl=21600, max_bytes=1_000_000)
+    rows = list(csv.reader(raw.decode("utf-8-sig").splitlines()))
+    if not rows or [cell.strip() for cell in rows[0]] != [
+            "date", "fund", "company", "ticker", "cusip", "shares",
+            "market value ($)", "weight (%)"]:
+        raise ValueError("ARKK 发行商文件字段已变更")
+    holdings, days = [], set()
+    for row in rows[1:]:
+        # Data rows carry fund=ARKK; the disclaimer footer after them does not.
+        if len(row) != 8 or row[1].strip() != "ARKK":
+            continue
+        days.add(_dated(row[0].strip(), today))
+        name, ticker = row[2].strip(), row[3].strip()
+        if re.search(r"TRSY|TREASURY|MONEY MARKET|CASH", name, re.I):
+            kind = "cash"
+        elif not ticker:
+            # Private holdings (e.g. OpenAI, Kalshi) have no ticker; keep
+            # them visible as unclassified exposure, never as a stock key.
+            kind = "other"
+        elif re.search(r"\bETF\b", name, re.I):
+            kind = "fund"
+        else:
+            kind = holding_type(name, ticker)
+        holdings.append(_row(ticker or row[4].strip(), name, row[7], kind))
+    if len(days) != 1 or len(holdings) < 10:
+        raise ValueError("ARKK 持仓日期不一致或记录不完整")
+    return _fund("ARKK", days.pop(), holdings, url, raw)
+
+
 def fetch_issuer_fund(symbol, http, today=None):
     today = today or datetime.now(timezone.utc).date().isoformat()
     try:
-        fund = {"SOXL": _soxl, "INTW": _intw, "GDXU": _gdxu, "BUG": _bug, "AIPO": _aipo}[symbol](http, today)
+        fund = {"SOXL": _soxl, "INTW": _intw, "GDXU": _gdxu, "BUG": _bug, "AIPO": _aipo, "ARKK": _arkk}[symbol](http, today)
         return risk_disclosure(fund, http)
     except (StopIteration, IndexError) as exc:
         raise ValueError("发行商持仓格式已变更，保留已有快照") from exc
