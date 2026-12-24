@@ -112,6 +112,86 @@ class USSessionTests(unittest.TestCase):
             self.assertEqual(build_extended_monitor([{**item, **update}], now=now)["triggered_count"], 0)
         self.assertEqual(build_extended_monitor([item], now=now+timedelta(minutes=4))["triggered_count"], 0)
 
+    def overnight_payload(self):
+        # 2026-12-23 close 38.09, previous close 39.50; by 22:16 ET the
+        # provider trading periods have rolled to 2026-12-24.
+        def ts(clock, day="2026-12-23"):
+            return moment(f"{day}T{clock}-05:00").timestamp()
+        result = {"meta": {"exchangeTimezoneName": "America/New_York", "instrumentType": "EQUITY",
+                           "symbol": "MP", "currency": "USD",
+                           "regularMarketPrice": 38.09, "regularMarketTime": ts("16:00:07"),
+                           "previousClose": 39.50, "chartPreviousClose": 39.50,
+                           "currentTradingPeriod": {
+                               "pre": {"start": ts("04:00:00", "2026-12-24"), "end": ts("09:30:00", "2026-12-24")},
+                               "regular": {"start": ts("09:30:00", "2026-12-24"), "end": ts("13:00:00", "2026-12-24")},
+                               "post": {"start": ts("13:00:00", "2026-12-24"), "end": ts("17:00:00", "2026-12-24")}}},
+                  "timestamp": [ts("15:59:00")], "indicators": {"quote": [{"close": [38.09]}]}}
+        latest = {"symbol": "MP", "currency": "USD", "quoteType": "EQUITY",
+                  "quoteSourceName": "BOATS Real Time Price",
+                  "regularMarketPrice": 38.09, "regularMarketTime": ts("19:58:00"),
+                  "regularMarketPreviousClose": 39.50,
+                  "overnightMarketPrice": 38.09, "overnightMarketTime": ts("22:16:00")}
+        return result, latest
+
+    def test_overnight_quote_keeps_regular_close_and_previous_close(self):
+        result, latest = self.overnight_payload()
+        quote = us_quote_fields(result, now=moment("2026-12-23T22:20:00-05:00"), latest=latest)
+        self.assertEqual(quote["price_label"], "夜盘价")
+        self.assertEqual(quote["status"], "stale")  # 4 minutes old, not live
+        self.assertEqual(quote["regular_price"], 38.09)
+        # Post-market feed timestamps must not move the regular close time.
+        self.assertEqual(quote["regular_quote_time"], "2026-12-23T21:00:07+00:00")
+        self.assertEqual(quote["regular_previous_close"], 39.50)
+
+    def test_overnight_without_session_feed_still_has_previous_close(self):
+        result, _ = self.overnight_payload()
+        quote = us_quote_fields(result, now=moment("2026-12-23T22:20:00-05:00"))
+        self.assertEqual(quote["regular_previous_close"], 39.50)
+
+    def test_premarket_does_not_reuse_chart_previous_close_as_yesterday(self):
+        result, _ = self.overnight_payload()
+        # Next morning premarket: chart previous close is the 12/23 close
+        # itself, so it must not become the baseline for that close.
+        result["meta"].update(regularMarketPrice=38.09, previousClose=38.09, chartPreviousClose=38.09)
+        quote = us_quote_fields(result, now=moment("2026-12-24T08:30:00-05:00"))
+        self.assertIsNone(quote["regular_previous_close"])
+
+    def test_daily_pnl_after_close_uses_regular_close_not_overnight_price(self):
+        result, latest = self.overnight_payload()
+        now = moment("2026-12-23T22:20:00-05:00")
+        quote = us_quote_fields(result, now=now, latest=latest)
+        positions = [{"market": "US", "symbol": "MP", "name": "MP Materials",
+                      "currency": "USD", "quantity": 28, "average_cost": 42.60}]
+        snapshot = {"status": "partial", "quotes": [{"symbol": "MP", **quote}],
+                    "fx_rates": {"USD": 6.68},
+                    "fx_details": {"USD_CNY": {"price": 6.68, "status": "live",
+                                               "quote_time": "2026-12-24T03:19:00+00:00"}}}
+        analysis = build_portfolio_analysis(positions, snapshot, [], [], now=now,
+                                            account={"base_currency": "CNY"})
+        row = analysis["positions"][0]
+        self.assertAlmostEqual(row["daily_pnl_base"], 28 * (38.09 - 39.50) * 6.68)
+        self.assertAlmostEqual(row["daily_change_pct"], (38.09 / 39.50 - 1) * 100)
+        self.assertEqual(row["daily_pnl_basis"], "close")
+        self.assertEqual(row["daily_pnl_note"], "12/23 收盘口径")
+
+    def test_daily_pnl_missing_previous_close_explains_itself(self):
+        result, latest = self.overnight_payload()
+        now = moment("2026-12-23T22:20:00-05:00")
+        quote = us_quote_fields(result, now=now, latest=latest)
+        quote["regular_previous_close"] = None
+        positions = [{"market": "US", "symbol": "MP", "name": "MP Materials",
+                      "currency": "USD", "quantity": 28, "average_cost": 42.60}]
+        snapshot = {"status": "partial", "quotes": [{"symbol": "MP", **quote}],
+                    "fx_rates": {"USD": 6.68},
+                    "fx_details": {"USD_CNY": {"price": 6.68, "status": "live",
+                                               "quote_time": "2026-12-24T03:19:00+00:00"}}}
+        analysis = build_portfolio_analysis(positions, snapshot, [], [], now=now,
+                                            account={"base_currency": "CNY"})
+        row = analysis["positions"][0]
+        self.assertIsNone(row["daily_pnl_base"])
+        self.assertEqual(row["daily_pnl_note"], "缺昨收基准，今日盈亏待更新")
+        self.assertIsNotNone(row["market_value_base"])
+
     def test_portfolio_values_use_premarket_price_without_inventing_close_cycle_profit(self):
         quote = us_quote_fields(payload(), now=moment("2026-09-08T08:30:00-04:00"))
         positions = [{"market": "US", "symbol": "MU", "name": "Micron", "currency": "USD", "quantity": 10, "average_cost": 90}]

@@ -215,8 +215,34 @@ def apply_account(result, snapshot, account, *, now=None):
             daily_quote = {"price": regular_price, "quote_time": regular_time,
                            "status": "closed" if valid and now >= session.close else quote["status"],
                            "error": row.get("quote_fetch_error") or (row.get("quote_error") if not has_regular else None)}
+            if valid:
+                row["daily_pnl_basis"] = "close" if now >= session.close else "live"
+                row["daily_pnl_note"] = f"{session.date:%m/%d} 收盘口径" if now >= session.close else None
+            elif session is None:
+                row["daily_pnl_note"] = "交易日历不可用，今日盈亏待确认"
+            elif row.get("quote_fetch_error"):
+                row["daily_pnl_note"] = "行情源异常，今日盈亏待更新"
+            elif not has_regular and row.get("quote_session") in {"pre", "post", "overnight"}:
+                row["daily_pnl_note"] = "只有延长时段报价，缺常规收盘基准"
+            elif not stamp:
+                row["daily_pnl_note"] = "缺常规时段报价时间，今日盈亏待确认"
+            elif not regular_price or regular_price <= 0:
+                row["daily_pnl_note"] = "缺常规收盘价，今日盈亏待更新"
+            elif not previous or previous <= 0:
+                row["daily_pnl_note"] = "缺昨收基准，今日盈亏待更新"
+            else:
+                row["daily_pnl_note"] = "常规报价不在最近交易时段，今日盈亏待确认"
         daily_fx = conversion_current(snapshot, currency, base, now, reference_since=fx_reference_since)
         if row["daily_pnl_base"] is None:
+            if not row.get("daily_pnl_note"):
+                if row.get("quote_status") in {"error", "waiting"} or row.get("quote_fetch_error"):
+                    row["daily_pnl_note"] = "行情源异常，今日盈亏待更新"
+                elif row.get("quote_status") == "stale":
+                    row["daily_pnl_note"] = "报价已过期，今日盈亏待更新"
+                elif not amount(row.get("previous_close")):
+                    row["daily_pnl_note"] = "缺昨收基准，今日盈亏待更新"
+                else:
+                    row["daily_pnl_note"] = "今日盈亏待确认"
             continue
         stamp = quote_time_utc(daily_quote["quote_time"])
         zone = ZoneInfo(MARKETS[market]["timezone"]) if market in MARKETS else ZoneInfo("Asia/Shanghai")
@@ -235,6 +261,9 @@ def apply_account(result, snapshot, account, *, now=None):
         daily_current = source_current and daily_fx and quote_usable(daily_quote, now, fund=market == "FUND", market=market)
         if not daily_current and not delayed_reference:
             row["daily_pnl_base"] = None
+            row["daily_pnl_basis"] = None
+            row["daily_pnl_note"] = ("汇率未更新，今日盈亏待确认" if source_current and not daily_fx
+                                     else "行情源未更新，今日盈亏待确认")
             continue
         if stamp:
             daily_times.append(stamp)
@@ -272,6 +301,11 @@ def apply_account(result, snapshot, account, *, now=None):
         row["daily_pnl_cny"] = value * rates[currency] if value is not None and rates.get(currency) else None
         row["daily_previous_value_base"] = convert(basis, currency)
         row["daily_change_pct"] = value / basis * 100 if basis else None
+        if value is not None:
+            row["daily_pnl_basis"] = "close" if now >= session.close else "live"
+            row["daily_pnl_note"] = f"{session.date:%m/%d} 收盘口径" if now >= session.close else None
+        elif not row.get("daily_pnl_note"):
+            row["daily_pnl_note"] = "当日交易盈亏待确认（缺基准价或流水费用）"
         if move and not row["quantity"]:
             stamp = quote_time_utc(quote.get("regular_quote_time") or quote.get("quote_time"))
             if not stamp:
