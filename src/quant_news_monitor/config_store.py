@@ -620,6 +620,9 @@ class ConfigStore:
                 else:
                     position["quantity"] = float(remaining)
                     position["cost_basis_total"] = str(cost_pool - allocated_cost)
+                    # Keep stored unit cost in lockstep with the remaining pool;
+                    # a partial sale must not change the average cost.
+                    position["average_cost"] = round(float((cost_pool - allocated_cost) / remaining), 6)
                     # Confirmation with extra fees only verifies this sold slice, not the remaining holding.
                     if extra_fee:
                         position["cost_fees_complete"] = False
