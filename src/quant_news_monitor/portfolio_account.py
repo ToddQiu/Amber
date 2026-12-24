@@ -128,43 +128,6 @@ def _trade_day_pnl(row, trades, session, quote, now):
     return round(units * (price or 0) + sold - basis - fees, 8), basis
 
 
-def _cycle_cost_pool(stored, trades):
-    """Remaining cost of the current holding cycle, from its own trades only.
-
-    Buys add gross + fee; sells remove their allocated cost_amount (never
-    their proceeds), so a realized loss from a closed earlier cycle cannot
-    leak into the cost of a later re-buy. Returns None when the cycle trades
-    do not fully explain the current quantity.
-    """
-    cycle = stored.get("cycle_id")
-    if not cycle:
-        return None
-    pool = quantity = 0.0
-    seen = False
-    for trade in trades or []:
-        if trade.get("cycle_id") != cycle or trade.get("origin") not in {"opening", "adjust"}:
-            continue
-        qty, gross, fee = amount(trade.get("quantity")), amount(trade.get("gross_amount")), amount(trade.get("fee"))
-        if qty is None or qty <= 0 or gross is None or fee is None:
-            return None
-        if trade.get("action") == "buy":
-            pool += gross + fee
-            quantity += qty
-        elif trade.get("action") == "sell":
-            allocated = amount(trade.get("cost_amount"))
-            if allocated is None:
-                return None
-            pool -= allocated
-            quantity -= qty
-        else:
-            return None
-        seen = True
-    current = amount(stored.get("quantity"))
-    if not seen or current is None or abs(quantity - current) > 1e-6 or pool <= 0:
-        return None
-    return pool
-
-
 def apply_account(result, snapshot, account, *, now=None):
     """Add display-unit amounts without reinterpreting stored costs or legacy CNY fields."""
     rates = {**(snapshot.get("fx_rates") or {}), "CNY": 1}
@@ -179,25 +142,9 @@ def apply_account(result, snapshot, account, *, now=None):
     summary = result["summary"]
     # Keep acquisition cash flows intact while showing the dividend-adjusted cost.
     cost_reductions = []
-    cost_corrected = False
     for row in result["positions"]:
         stored = next((p for p in account.get("positions", []) if
                        (p["market"], p["symbol"]) == (row["market"], row["symbol"])), row)
-        # The current cycle's trades are authoritative for remaining cost:
-        # a stored average_cost/cost_basis_total polluted by an earlier
-        # closed cycle's realized loss must not reach the card.
-        pool = _cycle_cost_pool(stored, account.get("trades", []))
-        if pool is not None and row.get("quantity"):
-            if abs(pool - (amount(row.get("cost_value")) or 0)) > 0.005:
-                cost_corrected = True
-            row["average_cost"] = pool / row["quantity"]
-            row["cost_value"] = pool
-            if row.get("market_value") is not None:
-                row["pnl"] = row["market_value"] - pool
-                row["pnl_pct"] = row["pnl"] / pool * 100 if pool > 0 else None
-            rate = amount(rates.get(row.get("currency", "CNY")))
-            for field in ("cost_value", "pnl"):
-                row[field + "_cny"] = row[field] * rate if row.get(field) is not None and rate else None
         reduction = float(position_reduction(stored, account.get("dividends", [])))
         row["dividend_cost_reduction"] = reduction
         if not reduction:
@@ -213,7 +160,7 @@ def apply_account(result, snapshot, account, *, now=None):
         for field in ("cost_value", "pnl"):
             row[field + "_cny"] = row[field] * rate if row.get(field) is not None and rate else None
         cost_reductions.append((reduction, currency))
-    if cost_reductions or cost_corrected:
+    if cost_reductions:
         for field in ("total_cost_cny", "priced_cost_cny", "total_pnl_cny"):
             key = "cost_value_cny" if field != "total_pnl_cny" else "pnl_cny"
             values = [r[key] for r in result["positions"] if r.get(key) is not None and
