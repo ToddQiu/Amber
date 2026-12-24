@@ -94,7 +94,22 @@ def us_quote_fields(result: dict, *, now: datetime | None = None, latest: dict |
     # A newer session quote may arrive before the minute chart's metadata catches up.
     latest_time = number(latest.get('regularMarketTime'))
     latest_price = number(latest.get('regularMarketPrice'))
-    if latest_price and latest_price > 0 and latest_time and latest_time <= current and latest_time >= (number(meta.get('regularMarketTime')) or 0):
+    # The session feed may advance regularMarketTime into post/overnight
+    # hours while regularMarketPrice becomes the extended price. Only let
+    # it refresh the regular quote when its timestamp still belongs to a
+    # regular session; otherwise the chart meta keeps the verified close
+    # and its timestamp, which daily P&L is measured from.
+    latest_regular = False
+    if latest_time:
+        try:
+            day = datetime.fromtimestamp(latest_time, ZoneInfo('America/New_York')).date()
+            session = _CALENDAR.session('US', day)
+            latest_regular = bool(session and session.open.timestamp() <= latest_time
+                                  <= session.close.timestamp() + 300)
+        except CalendarUnavailable:
+            latest_regular = True
+    if (latest_price and latest_price > 0 and latest_time and latest_time <= current
+            and latest_time >= (number(meta.get('regularMarketTime')) or 0) and latest_regular):
         for key in ('regularMarketPrice', 'regularMarketTime'):
             meta[key] = latest.get(key)
         if number(latest.get('regularMarketPreviousClose')):
@@ -164,9 +179,39 @@ def us_quote_fields(result: dict, *, now: datetime | None = None, latest: dict |
         message = ''
     elif active == 'overnight' and status == 'stale':
         message = '夜盘报价暂缺或已过期，保留最近成交并持续刷新'
-    regular_previous = number(latest.get('regularMarketPreviousClose')) if latest_time == regular_time else None
-    if regular_previous is None or regular_previous <= 0:
-        regular_previous = prior_close if regular_time and regular_start and regular_time >= regular_start else None
+    # Yesterday's close for the regular session regular_price belongs to.
+    # The session feed's regularMarketPreviousClose is valid while no newer
+    # regular session has opened after regular_time; exact timestamp
+    # equality is too brittle (minute bars, post-market feed updates).
+    regular_previous = None
+    latest_previous = number(latest.get('regularMarketPreviousClose'))
+    if latest_previous and latest_previous > 0 and regular_time and latest_time:
+        try:
+            regular_day = datetime.fromtimestamp(regular_time, ZoneInfo('America/New_York')).date()
+            next_open = _CALENDAR.next('US', regular_day).open.timestamp()
+            if latest_time < next_open:
+                regular_previous = latest_previous
+        except CalendarUnavailable:
+            if latest_time == regular_time:
+                regular_previous = latest_previous
+    if regular_previous is None and prior_close and prior_close > 0 and regular_time:
+        if regular_start and regular_time >= regular_start:
+            regular_previous = prior_close
+        elif active in {'post', 'overnight', 'closed'}:
+            # currentTradingPeriod may already have rolled to the next
+            # session after the close, so regular_time < regular_start
+            # even though the chart's previous close is still the close
+            # before regular_price. Premarket is excluded: there the
+            # chart previous close is regular_price itself.
+            try:
+                regular_day = datetime.fromtimestamp(regular_time, ZoneInfo('America/New_York')).date()
+                session = _CALENDAR.session('US', regular_day)
+                if (session and session.open.timestamp() <= regular_time
+                        <= session.close.timestamp() + 300
+                        and current >= session.close.timestamp()):
+                    regular_previous = prior_close
+            except CalendarUnavailable:
+                pass
     return {
         "price": price, "quote_time": iso_utc(datetime.fromtimestamp(timestamp, tz=timezone.utc)),
         "previous_close": baseline, "change_pct": daily_change,

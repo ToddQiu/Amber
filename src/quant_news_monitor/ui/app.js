@@ -1292,7 +1292,8 @@ function renderPortfolioPosition(item) {
   assetMeta.title = assetMeta.textContent;
   const quoteLine = el("div", "portfolio-asset-quote");
   const hasQuote = isFund || ["live", "closed", "break"].includes(item.quote_status);
-  const quoteLink = el("a", "portfolio-quote-link", hasQuote ? formatPortfolioUnitPrice(item.price, item.currency, priceMarket) : "实时源缺失");
+  const hasPrice = item.price != null && Number.isFinite(Number(item.price));
+  const quoteLink = el("a", "portfolio-quote-link", hasQuote || hasPrice ? formatPortfolioUnitPrice(item.price, item.currency, priceMarket) : "实时源缺失");
   quoteLink.href = item.source_url;
   quoteLink.target = "_blank";
   quoteLink.rel = "noopener noreferrer";
@@ -1345,7 +1346,8 @@ function renderPortfolioPosition(item) {
     formatPortfolioMoney(item.daily_pnl_base, baseCurrency, true),
     isFund && item.nav_date
       ? `${item.nav_date.slice(5)} 净值日 ${formatPortfolioMoney(item.latest_nav_pnl_cny, "CNY", true)}`
-      : item.daily_pnl_base == null ? '--' : pnlPercent('daily_change_pct' in item ? item.daily_change_pct : item.change_pct),
+      : item.daily_pnl_base == null ? (item.daily_pnl_note || '--')
+      : pnlPercent('daily_change_pct' in item ? item.daily_change_pct : item.change_pct) + (item.daily_pnl_basis === 'close' && item.daily_pnl_note ? ` · ${item.daily_pnl_note}` : ''),
     dailyTone,
   );
   const pnlValue = Number(item.pnl || 0);
