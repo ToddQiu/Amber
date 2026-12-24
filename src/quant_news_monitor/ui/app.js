@@ -1347,7 +1347,7 @@ function renderPortfolioPosition(item) {
     isFund && item.nav_date
       ? `${item.nav_date.slice(5)} 净值日 ${formatPortfolioMoney(item.latest_nav_pnl_cny, "CNY", true)}`
       : item.daily_pnl_base == null ? (item.daily_pnl_note || '--')
-      : pnlPercent('daily_change_pct' in item ? item.daily_change_pct : item.change_pct) + (item.daily_pnl_basis === 'close' && item.daily_pnl_note ? ` · ${item.daily_pnl_note}` : ''),
+      : pnlPercent('daily_change_pct' in item ? item.daily_change_pct : item.change_pct) + (item.daily_pnl_note ? ` · ${item.daily_pnl_note.replace(/^\d{2}\/\d{2} 收盘口径( · )?/, '')}`.replace(/ · $/, '') : ''),
     dailyTone,
   );
   const pnlValue = Number(item.pnl || 0);
