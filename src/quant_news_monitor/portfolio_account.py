@@ -112,7 +112,12 @@ def _trade_day_pnl(row, trades, session, quote, now):
         if (not stamp or not session.open <= stamp <= now + timedelta(minutes=5)
                 or stamp.astimezone(ZoneInfo(MARKETS[session.market]["timezone"])).date() != session.date
                 or quote.get("currency") not in (None, row["currency"])
-                or quote.get("error") or quote.get("status") in {"error", "waiting", "stale"}
+                or quote.get("error") or quote.get("status") in {"error", "waiting"}
+                # A stale extended-hours quote (e.g. overnight price a few
+                # minutes old) must not reject reconstruction from the
+                # verified regular close; only a stale quote without
+                # regular-session fields is unusable here.
+                or (quote.get("status") == "stale" and not regular)
                 or (row["market"] == "US" and not regular and quote.get("quote_session") in {"pre","post","overnight"})
                 or (start and (not previous or previous <= 0))
                 or (units and (not price or price <= 0 or row["daily_pnl_base"] is None))):
@@ -296,6 +301,15 @@ def apply_account(result, snapshot, account, *, now=None):
         if not source_current or not conversion_current(snapshot, currency, base, now, reference_since=fx_reference_since):
             move = None
         value, basis = move if move else (None, None)
+        if value is None and row.get("daily_pnl_base") is not None:
+            # Reconstruction failed (missing baseline/fee/FX), but the
+            # regular-session daily P&L for the remaining units was
+            # already computed. Keep it instead of wiping the card to
+            # "--", and say the traded portion is not included yet.
+            note = row.get("daily_pnl_note")
+            row["daily_pnl_note"] = (f"{note} · 当日交易部分待确认" if note
+                                     else "当日交易部分待确认")
+            continue
         row["daily_pnl"] = value
         row["daily_pnl_base"] = convert(value, currency)
         row["daily_pnl_cny"] = value * rates[currency] if value is not None and rates.get(currency) else None

@@ -174,6 +174,36 @@ class USSessionTests(unittest.TestCase):
         self.assertEqual(row["daily_pnl_basis"], "close")
         self.assertEqual(row["daily_pnl_note"], "12/23 收盘口径")
 
+    def test_trade_day_sell_after_close_keeps_daily_pnl(self):
+        # MP sold 67 of 95 shares during the 12/23 session; overnight the
+        # extended quote is stale, but the verified regular close must
+        # still reconstruct the trade-day P&L instead of wiping it to --.
+        result, latest = self.overnight_payload()
+        now = moment("2026-12-23T22:20:00-05:00")
+        quote = us_quote_fields(result, now=now, latest=latest)
+        self.assertEqual(quote["status"], "stale")
+        positions = [{"market": "US", "symbol": "MP", "name": "MP Materials",
+                      "currency": "USD", "quantity": 28, "average_cost": 88.42}]
+        snapshot = {"status": "partial", "quotes": [{"symbol": "MP", **quote}],
+                    "fx_rates": {"USD": 6.68},
+                    "fx_details": {"USD_CNY": {"price": 6.68, "status": "live",
+                                               "quote_time": "2026-12-24T03:19:00+00:00"}}}
+        trade = {"id": "t1", "market": "US", "symbol": "MP", "action": "sell",
+                 "quantity": 67, "execution_price": 42.60,
+                 "gross_amount": 67 * 42.60, "cost_amount": 67 * 88.42,
+                 "fee": 0, "currency": "USD", "trade_date": "2026-12-23",
+                 "origin": "adjust", "fee_complete": True}
+        analysis = build_portfolio_analysis(
+            positions, snapshot, [], [], now=now,
+            account={"base_currency": "CNY", "positions": positions, "trades": [trade]})
+        row = analysis["positions"][0]
+        expected_usd = 28 * 38.09 + 67 * 42.60 - 95 * 39.50
+        self.assertAlmostEqual(row["daily_pnl"], expected_usd)
+        self.assertAlmostEqual(row["daily_pnl_base"], expected_usd * 6.68)
+        self.assertEqual(row["daily_pnl_note"], "12/23 收盘口径")
+        # Cost is stored state; daily-P&L reconstruction must not touch it.
+        self.assertEqual(row["average_cost"], 88.42)
+
     def test_daily_pnl_missing_previous_close_explains_itself(self):
         result, latest = self.overnight_payload()
         now = moment("2026-12-23T22:20:00-05:00")
