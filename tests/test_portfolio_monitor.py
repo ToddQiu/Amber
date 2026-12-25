@@ -228,13 +228,13 @@ class PortfolioAnalysisTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            monitor = PortfolioMonitor(str(path))
+            monitor = PortfolioMonitor(str(path), now=lambda: datetime(2026, 9, 5, 12, tzinfo=timezone.utc))
             quote = {
                 "symbol": "110022",
                 "price": 2.962,
                 "previous_close": 2.922,
                 "change_pct": 1.3689,
-                "quote_time": "2026-09-04T23:00:00+08:00",
+                "quote_time": None,
                 "nav_date": "2026-09-04",
                 "price_kind": "confirmed_nav",
                 "price_label": "已确认净值",
@@ -252,6 +252,8 @@ class PortfolioAnalysisTests(unittest.TestCase):
         fund_quote.assert_called_once_with("110022", 10)
         yahoo_quote.assert_not_called()
         self.assertEqual(snapshot["status"], "live")
+        self.assertEqual(snapshot["quotes"][0]["status"], "nav")
+        self.assertIsNone(snapshot["quotes"][0]["quote_time"])
         self.assertEqual(snapshot["quotes"][0]["price_kind"], "confirmed_nav")
         self.assertEqual(snapshot["quotes"][0]["source"], "天天基金")
 

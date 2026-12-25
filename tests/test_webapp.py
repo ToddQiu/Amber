@@ -214,7 +214,8 @@ class ConfigStoreTests(unittest.TestCase):
                 }
             )
             self.assertEqual(sold["quantity"], 15)
-            self.assertEqual(sold["average_cost"], 110)
+            # 净投入: 20*110 - 5*130 = 1550, remaining unit cost 1550/15
+            self.assertAlmostEqual(sold["average_cost"], round(1550 / 15, 6))
             self.assertEqual(sold["last_action"], "sell")
 
             with self.assertRaisesRegex(ValueError, "不能超过"):

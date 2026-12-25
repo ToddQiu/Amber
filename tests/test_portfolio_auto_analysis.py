@@ -3,6 +3,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from threading import Event
 
+import pytest
+
 from quant_news_monitor.portfolio_research import PortfolioResearch
 from quant_news_monitor.research_ledger import ResearchLedger
 from quant_news_monitor.webapp import AppState
@@ -247,13 +249,18 @@ def test_manual_fund_import_updates_current_book_snapshot_without_price_collecti
             patch.object(research, 'refresh_performance') as refresh:
         save_holdings(app.research_ledger, {'515000': fresh, 'SPY': fresh})
         packet = research.snapshot()
-        assert packet['funds'][target] == fresh
+        imported = packet['funds'][target]
+        assert imported['as_of'] == fresh['as_of']
+        assert imported['holdings'][0]['key'] == 'CN:600519.SS'
+        assert imported['holdings'][0]['weight'] == 25
         assert 'SPY' not in packet['funds'], 'unrelated imported funds are not attached to this book'
         assert packet['histories'][target] == {'points': [1], 'verified_session_gaps': [], 'verified_session_gap_source': ''}
         assert other.snapshot().get('funds', {}) == before.get('funds', {})
         save_holdings(app.research_ledger, {'515000': {**fresh, 'holdings': [{'key': 'CN:600519.SS', 'weight': 30}]}})
         assert research.snapshot()['funds'][target]['holdings'][0]['weight'] == 30
-        save_holdings(app.research_ledger, {'515000': {**old, 'as_of': '2026-03-31'}})
-        assert research.snapshot()['funds'][target] == old, 'older imports cannot roll back cached newer disclosures'
+        with pytest.raises(ValueError):
+            save_holdings(app.research_ledger, {'515000': {**old, 'as_of': '2026-03-31'}})
+        rolled = research.snapshot()['funds'][target]
+        assert rolled['as_of'] == fresh['as_of'] and rolled['holdings'][0]['weight'] == 30, 'older imports cannot roll back cached newer disclosures'
         prices.assert_not_called()
         refresh.assert_not_called()

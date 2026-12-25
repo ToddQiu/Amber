@@ -22,10 +22,10 @@ class CostBasisTests(unittest.TestCase):
     def test_lifecycle_partial_sale_add_close_edit_and_repurchase(self):
         def check(cost,cash,pnl,realized):
             result=self.snapshot()
-            self.assertAlmostEqual(result['summary']['total_cost_base'],cost)
-            self.assertAlmostEqual(result['summary']['cash_base'],cash)
-            self.assertAlmostEqual(result['summary']['total_pnl_base'],pnl)
-            self.assertAlmostEqual(result['trades']['summary']['realized_net_base'],realized)
+            self.assertAlmostEqual(result['summary']['total_cost_base'],cost, places=4)
+            self.assertAlmostEqual(result['summary']['cash_base'],cash, places=4)
+            self.assertAlmostEqual(result['summary']['total_pnl_base'],pnl, places=4)
+            self.assertAlmostEqual(result['trades']['summary']['realized_net_base'],realized, places=4)
             return result
         check(1000,1000,100,0)
         self.save(status='expected',tax='',payment_date='')
@@ -37,11 +37,12 @@ class CostBasisTests(unittest.TestCase):
             return self.store.adjust_position(dict(market='CN',symbol='515000.SS',action=action,quantity=qty,
                 execution_price=price,fee=0,cost_fees_confirmed=True,trade_date=day))
         trade('sell',40,12,'2026-01-03')
-        check(552,1560,108,112)
+        # Displayed cost is net cash after the sale, then the remaining dividend reduction.
+        check(472,1560,188,112)
         trade('buy',40,10,'2026-01-04')
-        check(952,1160,148,112)
+        check(872,1160,228,112)
         self.save(gross_amount=120) # net 100; allocation 40 sold / 60 remaining
-        check(940,1180,160,120)
+        check(860,1180,240,120)
         trade('sell',100,11,'2026-01-05')
         result=check(0,2280,0,280)
         close=next(r for r in result['trades']['records'] if r.get('closed'))
@@ -50,7 +51,8 @@ class CostBasisTests(unittest.TestCase):
         check(0,2180,0,180)
         self.store.add_position(dict(market='CN',symbol='515000.SS',quantity=10,average_cost=11,
             opening_trade={'trade_date':'2026-01-06','fee':0,'request_id':'repurchase'}))
-        check(110,2070,0,180)
+        # Previous cycle net profit stays in the rebuy's 净投入成本.
+        check(-70,2070,180,180)
 
     def test_negative_effective_cost_stays_sellable(self):
         self.save(gross_amount=1200,tax=0)

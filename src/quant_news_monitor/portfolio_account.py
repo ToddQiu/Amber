@@ -382,10 +382,19 @@ def apply_account(result, snapshot, account, *, now=None):
         received = dividends["received_net_base"] if dividends["received_count"] else 0
         costs_complete = all(row["cost_value_base"] is not None for row in result["positions"])
         if principal_base is not None and costs_complete and realized is not None and received is not None:
-            remaining = [convert(value, currency) for value, currency in cost_reductions]
             allocated = trades["summary"].get("dividend_cost_allocated_base", 0)
-            if all(v is not None for v in remaining) and allocated is not None:
-                cash = principal_base - summary["total_cost_base"] - sum(remaining) + realized - allocated + received
+            accounting_costs = []
+            for stored in account.get("positions") or result["positions"]:
+                currency = stored.get("currency") or "CNY"
+                basis = amount(stored.get("cost_basis_total"))
+                if basis is None:
+                    quantity, unit = amount(stored.get("quantity")), amount(stored.get("average_cost"))
+                    basis = quantity * unit if quantity is not None and unit is not None else None
+                accounting_costs.append(convert(basis, currency))
+            if allocated is not None and all(v is not None for v in accounting_costs):
+                # Auto cash follows allocated remaining cost; displayed 成本价 may be net investment.
+                # Received dividends are added once; they are not also removed from accounting cost.
+                cash = principal_base - sum(accounting_costs) + realized - allocated + received
     cash_status = "unavailable" if cash is None else "estimated" if cash_mode == "auto" else "manual"
     total = summary["total_market_value_base"]
     unresolved = account.get("unresolved_positions") or []

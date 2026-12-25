@@ -15,6 +15,31 @@ from . import portfolio_dividends
 from . import portfolio_cash
 
 
+def _carry_key(market, symbol):
+    return f"{market}:{symbol}"
+
+
+def _net_cost_pool(position):
+    """Displayed remaining cost uses net cash in the holding, not allocated average."""
+    from decimal import Decimal
+    if position.get("net_cost_total") is not None:
+        return Decimal(str(position["net_cost_total"]))
+    return Decimal(str(position["average_cost"])) * Decimal(str(position["quantity"]))
+
+
+def _sale_net_proceeds(quantity, price, fee, extra_fee):
+    from decimal import Decimal
+    proceeds = Decimal(str(quantity)) * Decimal(str(price))
+    if fee is not None:
+        proceeds -= Decimal(str(fee))
+    return proceeds - Decimal(str(extra_fee or 0))
+
+
+def _store_net_cost(position, pool, quantity):
+    position["net_cost_total"] = str(pool)
+    position["average_cost"] = round(float(pool / quantity), 6)
+
+
 class ConfigStore:
     _locks: dict[Path, Any] = {}
     _locks_guard = threading.Lock()
@@ -383,6 +408,13 @@ class ConfigStore:
                 portfolio.setdefault("trades", []).append(trade)
             else:
                 portfolio.setdefault("position_imports", []).append(portfolio_trades.initial_position_record(position))
+            carry_map = portfolio.setdefault("net_cost_carry", {})
+            carry = Decimal(str(carry_map.pop(_carry_key(market, symbol), 0) or 0))
+            base_pool = Decimal(str(position.get("cost_basis_total") or 0)) or (
+                Decimal(str(position["average_cost"])) * Decimal(str(position["quantity"])))
+            _store_net_cost(position, base_pool + carry, Decimal(str(position["quantity"])))
+            if not carry_map:
+                portfolio.pop("net_cost_carry", None)
             positions.append(position)
             if pending is not None:
                 portfolio["pending_positions"].remove(pending)
@@ -548,6 +580,7 @@ class ConfigStore:
                 identity_source=identity.get("source"), sector=identity.get("sector"), industry=identity.get("industry"))
             # A user cost correction replaces the remaining cost pool, never frozen past trades.
             row.pop("cost_basis_total", None)
+            row.pop("net_cost_total", None)
             row["cost_fees_complete"] = False
             self.write(data)
             return dict(row)
@@ -597,6 +630,7 @@ class ConfigStore:
             cost_pool = Decimal(str(position.get("cost_basis_total", current_quantity * current_cost)))
             if not cost_pool.is_finite() or cost_pool <= 0:
                 raise ValueError("持仓成本异常，请核对记录")
+            net_pool = _net_cost_pool(position)
             fee_complete = fee is not None and (confirmed or position.get("cost_fees_complete") is True)
             closed = False
             if action == "sell":
@@ -605,6 +639,7 @@ class ConfigStore:
                 remaining = current_quantity - quantity
                 closed = remaining == 0
                 allocated_cost = cost_pool if closed else cost_pool * quantity / current_quantity
+                remaining_net = net_pool - _sale_net_proceeds(quantity, execution_price, fee, extra_fee)
                 plan = position.get("plan") or {}
                 rationale = {key: plan[key] for key in ("entry_analysis", "buy_reason") if key in plan}
                 rationale.update({key: submitted_rationale[key] for key in ("exit_analysis", "sell_reason")
@@ -616,10 +651,13 @@ class ConfigStore:
                 portfolio_dividends.allocate_sale(account, position, trade)
                 portfolio_cash.settle_sale(account, trade)
                 if closed:
+                    # Keep unrecovered net cash so a later rebuy still shows the confirmed 净投入成本.
+                    account.setdefault("net_cost_carry", {})[_carry_key(market, symbol)] = str(remaining_net)
                     positions.remove(position)
                 else:
                     position["quantity"] = float(remaining)
                     position["cost_basis_total"] = str(cost_pool - allocated_cost)
+                    _store_net_cost(position, remaining_net, remaining)
                     # Confirmation with extra fees only verifies this sold slice, not the remaining holding.
                     if extra_fee:
                         position["cost_fees_complete"] = False
@@ -628,6 +666,7 @@ class ConfigStore:
             else:
                 updated_quantity = current_quantity + quantity
                 updated_cost = cost_pool + quantity * execution_price + (fee or Decimal(0))
+                updated_net = net_pool + quantity * execution_price + (fee or Decimal(0))
                 plan = position.get("plan") or {}
                 source = source or _position_whitelist_source(data, market, symbol)
                 rationale = ({"entry_analysis": source["analysis"], "buy_reason": source["reason"]}
@@ -640,8 +679,8 @@ class ConfigStore:
                     extra_buy_fee=extra_fee, fee_complete=fee is not None, trade_date=when, note=note,
                     rationale=rationale)
                 position["quantity"] = float(updated_quantity)
-                position["average_cost"] = round(float(updated_cost / updated_quantity), 6)
                 position["cost_basis_total"] = str(updated_cost)
+                _store_net_cost(position, updated_net, updated_quantity)
                 position["cost_fees_complete"] = fee is not None and position.get("cost_fees_complete") is True
             trade.update(request)
             if source:

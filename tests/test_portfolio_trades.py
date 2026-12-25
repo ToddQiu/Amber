@@ -99,7 +99,9 @@ class PortfolioTradeTests(unittest.TestCase):
         self.adjust(action="buy", quantity=10, execution_price=120, fee=10, cost_fees_confirmed=False)
         row = self.adjust(quantity=5, execution_price=130)
         self.assertEqual(row["quantity"], 15)
-        self.assertEqual(row["average_cost"], 110.5)
+        # Accounting average stays 110.5; displayed cost is net cash 2210 - (5*130-2) = 1562.
+        self.assertAlmostEqual(row["average_cost"], round(1562 / 15, 6))
+        self.assertAlmostEqual(float(row["cost_basis_total"]), 1657.5)
         self.assertIsNone(self.adjust(quantity=15, execution_price=140, fee=3, cost_fees_confirmed=False))
         records = self.account()["trades"]
         self.assertEqual([r["net_pnl"] for r in records], [None, 95.5, 439.5])

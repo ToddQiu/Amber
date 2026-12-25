@@ -5,8 +5,8 @@
 ## 合并后待办（P0 修复 PR）
 
 - **admin-key 手动收紧**。在生产服务器上对 `admin-key.txt` 执行 `chown 10001:10001` + `chmod 600`（`/opt/stock/admin-key.txt` 或 `deploy/secrets/admin-key.txt`，以实际部署路径为准），重启 app 服务并验证管理员登录；systemd 部署属主改为服务运行用户。验收：`stat` 显示 0600 且属主正确，登录正常。
-- **部署后验证登录限速与净值标注**。部署后在测试账号上验证：连续失败达 8 次返回 429、窗口恢复、成功登录清零；基金净值显示为 `nav` 而非 `live`，过期净值标 `stale` 且不放行完整收益率。验收：记录部署后验证结果到 PROJECT_STATE。
-- **完整仓库重跑新增集成测试**。在完整仓库/CI 中跑 `tests/test_hosted.py`、`tests/test_hosted_mini.py` 新增限速集成测试及 ETF/Python 全量相关测试，并用真实 `exchange-calendars` 日历复核净值滞后判定。验收：CI 通过。
+- **部署后验证登录限速与净值标注**。生产已观察到无效账号连续失败 8 次后返回 429。仍需用测试账号验证窗口恢复、成功登录清零，以及基金净值显示为 `nav` 而非 `live`、过期净值标 `stale` 且不放行完整收益率。验收：记录部署后验证结果到 PROJECT_STATE。
+- **GitHub CI 复核**。12 月 25 日本地已通过 hosted、portfolio、webapp 与 Windows 回归测试。验收：`main` 上 Full STock deployment checks 与 Windows cloud installer release 通过。
 
 ## 待核验
 

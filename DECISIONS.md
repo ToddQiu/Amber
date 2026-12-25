@@ -11,6 +11,7 @@
 ## 持仓与估值
 
 - 待建仓标的可参与研究，实际建仓前不计入持仓市值。建仓、加仓、减仓和清仓写入对应组合的「交易记录」。存量导入单列为「期初持仓导入」，不虚构成交日期、费用或现金流。[待建仓](src/quant_news_monitor/ui/portfolio_pending.js) · [流水](src/quant_news_monitor/portfolio_trades.py)
+- 持仓卡片「成本价」按净投入：剩余成本 = 当前账面净投入 − 卖出净回款（成交额 − 卖出费用 − 分摊买费）。浮亏减仓后单位成本上升，浮盈减仓后下降。清仓后未收回的净投入记入该标的结转，再次建仓时并入新成本。已实现盈亏仍按分摊成本核算；自动估算现金继续用分摊剩余成本，不改用净投入成本。[成本写入](src/quant_news_monitor/config_store.py) · [自动现金](src/quant_news_monitor/portfolio_account.py)
 - 手动库存现金按实际减仓、清仓的成交金额减本次卖出费用入账，按成交币种保留两位小数。分摊买费仅影响盈亏。缺卖出费用时待补齐后入账，已入账的只调差额。自动估算继续按本金、剩余成本与已实现收益计算。历史补录、删除和未跟踪入账的旧交易不自动回填手动现金。[现金结算](src/quant_news_monitor/portfolio_cash.py)
 - 持仓和待建仓优先显示完整手填区间。自动估值采用同源价格除以 PE‑TTM 得到隐含每股盈利，再乘同市场、同行业盈利普通股 PE‑TTM 的第 25 和 75 百分位。样本排除本股。[估值计算](src/quant_news_monitor/portfolio_valuation.py)
 - 同行不足 3 家或分位数重合时，明确标注本股倍数 ±20% 的敏感性情景。基金、逆回购和每股盈利非正的标的不套用公司 PE‑TTM。缺数、币种不符或报价过期时保留原因。[估值展示](src/quant_news_monitor/ui/portfolio_workspace.js)

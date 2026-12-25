@@ -241,10 +241,11 @@ class PortfolioRiskTests(unittest.TestCase):
     def test_confirmed_fund_nav_supports_percentage_take_profit(self):
         self.positions[0].update(market="FUND", symbol="000001", average_cost=1)
         self.positions[0]["risk_settings"] = normalize_risk_settings({"take_profit_pct": 20})
-        self.snapshot["quotes"][0].update(symbol="000001", price=1.2, quote_time=(NOW-timedelta(days=2)).isoformat())
+        self.snapshot["quotes"][0].update(symbol="000001", price=1.2, status="nav",
+                                          nav_date="2026-10-15", quote_time=None)
         _, events = self.evaluate()
         self.assertEqual([e["kind"] for e in events], ["take_profit_pct"])
-        self.assertEqual(events[0]["quote_time"], self.snapshot["quotes"][0]["quote_time"])
+        self.assertIsNone(events[0]["quote_time"])
 
     def test_no_duplicate_hysteresis_cooldown_and_rearm(self):
         state, events = self.evaluate()
@@ -305,9 +306,10 @@ class PortfolioRiskTests(unittest.TestCase):
         self.assertEqual(self.evaluate(state)[1], [])
         quote["status"] = "live"
         self.assertFalse(quote_usable(quote, NOW))
-        self.assertTrue(quote_usable(quote, NOW, fund=True))
-        quote["quote_time"] = (NOW+timedelta(hours=1)).isoformat()
-        self.assertFalse(quote_usable(quote, NOW, fund=True))
+        nav = {"price": 1.2, "status": "nav", "nav_date": "2026-10-15", "quote_time": None}
+        self.assertTrue(quote_usable(nav, NOW, fund=True, market="FUND"))
+        self.assertFalse(quote_usable({**nav, "nav_date": "2026-10-17"}, NOW, fund=True, market="FUND"))
+        self.assertFalse(quote_usable({**nav, "nav_date": None}, NOW, fund=True, market="FUND"))
 
     def test_deleted_holdings_prune_states_but_keep_bounded_history(self):
         state, _ = self.evaluate()
