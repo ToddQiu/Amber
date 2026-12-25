@@ -6,7 +6,6 @@
 
 - **admin-key 手动收紧**。在生产服务器上对 `admin-key.txt` 执行 `chown 10001:10001` + `chmod 600`（`/opt/stock/admin-key.txt` 或 `deploy/secrets/admin-key.txt`，以实际部署路径为准），重启 app 服务并验证管理员登录；systemd 部署属主改为服务运行用户。验收：`stat` 显示 0600 且属主正确，登录正常。
 - **部署后验证登录限速与净值标注**。生产已观察到无效账号连续失败 8 次后返回 429。仍需用测试账号验证窗口恢复、成功登录清零，以及基金净值显示为 `nav` 而非 `live`、过期净值标 `stale` 且不放行完整收益率。验收：记录部署后验证结果到 PROJECT_STATE。
-- **GitHub CI 复核**。12 月 25 日本地已通过 hosted、portfolio、webapp 与 Windows 回归测试。验收：`main` 上 Full STock deployment checks 与 Windows cloud installer release 通过。
 
 ## 待核验
 
