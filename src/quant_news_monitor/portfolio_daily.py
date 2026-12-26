@@ -205,6 +205,18 @@ def daily_pnl(book, histories, year, fx, *, now=None, simulate=False, statement=
             continue
         stamp = _import_day(row) if row["action"] == "initial" else row["trade_date"]
         flows[key][stamp].append(row)
+    # A reconciled closing quantity already includes all activity through
+    # the cutoff. A later exit can make old duplicate openings visible again.
+    reconciliation = brokers.get("stock_month_reconciliation", {})
+    if reconciliation and reconciliation.get("through") == brokers.get("through"):
+        for key, balance in reconciliation["closing"].items():
+            if key in carried:
+                independent = sum(
+                    row["quantity"] * (-1 if row["action"] == "sell" else 1)
+                    for stamp, rows in flows[key].items() if stamp <= brokers["through"]
+                    for row in rows
+                )
+                carried[key] = balance - independent
     for key, quantity in carried.items():
         if quantity:
             flows[key][brokers["through"]].append({"action": "initial", "quantity": quantity})
@@ -322,6 +334,7 @@ def daily_pnl(book, histories, year, fx, *, now=None, simulate=False, statement=
                      "缺价、代码存疑或日期待确认的记录暂不计入。")
         if brokers.get("intraday_estimates"):
             notes.append("部分订单价格与行情不符，仅按同日配对金额及费用估算差额，未推算隔夜市值。")
+        notes.extend(brokers.get("estimate_notes", []))
     days = []
     day = date(year, 1, 1)
     until = now.astimezone(ZoneInfo("Asia/Shanghai")).date()

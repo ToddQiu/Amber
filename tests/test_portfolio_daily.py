@@ -251,3 +251,25 @@ def test_excluded_bug_when_us_calendar_unavailable():
         result = daily_pnl(book, BUG_HISTORY, 2026, {"USD": 7}, now=NOW)
     assert [item["reason"] for item in result["excluded"]] == ["calendar_unavailable"]
     assert any("日历不可用，未计入 Global X Cybersecurity ETF" in note for note in result["notes"])
+
+
+def test_verified_cutoff_wins_after_exit_and_does_not_double_count_unique_buys():
+    book = {"base_currency": "USD", "positions": [], "trades": [
+        buy("01", 10, 99, id="old"), buy("01", 10, 99, id="other"),
+        buy("02", 2, 100, id="unique"), buy("04", 12, 101, id="exit", action="sell"),
+    ]}
+    statement = {"rows": [{"kind": "权益登记", "side": None}], "brokers": {
+        "through": "2026-12-02", "superseded": ["old", "other"],
+        "stock_month_reconciliation": {"through": "2026-12-02", "closing": {"US:AAPL": 12}},
+        "names": {}, "estimate_notes": ["价格估算"],
+        "days": {"2026-12-02": {"parts": {"US:AAPL": 20}, "basis": {"USD": 1000},
+                                "traded": True, "gaps": []}}}}
+    result = daily_pnl(book, HISTORY, 2026, {}, now=NOW, statement=statement)
+    assert not result["excluded"] and "价格估算" in result["notes"]
+    days = {d["date"][-2:]: d for d in result["days"]}
+    assert days["02"]["amount"] == 23
+    assert days["03"]["amount"] == -60
+    assert days["04"]["amount"] == 47
+    assert "07" not in days
+    statement["brokers"]["stock_month_reconciliation"]["through"] = "2026-11-30"
+    assert daily_pnl(book, HISTORY, 2026, {}, now=NOW, statement=statement)["excluded"]
