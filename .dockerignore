@@ -7,6 +7,8 @@
 !src/quant_news_monitor/*.py
 !src/quant_news_monitor/company_landscape.json
 !src/quant_news_monitor/assistant_knowledge.json
+!src/quant_news_monitor/security_directory.json
+!src/quant_news_monitor/security_products.json
 !src/quant_news_monitor/ui/
 !src/quant_news_monitor/ui/*.html
 !src/quant_news_monitor/ui/*.js
@@ -21,3 +23,4 @@
 !scripts/prepare_hosted_translation.py
 !deploy/
 !deploy/Dockerfile
+!deploy/manage.py

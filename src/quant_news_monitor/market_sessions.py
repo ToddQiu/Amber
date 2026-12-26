@@ -33,17 +33,19 @@ class Session:
 
 
 class SessionCalendar:
-    """Lazily build a bounded year; never substitute weekday assumptions."""
+    """Share read-only exchange schedules by year across all workspaces."""
 
-    def __init__(self):
-        self._cache = {}
-        self._lock = threading.RLock()
+    _cache = {}
+    _lock = threading.RLock()
 
     def _calendar(self, market, year):
         if market not in MARKETS:
             raise ValueError("市场必须是 CN、HK、US 或 KR")
+        key = (market, year)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
         with self._lock:
-            key = (market, year)
             if key not in self._cache:
                 try:
                     import exchange_calendars
@@ -86,3 +88,16 @@ class SessionCalendar:
         if current is not None and current.close <= now:
             return current
         return self.previous(market, day)
+
+
+def warm_market_calendars(now: datetime | None = None) -> None:
+    """Prepare the four public sentiment benchmarks once per hosted startup."""
+    now = now or datetime.now(timezone.utc)
+    calendar = SessionCalendar()
+    for market in ("US", "CN", "HK", "KR"):
+        year = now.astimezone(ZoneInfo(MARKETS[market]["timezone"])).year
+        try:
+            calendar._calendar(market, year)
+        except CalendarUnavailable:
+            # Leave misses uncached. Callers must still see unavailable years.
+            continue

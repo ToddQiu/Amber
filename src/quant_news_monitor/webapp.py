@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import copy
 import gzip
-import hashlib
 import json
 import math
 import os
@@ -20,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from .assistant import Assistant
+from .build_identity import runtime_build_ids
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .analyzers import select_analyzer
@@ -101,9 +101,7 @@ class AppState:
         shared = shared_services or {}
         self.config_path = Path(config_path).resolve()
         self.assistant = Assistant(self.config_path.parent) if self.assistant_enabled else None
-        modules = sorted(path for path in Path(__file__).parent.iterdir() if path.suffix in {".py", ".json"})
-        manifest = "".join(f"{path.name}:{hashlib.sha256(path.read_bytes()).hexdigest().upper()}\n" for path in modules)
-        self.build_id = hashlib.sha256(manifest.encode("utf-8")).hexdigest().upper()
+        self.build_id, self.ui_build_id = runtime_build_ids()
         self.config_store = ConfigStore(self.config_path)
         raw = self.config_store.read()
         self.research_ledger = ResearchLedger(load_config(self.config_path).storage.database.parent / "research.db")

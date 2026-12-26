@@ -377,6 +377,20 @@ class DashboardServerTests(unittest.TestCase):
         with urlopen(request, timeout=3) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
 
+    def test_cold_news_timeout_is_retryable_on_each_snapshot_endpoint(self):
+        from quant_news_monitor.read_snapshot import ReadSnapshotTimeout
+
+        paths = ("/api/dashboard?details=0", "/api/portfolio/snapshot",
+                 "/api/news/instrument?market=US&symbol=MU", "/api/news?cached=1")
+        with patch.object(self.state, "_news_inputs", side_effect=ReadSnapshotTimeout("新闻快照读取超时")):
+            for path in paths:
+                with self.subTest(path=path):
+                    with self.assertRaises(HTTPError) as failed:
+                        self.request(path)
+                    with failed.exception as response:
+                        self.assertEqual(response.code, 503)
+                        self.assertEqual(json.load(response), {"error": "新闻快照读取超时", "retry_after_seconds": 1})
+
     def test_instrument_news_matches_holding_window_instead_of_global_feed_limit(self):
         self.state.config_store.add_position({"market": "US", "symbol": "MU", "quantity": 1, "average_cost": 100})
         now = utc_now()
@@ -442,6 +456,7 @@ class DashboardServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(health["status"], "ok")
         self.assertEqual(health["build_id"], self.state.build_id)
+        self.assertEqual(health["ui_build_id"], self.state.ui_build_id)
 
         _, dashboard = self.request("/api/dashboard")
         self.assertEqual(dashboard["stats"]["watch_count"], 1)

@@ -2,10 +2,55 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from quant_news_monitor.read_snapshot import ReadSnapshot
+from quant_news_monitor.read_snapshot import ReadSnapshot, ReadSnapshotTimeout
 
 
 class ReadSnapshotTests(unittest.TestCase):
+    def test_timeout_leaves_one_loader_and_later_reads_reuse_its_result(self):
+        release = threading.Event()
+        calls = []
+
+        def load():
+            calls.append(1)
+            self.assertTrue(release.wait(3))
+            return {'news': [42]}
+
+        cache = ReadSnapshot(load, wait_timeout=0.02)
+        try:
+            for _ in range(2):
+                with self.assertRaises(ReadSnapshotTimeout):
+                    cache.get()
+        finally:
+            release.set()
+        self.assertTrue(cache._pending.wait(3))
+        self.assertEqual(cache.get()['value'], {'news': [42]})
+        self.assertEqual(len(calls), 1)
+
+    def test_timeout_after_write_never_serves_the_superseded_load(self):
+        release = threading.Event()
+        calls = []
+
+        def load():
+            calls.append(1)
+            if len(calls) == 1:
+                self.assertTrue(release.wait(3))
+                return 'before-write'
+            return 'after-write'
+
+        cache = ReadSnapshot(load, wait_timeout=0.02)
+        try:
+            with self.assertRaises(ReadSnapshotTimeout):
+                cache.get()
+            cache.invalidate()
+            with self.assertRaises(ReadSnapshotTimeout):
+                cache.get()
+        finally:
+            release.set()
+        self.assertTrue(cache._pending.wait(3))
+        cache.wait_timeout = 3
+        self.assertEqual(cache.get()['value'], 'after-write')
+        self.assertEqual(len(calls), 2)
+
     def test_cold_reads_share_one_load_and_expired_reads_keep_last_timestamp(self):
         started, release = threading.Event(), threading.Event()
         now, calls = [0], []

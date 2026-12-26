@@ -2,7 +2,7 @@ name: Full STock deployment checks
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'deploy/**', 'scripts/**', 'tests/test_deploy.py', 'tests/test_hosted*.py', 'translation_runtime/**', 'pyproject.toml', '.dockerignore', '.github/workflows/hosted-check.yml']
+    paths: ['src/**', 'deploy/**', 'scripts/**', 'desktop/**', 'miniprogram-cloud/**', 'tests/**', 'legacy/tests/test_pages_core.mjs', 'translation_runtime/**', 'pyproject.toml', '.dockerignore', '.github/workflows/hosted-check.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,8 +29,14 @@ jobs:
           .venv/bin/pip install '.[hosted]' pytest pytest-subtests pypdf
           PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -p 'test_hosted*.py' -v
           .venv/bin/python -m unittest discover -s tests -p test_deploy.py -v
-          .venv/bin/python -m unittest discover -s tests -p test_portfolio*.py -v
-          node --test legacy/tests/test_pages_core.mjs tests/test_desktop_workbench.cjs tests/test_startup_memory.cjs
+          .venv/bin/python -m pytest -q tests/test_portfolio*.py tests/test_etf*.py tests/test_us_sessions.py \
+            tests/test_dividend_cost_basis.py tests/test_fund_data.py tests/test_fund_nav_status.py \
+            tests/test_read_snapshot.py tests/test_shared_layer.py tests/test_shared_services_and_perf.py \
+            tests/test_login_rate_limit.py tests/test_build_identity.py tests/test_desktop_release_api.py \
+            tests/test_webapp.py::DashboardServerTests::test_cold_news_timeout_is_retryable_on_each_snapshot_endpoint \
+            tests/test_webapp.py::DashboardServerTests::test_health_dashboard_and_settings_endpoints
+          node --test legacy/tests/test_pages_core.mjs tests/test_desktop_workbench.cjs tests/test_startup_memory.cjs tests/test_portfolio_workspace.cjs tests/test_desktop_updater.cjs tests/test_mini_cloud.cjs
+          node --test tests/test_portfolio_daily.cjs tests/test_etf_disclosure_lookthrough.cjs tests/test_etf_notional_lookthrough.cjs
           .venv/bin/python scripts/package_hosted.py --output output/ci-launch
       - name: Real Linux image, persistence, translation and TLS proxy
         run: |

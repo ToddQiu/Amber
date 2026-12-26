@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .webapp import AppState, DashboardHandler, UI_DIR
 from .hosted_accounts import HostedAccounts, LoginRateLimiter, login_rate_key
+from .market_sessions import warm_market_calendars
 from . import hosted_mini
 from .config import member_credentials
 from .config_store import ConfigStore
@@ -881,6 +882,7 @@ def main(argv=None) -> int:
     origin = validate_origin(args.origin)
     key = read_access_key(args.key_file)
     config = initialize_workspace(args.workspace, args.template)
+    threading.Thread(target=warm_market_calendars, name="calendar-warmup", daemon=True).start()
     state = HostedState(config)
     try:
         server = HostedServer((args.host, args.port), state, origin, key, template=args.template)

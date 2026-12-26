@@ -37,7 +37,7 @@ from .monitor import NewsMonitor, RunSummary
 from .portfolio_monitor import PortfolioMonitor, build_portfolio_analysis
 from .portfolio_book import get_portfolio, portfolios, all_positions
 from .startup_cache import SnapshotStore
-from .read_snapshot import ReadSnapshot
+from .read_snapshot import ReadSnapshotTimeout
 from .us_sessions import build_extended_monitor
 from .portfolio_chart import CHART_MODES, DEFAULT_PERIODS, chart_session_status, fetch_portfolio_chart, build_technical_analysis, normalize_chart_interval, resample_intraday_chart
 from .short_term import analyze_short_term, forecast_duration_minutes
@@ -118,6 +118,12 @@ class DashboardRoutesMixin:
     def do_GET(self) -> None:
         if not self._trusted_request():
             return
+        try:
+            self._dispatch_get()
+        except ReadSnapshotTimeout as exc:
+            self._send_json({"error": str(exc), "retry_after_seconds": 1}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+
+    def _dispatch_get(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/api/daily-sentiment":
             self._send_json(self.server.daily_sentiment.snapshot(curves=True))
@@ -368,7 +374,8 @@ class DashboardRoutesMixin:
                 self._send_json({"error": str(error)}, status=HTTPStatus.BAD_REQUEST)
             return
         if parsed.path == "/api/health":
-            self._send_json({"status": "ok", "build_id": self.server.app_state.build_id})
+            self._send_json({"status": "ok", "build_id": self.server.app_state.build_id,
+                             "ui_build_id": self.server.app_state.ui_build_id})
             return
         if parsed.path == "/api/features":
             self._send_json(self.server.app_state.feature_status())

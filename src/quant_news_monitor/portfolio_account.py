@@ -25,6 +25,17 @@ def _latest_quote_session(market, day, now):
         return None
 
 
+def _fx_reference_start(now):
+    # FX references may remain at Friday's close while markets are shut over the weekend.
+    local = now.astimezone(ZoneInfo("America/New_York"))
+    if local.weekday() >= 5 or (local.weekday() == 4 and local.hour >= 17):
+        try:
+            return _CALENDAR.last_completed("US", now).close - _REFERENCE_AGE
+        except CalendarUnavailable:
+            pass
+    return now - _REFERENCE_AGE
+
+
 def amount(value):
     if isinstance(value, bool) or value is None:
         return None
@@ -66,12 +77,14 @@ def recorded_assets(account, convert):
     return rows
 
 
-def session_trades(account, now):
+def session_trades(account, now, *, sessions=None):
     """Only executions that changed this book during its latest exchange session."""
     if not account.get("trades"):
         return {}
     from .portfolio_daily import _trades
-    sessions, groups = {}, {}
+    if sessions is None:
+        sessions = {}
+    groups = {}
     for trade in _trades(account):
         market = trade["market"]
         calendar = "CN" if market == "FUND" else market
@@ -171,21 +184,24 @@ def apply_account(result, snapshot, account, *, now=None):
     daily_times = []
     daily_periods = {}
     fx_reference_count = 0
-    fx_reference_since = now - _REFERENCE_AGE
-    # FX references may remain at Friday's close while markets are shut over the weekend.
-    new_york_now = now.astimezone(ZoneInfo("America/New_York"))
-    if new_york_now.weekday() >= 5 or (new_york_now.weekday() == 4 and new_york_now.hour >= 17):
-        try:
-            fx_reference_since = _CALENDAR.last_completed("US", now).close - _REFERENCE_AGE
-        except CalendarUnavailable:
-            pass
+    fx_reference_since = None
+
+    def daily_fx_usable(currency, current):
+        nonlocal fx_reference_since
+        if current:
+            return True
+        if fx_reference_since is None:
+            fx_reference_since = _fx_reference_start(now)
+        return conversion_current(snapshot, currency, base, now, reference_since=fx_reference_since)
+
     delayed_count = prior_session_count = 0
     for row in result["positions"]:
         currency = row.get("currency") or "CNY"
         for key in ("market_value", "cost_value", "pnl", "daily_pnl"):
             row[key + "_base"] = convert(row.get(key), currency)
         quote = {"price": row.get("price"), "status": row.get("quote_status"),
-                 "quote_time": row.get("quote_time"), "error": row.get("quote_error")}
+                 "quote_time": row.get("quote_time"), "error": row.get("quote_error"),
+                 "nav_date": row.get("nav_date")}
         market = row.get("market", "")
         fx_current = conversion_current(snapshot, currency, base, now)
         row["valuation_current"] = bool(source_current
@@ -198,16 +214,18 @@ def apply_account(result, snapshot, account, *, now=None):
         row["daily_previous_value_base"] = convert((amount(row.get("quantity")) or 0) * (amount(row.get("previous_close")) or 0), currency)
         session = None
         if market == "US":
-            day = now.astimezone(ZoneInfo("America/New_York")).date()
-            session = _latest_quote_session(market, day, now)
             has_regular = bool(row.get("regular_quote_time"))
             regular_time = row["regular_quote_time"] if has_regular else row.get("quote_time")
             stamp = quote_time_utc(regular_time)
             regular_price = amount(row.get("regular_price") if has_regular else row.get("price"))
             previous = amount(row.get("regular_previous_close") if has_regular else row.get("previous_close"))
-            valid = bool(session and stamp and max(session.open, min(now, session.close) - _REFERENCE_AGE) <= stamp
+            if stamp and regular_price and regular_price > 0 and previous and previous > 0:
+                if market not in sessions:
+                    day = now.astimezone(ZoneInfo("America/New_York")).date()
+                    sessions[market] = _latest_quote_session(market, day, now)
+                session = sessions[market]
+            valid = bool(session and max(session.open, min(now, session.close) - _REFERENCE_AGE) <= stamp
                          <= min(now + timedelta(minutes=1), session.close + timedelta(minutes=5))
-                         and regular_price and regular_price > 0 and previous and previous > 0
                          and not (row.get("quote_fetch_error") or (not has_regular and row.get("quote_error")))
                          and (has_regular or row.get("quote_session") not in {"pre", "post", "overnight"}))
             daily_amount = (row["quantity"] * (regular_price - previous)) if valid else None
@@ -223,8 +241,6 @@ def apply_account(result, snapshot, account, *, now=None):
             if valid:
                 row["daily_pnl_basis"] = "close" if now >= session.close else "live"
                 row["daily_pnl_note"] = f"{session.date:%m/%d} 收盘口径" if now >= session.close else None
-            elif session is None:
-                row["daily_pnl_note"] = "交易日历不可用，今日盈亏待确认"
             elif row.get("quote_fetch_error"):
                 row["daily_pnl_note"] = "行情源异常，今日盈亏待更新"
             elif not has_regular and row.get("quote_session") in {"pre", "post", "overnight"}:
@@ -235,9 +251,10 @@ def apply_account(result, snapshot, account, *, now=None):
                 row["daily_pnl_note"] = "缺常规收盘价，今日盈亏待更新"
             elif not previous or previous <= 0:
                 row["daily_pnl_note"] = "缺昨收基准，今日盈亏待更新"
+            elif session is None:
+                row["daily_pnl_note"] = "交易日历不可用，今日盈亏待确认"
             else:
                 row["daily_pnl_note"] = "常规报价不在最近交易时段，今日盈亏待确认"
-        daily_fx = conversion_current(snapshot, currency, base, now, reference_since=fx_reference_since)
         if row["daily_pnl_base"] is None:
             if not row.get("daily_pnl_note"):
                 if row.get("quote_status") in {"error", "waiting"} or row.get("quote_fetch_error"):
@@ -249,6 +266,7 @@ def apply_account(result, snapshot, account, *, now=None):
                 else:
                     row["daily_pnl_note"] = "今日盈亏待确认"
             continue
+        daily_fx = daily_fx_usable(currency, fx_current)
         stamp = quote_time_utc(daily_quote["quote_time"])
         zone = ZoneInfo(MARKETS[market]["timezone"]) if market in MARKETS else ZoneInfo("Asia/Shanghai")
         today = now.astimezone(zone).date()
@@ -276,7 +294,9 @@ def apply_account(result, snapshot, account, *, now=None):
         delayed_count += delayed_reference
         fx_reference_count += not fx_current
         if market in MARKETS:
-            session = session or _latest_quote_session(market, today, now)
+            if market not in sessions:
+                sessions[market] = _latest_quote_session(market, today, now)
+            session = sessions[market]
             if session:
                 try:
                     previous_session = _CALENDAR.previous(market, session.date)
@@ -287,7 +307,7 @@ def apply_account(result, snapshot, account, *, now=None):
     active = {(r["market"], r["symbol"]): r for r in result["positions"]}
     quotes = {q.get("symbol"): q for q in snapshot.get("quotes", [])}
     closed = []
-    for key, (session, fills) in session_trades(account, now).items():
+    for key, (session, fills) in session_trades(account, now, sessions=sessions).items():
         market, symbol = key
         row = active.get(key)
         currency = fills[-1]["currency"]
@@ -298,7 +318,8 @@ def apply_account(result, snapshot, account, *, now=None):
             closed.append(row)
         quote = quotes.get(symbol, {})
         move = _trade_day_pnl(row, fills, session, quote, now)
-        if not source_current or not conversion_current(snapshot, currency, base, now, reference_since=fx_reference_since):
+        fx_current = conversion_current(snapshot, currency, base, now)
+        if not source_current or not daily_fx_usable(currency, fx_current):
             move = None
         value, basis = move if move else (None, None)
         if value is None and row.get("daily_pnl_base") is not None:
@@ -325,7 +346,7 @@ def apply_account(result, snapshot, account, *, now=None):
             if not stamp:
                 stamp = quote_time_utc(fills[-1].get("recorded_at"))
             prior_session_count += session.date < now.astimezone(ZoneInfo(MARKETS[session.market]["timezone"])).date()
-            fx_reference_count += not conversion_current(snapshot, currency, base, now)
+            fx_reference_count += not fx_current
             delayed_count += quote.get("status") == "delayed"
             if stamp:
                 daily_times.append(stamp)

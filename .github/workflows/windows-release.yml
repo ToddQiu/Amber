@@ -40,17 +40,24 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Regression checks
         run: |
-          python -m pytest tests/test_us_full_day_quotes.py tests/test_us_sessions.py tests/test_portfolio_auto_analysis.py tests/test_portfolio_analysis_export.py tests/test_briefing_http.py tests/test_desktop_package_build.py -q
+          python -m pytest tests/test_us_full_day_quotes.py tests/test_us_sessions.py tests/test_briefing_http.py tests/test_desktop_package_build.py -q
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p 'test_empty_watchlist.py'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m unittest discover -s tests -p 'test_portfolio*.py'
+          python -m pytest -q (Get-ChildItem tests/test_portfolio*.py, tests/test_etf*.py).FullName `
+            tests/test_dividend_cost_basis.py tests/test_fund_data.py tests/test_fund_nav_status.py `
+            tests/test_read_snapshot.py tests/test_shared_layer.py tests/test_shared_services_and_perf.py `
+            tests/test_login_rate_limit.py tests/test_build_identity.py tests/test_desktop_release_api.py `
+            tests/test_webapp.py::DashboardServerTests::test_cold_news_timeout_is_retryable_on_each_snapshot_endpoint `
+            tests/test_webapp.py::DashboardServerTests::test_health_dashboard_and_settings_endpoints
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p 'test_remaining_cash.py'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/test_desktop_workbench.cjs tests/test_startup_memory.cjs tests/test_portfolio_cash.cjs tests/test_portfolio_currency.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test tests/test_portfolio_auto_analysis.cjs
+          node --test tests/test_portfolio_auto_analysis.cjs tests/test_portfolio_workspace.cjs tests/test_desktop_updater.cjs tests/test_mini_cloud.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test tests/test_portfolio_daily.cjs tests/test_etf_disclosure_lookthrough.cjs tests/test_etf_notional_lookthrough.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build cloud desktop application
         run: |
