@@ -32,6 +32,34 @@ class Session:
     source: str
 
 
+def _exchange_schedule(exchange_calendars, market, year):
+    name = MARKETS[market]["calendar"]
+    start, end = f"{year}-01-01", f"{year}-12-31"
+    try:
+        return exchange_calendars.get_calendar(name, start=start, end=end), name
+    except ValueError:
+        if (market, year) != ("CN", 2027):
+            raise
+        from exchange_calendars.exchange_calendar_xshg import XSHGExchangeCalendar
+        if XSHGExchangeCalendar.bound_max().year >= year:
+            raise
+
+    # 4.13.x ends in 2026. Extend this instance only, using the exchange's
+    # published closures. Keep XSHG hours, breaks and weekend rules.
+    # https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml
+    import pandas as pd
+
+    class Shanghai2027(XSHGExchangeCalendar):
+        @classmethod
+        def precomputed_holidays(cls):
+            closed = ("01-01", "02-05", "02-08", "02-09", "02-10", "02-11", "02-12",
+                      "04-05", "05-03", "05-04", "05-05", "06-09", "09-15",
+                      "10-01", "10-04", "10-05", "10-06", "10-07")
+            return super().precomputed_holidays().union(pd.to_datetime(["2027-" + day for day in closed]))
+
+    return Shanghai2027(start=start, end=end), "XSHG / SSE 2026-12-23"
+
+
 class SessionCalendar:
     """Share read-only exchange schedules by year across all workspaces."""
 
@@ -49,9 +77,8 @@ class SessionCalendar:
             if key not in self._cache:
                 try:
                     import exchange_calendars
-                    value = exchange_calendars.get_calendar(
-                        MARKETS[market]["calendar"], start=f"{year}-01-01", end=f"{year}-12-31")
-                    self._cache[key] = (value, f"exchange-calendars {exchange_calendars.__version__} / {value.name}")
+                    value, source = _exchange_schedule(exchange_calendars, market, year)
+                    self._cache[key] = (value, f"exchange-calendars {exchange_calendars.__version__} / {source}")
                 except ImportError as error:
                     raise CalendarUnavailable("未安装交易日历依赖，自动早晚报暂不运行") from error
                 except (ValueError, OverflowError) as error:

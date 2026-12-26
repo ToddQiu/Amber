@@ -16,13 +16,13 @@ class PortfolioCalendarCacheTests(unittest.TestCase):
 
         with patch.object(SessionCalendar, "_cache", {}), \
                 patch("exchange_calendars.get_calendar", side_effect=schedule) as load:
-            warm_market_calendars(datetime.fromisoformat("2027-01-01T02:00:00+00:00"))
+            warm_market_calendars(datetime.fromisoformat("2026-01-01T02:00:00+00:00"))
             self.assertEqual(load.call_count, 4)
-            for market, year, name in (("US", 2026, "XNYS"), ("HK", 2027, "XHKG"), ("KR", 2027, "XKRX")):
+            for market, year, name in (("US", 2025, "XNYS"), ("HK", 2026, "XHKG"), ("KR", 2026, "XKRX")):
                 self.assertEqual(SessionCalendar()._calendar(market, year)[0].name, name)
             self.assertEqual(load.call_count, 4)
             with self.assertRaises(CalendarUnavailable):
-                SessionCalendar()._calendar("CN", 2027)
+                SessionCalendar()._calendar("CN", 2026)
             self.assertEqual(load.call_count, 5)
             SessionCalendar()._calendar("US", 2027)
             self.assertEqual(load.call_count, 6)

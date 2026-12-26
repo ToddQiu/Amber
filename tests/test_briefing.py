@@ -368,12 +368,23 @@ class ExchangeCalendarTests(unittest.TestCase):
         self.assertEqual(self.calendar.session("US", date(2026, 11, 2)).open.hour, 14)
         self.assertEqual(self.calendar.session("KR", date(2026, 11, 9)).open.hour, 0)
 
+    def test_shanghai_2027_holidays_and_first_sessions(self):
+        for before, after in (("2026-12-31", "2027-01-04"), ("2027-02-04", "2027-02-15"),
+                              ("2027-04-02", "2027-04-06"), ("2027-04-30", "2027-05-06"),
+                              ("2027-06-08", "2027-06-10"), ("2027-09-14", "2027-09-16"),
+                              ("2027-09-30", "2027-10-08")):
+            with self.subTest(after=after):
+                current = self.calendar.next("CN", date.fromisoformat(before))
+                self.assertEqual(current.date.isoformat(), after)
+                self.assertEqual(self.calendar.previous("CN", current.date).date.isoformat(), before)
+                self.assertEqual((current.open.hour, current.open.minute, current.close.hour), (1, 30, 7))
+        self.assertIsNone(self.calendar.session("CN", date(2027, 5, 8)))
+        self.assertIsNone(self.calendar.session("CN", date(2027, 10, 9)))
+
     def test_uncovered_china_year_does_not_run_on_assumed_weekday(self):
-        # This assertion records the installed 4.13.2 calendar's declared bound.
-        import exchange_calendars
-        if exchange_calendars.__version__ == "4.13.2":
-            with self.assertRaises(CalendarUnavailable):
-                self.calendar.session("CN", date(2027, 1, 4))
+        with patch("exchange_calendars.get_calendar", side_effect=ValueError("no schedule")), \
+             patch.object(SessionCalendar, "_cache", {}), self.assertRaises(CalendarUnavailable):
+            self.calendar.session("CN", date(2028, 1, 5))
 
 
 if __name__ == "__main__":

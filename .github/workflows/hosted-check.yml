@@ -33,6 +33,7 @@ jobs:
             tests/test_dividend_cost_basis.py tests/test_fund_data.py tests/test_fund_nav_status.py \
             tests/test_read_snapshot.py tests/test_shared_layer.py tests/test_shared_services_and_perf.py \
             tests/test_login_rate_limit.py tests/test_build_identity.py tests/test_desktop_release_api.py \
+            tests/test_briefing.py::ExchangeCalendarTests tests/test_peer_history_sessions.py \
             tests/test_webapp.py::DashboardServerTests::test_cold_news_timeout_is_retryable_on_each_snapshot_endpoint \
             tests/test_webapp.py::DashboardServerTests::test_health_dashboard_and_settings_endpoints
           node --test legacy/tests/test_pages_core.mjs tests/test_desktop_workbench.cjs tests/test_startup_memory.cjs tests/test_portfolio_workspace.cjs tests/test_desktop_updater.cjs tests/test_mini_cloud.cjs
