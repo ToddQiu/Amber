@@ -92,16 +92,17 @@ def load_etf(ledger, symbol, today=None):
                 fund = parse_import(raw, symbol + extension, symbol=symbol, today=today)[symbol]
                 fund.update(source_url=url, source="发行商公开持仓", provenance="发行商公开持仓文件；权重未归一化", coverage="full", partial=False)
             with _SAVE_LOCK:
-                old = latest_holdings(ledger)["payload"]["funds"].get(symbol)
+                current = latest_holdings(ledger)
+                old = current["payload"]["funds"].get(symbol)
                 # A delayed issuer response must not roll back a newer manual import.
                 if not old or fund["as_of"] >= old["as_of"]:
                     if not old or old.get("source_sha256") != fund["source_sha256"]:
                         save_holdings(ledger, {symbol: fund})
-                    result["fund"] = old if old and old.get("source_sha256") == fund["source_sha256"] else fund
+                        current = latest_holdings(ledger)
                 else:
-                    result["fund"] = old
                     result["warnings"].append("官网文件日期较旧，保留较新的本地持仓。")
-                result["input_id"] = latest_holdings(ledger).get("id")
+                result["fund"] = current["payload"]["funds"][symbol]
+                result["input_id"] = current["id"]
         except (OSError, ValueError, KeyError, TypeError) as exc:
             detail = str(exc) if symbol in ISSUER_FUNDS and isinstance(exc, ValueError) else "发行商持仓暂未取得"
             result["warnings"].append(detail + "；保留已有快照，可导入官方 Excel / CSV。")
@@ -145,20 +146,18 @@ def _load_cn_fund(ledger, symbol, result, today=None):
                 "coverage": report.get("coverage", "disclosed_top_holdings"),
                 "coverage_pct": report.get("coverage_pct", sum(row["weight"] for row in holdings))}
         with _SAVE_LOCK:
-            old = latest_holdings(ledger)["payload"]["funds"].get(symbol)
+            current = latest_holdings(ledger)
+            old = current["payload"]["funds"].get(symbol)
             fuller_same_date = (old and fund["as_of"] == old["as_of"]
                                 and fund["coverage"] == "disclosed_top_holdings"
                                 and (old.get("coverage") == "full" or len(old.get("holdings", [])) > len(holdings)))
-            if fuller_same_date:
-                result["fund"] = old
-            elif not old or fund["as_of"] >= old["as_of"]:
-                if not old or old.get("source_sha256") != digest:
-                    save_holdings(ledger, {symbol: fund})
-                result["fund"] = old if old and old.get("source_sha256") == digest else fund
-            else:
-                result["fund"] = old
+            if old and fund["as_of"] < old["as_of"]:
                 result["warnings"].append("新取披露日期较旧，保留已有较新持仓。")
-            result["input_id"] = latest_holdings(ledger).get("id")
+            elif not fuller_same_date and (not old or old.get("source_sha256") != digest):
+                save_holdings(ledger, {symbol: fund})
+                current = latest_holdings(ledger)
+            result["fund"] = current["payload"]["funds"][symbol]
+            result["input_id"] = current["id"]
     except (OSError, ValueError, KeyError, TypeError):
         result["warnings"].append("基金公开披露暂未取得；保留已有快照，稍后自动重试。")
         _stale_warning(result, today)

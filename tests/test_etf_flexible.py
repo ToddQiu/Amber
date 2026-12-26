@@ -91,11 +91,14 @@ class FlexibleEtfTests(unittest.TestCase):
                            {"symbol": "600519", "name": "A", "weight": 8.5},
                            {"symbol": "00700", "name": "B", "weight": 4.0}]}]
         with patch("quant_news_monitor.instrument_fundamentals.fund_evidence", return_value=disclosure), \
+                patch("quant_news_monitor.security_master.cached_identity", return_value={"industry": "测试行业"}), \
                 patch("quant_news_monitor.etf_sources._http.fetch") as fetch:
             first = load_etf(self.ledger, "510300.SS")
             second = load_etf(self.ledger, "510300.SS")
         fetch.assert_not_called()
         self.assertEqual(first["fund"], second["fund"])
+        self.assertEqual(first["fund"]["holdings"][0]["industry"], "测试行业")
+        self.assertEqual(first["input_id"], second["input_id"])
         self.assertEqual(first["fund"]["coverage_pct"], 12.5)
         self.assertTrue(first["fund"]["partial"])
         self.assertEqual(first["fund"]["source"], "基金披露")
