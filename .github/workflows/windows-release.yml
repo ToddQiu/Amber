@@ -64,11 +64,11 @@ jobs:
         run: |
           python scripts/build_desktop_package.py --cloud
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Verify application before compression
+      - name: Verify offline recovery before compression
         run: |
           $env:NODE_PATH = "$PWD/.qa-runtime/node_modules"
           $payload = Get-ChildItem dist -Directory | Select-Object -First 1
-          node tests/check_cloud_package.cjs $payload.FullName
+          node tests/check_cloud_package.cjs $payload.FullName --offline
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build installer
         env:
