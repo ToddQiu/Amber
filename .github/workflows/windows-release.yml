@@ -49,6 +49,9 @@ jobs:
           python -m pytest -q (Get-ChildItem tests/test_portfolio*.py, tests/test_etf*.py).FullName `
             tests/test_dividend_cost_basis.py tests/test_fund_data.py tests/test_fund_nav_status.py `
             tests/test_read_snapshot.py tests/test_shared_layer.py tests/test_shared_services_and_perf.py `
+            tests/test_config_concurrency.py tests/test_forecast_storage.py tests/test_research_ledger.py `
+            tests/test_webapp.py::DashboardServerTests::test_research_detail_export_and_future_only_settings `
+            tests/test_webapp.py::DashboardServerTests::test_research_export_respects_shared_input_origin `
             tests/test_login_rate_limit.py tests/test_build_identity.py tests/test_desktop_release_api.py `
             tests/test_briefing.py::ExchangeCalendarTests tests/test_peer_history_sessions.py `
             tests/test_webapp.py::DashboardServerTests::test_cold_news_timeout_is_retryable_on_each_snapshot_endpoint `
@@ -63,6 +66,8 @@ jobs:
           node --test tests/test_portfolio_daily.cjs tests/test_etf_disclosure_lookthrough.cjs tests/test_etf_notional_lookthrough.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/test_native_window.cjs tests/test_local_backend.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test tests/test_dashboard_performance.cjs tests/test_overlay_return.cjs tests/test_portfolio_navigation.cjs tests/test_portfolio_records_navigation.cjs tests/test_portfolio_recovery.cjs tests/test_research_refresh.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Prepare and verify offline translation resources
         run: |
@@ -126,6 +131,8 @@ jobs:
           Windows 10/11 64 位用户请下载 **$name**，双击安装。无需另外安装 Python 或 Node.js。
 
           - 桌面端在本机启动工作台，配置和持仓记录保存在本机。退出桌面端时会关闭它启动的本地服务。
+          - 回到已打开的页面时优先显示已有内容，同一组合、研究页及走势对比可在后台刷新。
+          - 本地账本增加跨进程写入保护。新增的大份预测依据采用无损压缩，原有记录保留。升级前请备份工作区，旧版无法读取新增的压缩记录。
           - 本版不连接 STock 云服务器，不会自动同步此前的云端持仓。安装包不含个人账本或密钥。
           - 行情、新闻和第三方在线服务仍需联网。
           - 安装、隐藏窗口启动、重启读取及卸载保留数据的检查均已通过。

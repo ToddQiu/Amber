@@ -4,6 +4,7 @@ __pycache__/
 .stock-assistant/
 .env
 config.json
+config.json.lock
 .credentials/
 artifacts/
 data/

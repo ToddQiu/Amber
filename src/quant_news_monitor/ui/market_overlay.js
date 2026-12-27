@@ -364,30 +364,33 @@
     loadSource();
   }
   async function run() {
-    const form=get('form'), status=get('.ov-status');
-    if (form.querySelector('fieldset').disabled) return;
-    get('.ov-result').hidden=true;
-    status.textContent='正在读取行情…';
+    const form=get('form'), fields=form.querySelector('fieldset'), status=get('.ov-status'), result=get('.ov-result');
+    if (fields.disabled) return;
+    let retain=false;
     try {
       const list=Array.from(form.querySelectorAll('.ov-slot'),box=>instrument(box.querySelector('input').value,box.querySelector('select').value));
       if (new Set(list.map(d=>d.symbol)).size!==list.length) throw Error('标的重复，请换一个代码');
-      form.querySelector('fieldset').disabled=true;
+      retain=!result.hidden && data.length===list.length &&
+        list.every((item,i)=>item.symbol===data[i].symbol && item.market===data[i].market);
+      result.hidden=!retain;
+      const message=retain?'正在后台更新行情，当前显示上次结果…':'正在读取行情…';
+      status.textContent=message;
+      fields.disabled=true;
       const next=await loadCharts(list,async item=>{
         try {
           const chart=await api('/api/portfolio/chart?'+new URLSearchParams({...item,mode:'daily',period:'1y'}));
           if (!chart.candles?.length) throw Error('没有可用日线');
           return {...item,candles:chart.candles,source:chart.source,currency:chart.currency,retained:chart.retained_from_cache};
         } catch(e) {throw Error(item.symbol+' · '+e.message);}
-      },done=>{status.textContent=`正在读取行情… ${done} / ${list.length}`;});
-      data=next;
-      focus=null;
-      page=0;
+      },done=>{status.textContent=`${message} ${done} / ${list.length}`;});
+      if (!retain) {focus=null;page=0;fold(true);}
+      draw(next,retain);
       loadedAt=Date.now();
-      fold(true);
       status.textContent='';
-      draw();
-    } catch(e) {fold(false);status.textContent=e.message;}
-    finally {form.querySelector('fieldset').disabled=false;}
+    } catch(e) {
+      if (!retain) {result.hidden=true;fold(false);}
+      status.textContent=retain?'更新失败，保留上次结果 · '+e.message:e.message;
+    } finally {fields.disabled=false;}
   }
   function table() {
     const tolerance=Number(get('#ov-tolerance').value);
@@ -418,25 +421,31 @@
     });
   }
 
-  function draw() {
+  function draw(next=data,retain=false) {
     const n=period();
-    rows=compare(data,weekly,n,months);
+    const nextRows=compare(next,weekly,n,months);
+    if (retain && rows.length>=2 && nextRows.length<2) throw Error('共同样本不足');
+    const selectedDate=retain && cursor<rows.length-1 ? rows[cursor].date : null;
+    const selectedSignal=retain && rows.length>=2 && signals[active] ? titleOf(signals[active]) : null;
+    data=next;
+    rows=nextRows;
     get('.ov-result').hidden=false;
     get('.ov-graph').hidden=rows.length<2;
     get('#ov-ma').hidden=mode!=='ma';
     get('.ov-hint').textContent=rows.length<2 ? '共同样本不足，请缩短均线周期、改用日线或更换标的。' : '';
     if (rows.length<2) return;
-    cursor=rows.length-1;
+    cursor=selectedDate ? rows.findIndex(row=>row.date===selectedDate) : -1;
+    if (cursor<0) cursor=rows.length-1;
     const type=mode==='ma'?n+unit()+'均线':mode==='k'?unit()+' K':'收盘价';
     get('.ov-period').textContent=type+'　'+rows[0].date+' 至 '+rows.at(-1).date+' · '+rows.length+' 个共同'+(weekly?'周（周一标记）':'交易日');
     get('.ov-sources').textContent=data.map(d=>d.symbol+' · '+(d.source||'行情接口')+' · '+d.candles.at(-1).date+(d.retained?'（缓存）':'')).join('　');
     get('.ov-legend').innerHTML=data.map((d,i)=>`<button type="button" data-series="${i}" title="聚焦此标的，再次点击恢复全部"><strong>${dot(i)}${d.symbol}</strong><b></b><small></small></button>`).join('');
     get('svg').style.minWidth=mode==='k'?(70+rows.length*data.length*3)+'px':'0';
     table();
-    refreshSignals();
+    refreshSignals(selectedSignal);
     plot();
     const pane=get('.ov-scroll');
-    pane.scrollLeft=pane.scrollWidth;
+    if (!retain) pane.scrollLeft=pane.scrollWidth;
   }
   let xAt,yAt,lane;
   let signals=[], active=0;
@@ -446,7 +455,7 @@
     const text=e.ref===null?(e.sign>0?'转涨':'转跌'):(e.sign>0?'超越 ':'落后于 ')+data[e.ref].symbol;
     return date+'　'+data[e.i].symbol+' '+arrow+' '+text;
   }
-  function refreshSignals() {
+  function refreshSignals(selected=null) {
     const type=get('#ov-signal').value;
     signals=type==='off'?[]:reversals(rows,focus,type==='cross');
     const picker=get('#ov-event');
@@ -455,8 +464,8 @@
     get('.ov-analysis').hidden=!signals.length;
     const rule=type==='cross'?'相对 '+data[focus??0].symbol+' 换位，点击图例可换基准':'趋势确立后连续两期反向，▲ 转涨　▼ 转跌';
     get('.ov-rule').textContent=type==='off'?'':rule+' · '+signals.length+' 处';
-    active=0;
-    if (signals.length) analyze(0,false);
+    active=selected ? Math.max(0,signals.findIndex(e=>titleOf(e)===selected)) : 0;
+    if (signals.length) analyze(active,false);
   }
   async function analyze(index,jump) {
     const e=signals[index];
@@ -672,7 +681,7 @@
     get('#ov-next').onclick=()=>{page++;table();};
     get('#ov-add').onclick=()=>{const input=slot();edit();input.focus();};
     get('#ov-edit').onclick=()=>fold(!get('.ov-slots').hidden);
-    get('#ov-ma').onchange=draw;
+    get('#ov-ma').onchange=()=>draw();
     get('#ov-tolerance').onchange=table;
     get('.ov-controls').onclick=e=>{
       const button=e.target.closest('button');

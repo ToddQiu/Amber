@@ -104,6 +104,20 @@
   }
   async function open(identifier) {
     if (!canSwitch(identifier)) return;
+    const generation = apiReadGeneration;
+    // Only the current book has mounted panels. A startup preview is never editable.
+    if (state.currentView === 'portfolio' && !sharedBookId && !document.documentElement.dataset.bookPermission
+        && identifier === portfolioContext.id && state.dashboard?.portfolio?.id === identifier
+        && !state.dashboard._startup_cache && state.dashboardGeneration === generation
+        && books.some(book => book.id === identifier && !book.role)) {
+      status.textContent = '';
+      show(true);
+      window.PortfolioWorkspace?.syncAnalysis();
+      refreshDashboard({silent:true}).catch(error => {
+        if (generation === apiReadGeneration && portfolioContext.detail) status.textContent = error.message;
+      });
+      return;
+    }
     loading = true; portfolioContext.switching = true; status.textContent = '正在读取组合…';
     if (portfolioContext.id !== identifier) select(identifier);
     window.Investment.selectSection('holdings');
@@ -145,7 +159,7 @@
       try {
         await api('/api/portfolios/' + book.id, {method:'DELETE', body:{confirmed:true}});
         await refreshList();
-        if (portfolioContext.id === book.id) select(books[0].id);
+        if (portfolioContext.id === book.id && books.length) select(books[0].id);
         refreshDashboard({silent:true}); status.textContent = '空组合已删除';
       } catch (e) { status.textContent = e.message; }
     }));
@@ -156,6 +170,9 @@
     const visible = [...(data.shared_portfolios || []), ...books];
     const ids = new Set(visible.map(portfolioBookKey));
     for (const [id, row] of cards) if (!ids.has(id)) { row.remove(); cards.delete(id); }
+    if (!sharedBookId && data.portfolios && !books.some(book => book.id === portfolioContext.id)) {
+      portfolioContext.detail = false;
+    }
     visible.forEach(book => {
       const key = portfolioBookKey(book);
       let row = cards.get(key); if (!row) { row = card(book); cards.set(key, row); }
@@ -199,13 +216,14 @@
     select(next.id); render(data); show(false); status.textContent = '原组合已不存在，已返回组合列表';
     return refreshDashboard({silent:true});
   }};
-  // Navigation always enters the list, independent of the research account selection.
+  // Hide the old detail before setView checks whether to resume its analysis.
   document.addEventListener('click', event => {
     if (event.target.closest('[data-view-target="portfolio"]')) {
       if (sharedBookId) { leaveShared('portfolio'); return; }
-      show(false); refreshList();
+      // setView refreshes the snapshot, including both local and shared directories.
+      show(false);
     }
-  });
+  }, {capture:true});
   if (state.dashboard) render(state.dashboard); else show(portfolioContext.detail);
-  if (!sharedBookId) refreshList();
+  if (!sharedBookId && (!state.dashboard?.portfolios || state.dashboard._startup_cache)) refreshList();
 })();

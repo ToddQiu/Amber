@@ -1,10 +1,13 @@
 import json
 import sqlite3
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from quant_news_monitor import market_sessions, webapp
 from quant_news_monitor.hosted import HostedServer
 from quant_news_monitor.webapp import AppState
 
@@ -24,6 +27,26 @@ def make_hosted_config(path: Path) -> Path:
     }
     path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
+
+
+class LocalStartupTests(unittest.TestCase):
+    def test_local_entrypoints_schedule_one_daemon_before_starting_monitors(self):
+        with patch.object(sys, "path", sys.path.copy()):
+            from desktop import server_entry
+
+        for entry in (webapp, server_entry):
+            with (
+                self.subTest(entry=entry.__name__),
+                patch.object(sys, "argv", ["stock", "--config", "unused.json"]),
+                patch.object(entry, "sys"),
+                patch.object(market_sessions, "threading") as threads,
+                patch.object(entry, "AppState", side_effect=RuntimeError("stop before monitors")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "stop before monitors"):
+                    entry.main()
+                threads.Thread.assert_called_once_with(
+                    target=market_sessions.warm_market_calendars, name="calendar-warmup", daemon=True)
+                threads.Thread.return_value.start.assert_called_once_with()
 
 
 class SharedServicesAndPerfTests(unittest.TestCase):

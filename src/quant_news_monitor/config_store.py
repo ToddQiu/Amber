@@ -3,11 +3,14 @@ from __future__ import annotations
 import json
 import math
 import os
+import sqlite3
 import threading
 import time
 import uuid
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from .portfolio_book import get_portfolio, portfolios, validate_name
@@ -40,14 +43,49 @@ def _store_net_cost(position, pool, quantity):
     position["average_cost"] = round(float(pool / quantity), 6)
 
 
+class _ConfigLock:
+    """One reentrant writer per resolved configuration path."""
+
+    def __init__(self, path: Path):
+        self.path = path.with_name(path.name + ".lock")
+        self.local = threading.RLock()
+        self.writing = False
+
+    @contextmanager
+    def writer(self):
+        with self.local:
+            if self.writing:
+                # A delegated book and its owner can enter the same transaction.
+                yield
+                return
+            # The JSON file is replaced during a save. Use a stable, empty SQLite
+            # file for the OS writer lock, released on close or process exit.
+            with ExitStack() as stack:
+                try:
+                    db = sqlite3.connect(self.path, timeout=15)
+                    stack.callback(db.close)
+                    db.execute("BEGIN IMMEDIATE")
+                except sqlite3.Error as exc:
+                    raise OSError("无法锁定配置文件，请检查目录写入权限或稍后重试") from exc
+                self.writing = True
+                try:
+                    yield
+                finally:
+                    self.writing = False
+
+
 class ConfigStore:
-    _locks: dict[Path, Any] = {}
+    _locks: dict[Path, _ConfigLock] = {}
     _locks_guard = threading.Lock()
 
     def __init__(self, path: str | Path):
         self.path = Path(path).resolve()
         with self._locks_guard:
-            self._lock = self._locks.setdefault(self.path, threading.RLock())
+            self._guard = self._locks.setdefault(self.path, _ConfigLock(self.path))
+
+    @property
+    def _lock(self):
+        return self._guard.writer()
 
     def set_value(self, key: str, value: Any) -> None:
         with self._lock:
@@ -56,25 +94,30 @@ class ConfigStore:
             self.write(data)
 
     def read(self) -> dict[str, Any]:
-        with self._lock:
+        with self._guard.local:
             with self.path.open("r", encoding="utf-8") as handle:
                 return json.load(handle)
 
     def write(self, data: dict[str, Any]) -> None:
         with self._lock:
-            temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-            with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-                json.dump(data, handle, ensure_ascii=False, indent=2)
-                handle.write("\n")
-            for attempt in range(5):
-                try:
-                    os.replace(temporary, self.path)
-                    break
-                except PermissionError as error:
-                    # Windows readers/indexers can briefly hold the destination after closing it.
-                    if getattr(error, "winerror", None) not in {5, 32, 33} or attempt == 4:
-                        raise
-                    time.sleep(0.05 * 2 ** attempt)
+            temporary = NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", delete=False,
+                                          dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
+            try:
+                with temporary as handle:
+                    json.dump(data, handle, ensure_ascii=False, indent=2)
+                    handle.write("\n")
+                for attempt in range(5):
+                    try:
+                        os.replace(temporary.name, self.path)
+                        return
+                    except PermissionError as error:
+                        # Windows readers/indexers can briefly hold the destination after closing it.
+                        if getattr(error, "winerror", None) not in {5, 32, 33} or attempt == 4:
+                            raise
+                        time.sleep(0.05 * 2 ** attempt)
+            except BaseException:
+                Path(temporary.name).unlink(missing_ok=True)
+                raise
 
     def add_watch_item(self, item: dict[str, Any], *, replace: tuple[str, str] | None = None) -> dict[str, Any]:
         market = str(item.get("market", "")).strip().upper()

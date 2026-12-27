@@ -32,12 +32,16 @@ jobs:
           .venv/bin/python -m pytest -q tests/test_portfolio*.py tests/test_etf*.py tests/test_us_sessions.py \
             tests/test_dividend_cost_basis.py tests/test_fund_data.py tests/test_fund_nav_status.py \
             tests/test_read_snapshot.py tests/test_shared_layer.py tests/test_shared_services_and_perf.py \
+            tests/test_config_concurrency.py tests/test_forecast_storage.py tests/test_research_ledger.py \
+            tests/test_webapp.py::DashboardServerTests::test_research_detail_export_and_future_only_settings \
+            tests/test_webapp.py::DashboardServerTests::test_research_export_respects_shared_input_origin \
             tests/test_login_rate_limit.py tests/test_build_identity.py tests/test_desktop_release_api.py \
             tests/test_briefing.py::ExchangeCalendarTests tests/test_peer_history_sessions.py \
             tests/test_webapp.py::DashboardServerTests::test_cold_news_timeout_is_retryable_on_each_snapshot_endpoint \
             tests/test_webapp.py::DashboardServerTests::test_health_dashboard_and_settings_endpoints
           node --test legacy/tests/test_pages_core.mjs tests/test_desktop_workbench.cjs tests/test_startup_memory.cjs tests/test_portfolio_workspace.cjs tests/test_desktop_updater.cjs tests/test_mini_cloud.cjs
           node --test tests/test_portfolio_daily.cjs tests/test_etf_disclosure_lookthrough.cjs tests/test_etf_notional_lookthrough.cjs
+          node --test tests/test_dashboard_performance.cjs tests/test_overlay_return.cjs tests/test_portfolio_navigation.cjs tests/test_portfolio_records_navigation.cjs tests/test_portfolio_recovery.cjs tests/test_research_refresh.cjs
           .venv/bin/python scripts/package_hosted.py --output output/ci-launch
       - name: Real Linux image, persistence, translation and TLS proxy
         run: |

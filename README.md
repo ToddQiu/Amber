@@ -4,9 +4,11 @@
 
 [项目现状](PROJECT_STATE.md) · [业务约定](DECISIONS.md) · [更新记录](CHANGELOG.md) · [待办](TODO.md) · [协作与发布](AGENTS.md)
 
-## Windows 本地版 1.3.0
+## Windows 本地版 1.3.1
 
-- Windows 10/11 x64 用户从 [GitHub 发布页](https://github.com/ToddQiu/STock/releases/latest) 选择 1.3.0 或更新的本地版。安装包内置运行环境，打开后直接进入工作台，退出时自动关闭专属本机服务。
+- Windows 10/11 x64 用户从 [GitHub 发布页](https://github.com/ToddQiu/STock/releases/latest) 下载安装包。安装包内置运行环境，打开后直接进入工作台，退出时自动关闭专属本机服务。
+- 1.3.1 回到已打开的页面时会先显示已加载的内容，随后在后台更新。首次打开、切换组合或权限变化时仍需读取相应数据。
+- 升级前请备份工作区。1.3.1 可读旧研究库，会无损压缩新增的大份预测依据。旧版无法读取这些新记录，回退时请使用升级前的备份。
 - 安装版默认将配置和数据保存在 `%APPDATA%\STock`。若该目录有 `workspace.json`，则使用其 `directory` 指定的现有工作区。备份前完全退出应用，再复制工作区的 `config.json` 和 `data`。详见[本地版说明](desktop/PORTABLE_README.txt)。
 - 本地版不登录网站、不查询网站更新，也不与网站或 MH 共享账本同步。行情、新闻及在线分析仍需联网。原网页版保留独立的[账号模型](docs/hosted-account-model.md)。
 - 源码版使用项目目录的配置和数据。准备好项目 `.venv` 和 `npm --prefix desktop ci` 后，运行 `start_desktop_app.ps1`。可用 `-CheckOnly` 检查环境。

@@ -48,6 +48,7 @@ function setup(sharedBook) {
     renderMovements = data => recordRender('movements', data);
     renderAlerts = (container, data) => recordRender(container.id, data);
     applyNewsFilters = () => recordRender('feed', state.dashboard);
+    const realApi = api;
     api = async () => { recordRender('network'); return state.dashboard; };
     showToast = () => {};
   `);
@@ -140,6 +141,87 @@ test('view switches still paint retained data when network refresh is explicitly
   assert.equal(count('books'), 1);
   assert.equal(scheduled.length, 0);
   assert.equal(count('network'), 0);
+});
+
+test('return after a long pause exposes the mounted page before comparing updated snapshots', () => {
+  const {run, render, context, count, scheduled} = setup();
+  const frames = [];
+  context.window.requestAnimationFrame = callback => frames.push(callback);
+  render(dashboard());
+  run("setView('watchlist', {refresh:false})");
+  run("setView('alerts', {refresh:false})");
+  render(dashboard({quantity: 2}));
+  run("state.fullDashboardAt = Date.now() - 600000; api = () => {recordRender('network'); return new Promise(()=>{});}");
+  run("setView('watchlist')");
+  assert.equal(count('watchlist'), 1);
+  assert.equal(count('network'), 1, 'stale data refreshed in the background');
+  frames.shift()();
+  assert.equal(count('watchlist'), 1);
+  scheduled.shift()();
+  assert.equal(count('watchlist'), 2, 'the new snapshot is used after paint');
+  run("setView('settings', {refresh:false}); setView('watchlist')");
+  frames.shift()();
+  scheduled.shift()();
+  assert.equal(count('watchlist'), 2, 'unchanged content stays mounted');
+  run("setView('settings', {refresh:false})");
+  render(dashboard({quantity: 3}));
+  run("setView('watchlist'); setView('settings', {refresh:false})");
+  frames.shift()();
+  scheduled.shift()();
+  assert.equal(count('watchlist'), 2, 'abandoned navigation cannot replace the next page');
+});
+
+test('delayed snapshots and obsolete errors cannot undo a newer response, edit or book switch', async () => {
+  const {run, context, render, count} = setup();
+  const pending = [];
+  context.delayed = () => new Promise((resolve, reject) => pending.push({resolve, reject}));
+  run("api = delayed; renderConnection = () => recordRender('connection'); window.PortfolioBooks.recoverMissing = () => recordRender('recover')");
+  render(dashboard());
+  const first = run("refreshDashboard()");
+  const second = run("state.currentView = 'portfolio'; refreshDashboard()");
+  pending[1].resolve({portfolio:dashboard({quantity: 8}).portfolio});
+  await second;
+  pending[0].resolve(dashboard({quantity: 2}));
+  await first;
+  assert.equal(run('state.dashboard.portfolio.positions[0].quantity'), 8);
+  for (const mutation of ["apiReadGeneration++", "portfolioContext.id = 'another'"]) {
+    const request = run("refreshDashboard()");
+    run(mutation);
+    pending.at(-1).reject(Object.assign(new Error('prior book'), {status:400}));
+    await request;
+  }
+  assert.equal(count('connection'), 1);
+  assert.equal(count('recover'), 0);
+});
+
+test('returning to a pending full request does not promote it above a newer portfolio snapshot', async () => {
+  const {run, context, render, count} = setup();
+  const pending = [];
+  context.AbortController = AbortController;
+  context.window.clearTimeout = () => {};
+  context.fetch = url => new Promise(resolve => pending.push({
+    url, respond:json => resolve({ok:true, json:async () => json}),
+  }));
+  run("api=realApi; renderConnection = () => recordRender('connection')");
+  render(dashboard());
+  const first = run("refreshDashboard()");
+  const second = run("state.currentView='portfolio'; refreshDashboard()");
+  const ensure = run("api('/api/portfolio/instrument-analysis', {method:'POST',body:{action:'ensure'}})");
+  pending[2].respond({items:{}});
+  await ensure;
+  pending[1].respond({portfolio:dashboard({quantity:20}).portfolio});
+  await second;
+  assert.equal(run('state.dashboard.portfolio.positions[0].quantity'), 20);
+  const third = run("state.currentView='overview'; refreshDashboard()");
+  assert.equal(pending.length, 3);
+  pending[0].respond(dashboard({quantity:2}));
+  await Promise.all([first, third]);
+  assert.equal(count('connection'), 1);
+  assert.equal(run('state.dashboard.portfolio.positions[0].quantity'), 20);
+  const next = run("refreshDashboard()");
+  pending[3].respond(dashboard({quantity:21}));
+  await next;
+  assert.equal(run('state.dashboard.portfolio.positions[0].quantity'), 21, 'future refreshes are not blocked');
 });
 
 test('portfolio identity participates in the repaint signature even when positions match', () => {

@@ -21,86 +21,101 @@ function researchFilters() {
   return new URLSearchParams({asset:researchEl("research-asset").value, horizon:researchEl("research-horizon").value, status:researchEl("research-status").value});
 }
 
+function researchQuery(tab) {
+  if (tab === "etf") return ["etf", "/api/research/inputs?kind=etf_holdings"];
+  if (tab === "landscape") return ["landscape", "/api/research/companies"];
+  if (tab === "cards") {
+    const params = new URLSearchParams({search:researchEl("strategy-search").value, stance:researchEl("strategy-stance").value, offset:researchState.cardOffset});
+    return ["cards", `/api/research/cards?${params}`];
+  }
+  if (tab === "inputs") return ["inputs", `/api/research/inputs?kind=${researchEl("research-kind").value}&offset=${researchState.inputOffset}`];
+  const params = researchFilters(); params.set("offset",researchState.offset);
+  return ["data", `/api/research?${params}`];
+}
+
 async function refreshResearch({ silent = false } = {}) {
   if (researchState.tab === "fundamentals") researchState.tab = "earnings";
-  if (researchState.tab === "backtest") {
+  const tab = researchState.tab;
+  const switched = researchState.renderedTab !== tab;
+  if (switched && researchState.renderedTab === "etf") ++researchState.etfLoad;
+  if (tab === "backtest") {
     researchState.tab = "cards";
     return setView("backtest");
   }
-  if (researchState.tab === "earnings") {
+  if (["earnings", "peers", "allocation", "valuation"].includes(tab)) {
     ++researchState.request;
-    renderResearch();
-    return refreshEarningsCenter({silent});
-  }
-  if (["peers", "allocation", "valuation"].includes(researchState.tab)) {
-    ++researchState.request;
-    renderResearch();
+    researchState.pending = null;
+    if (switched || !silent) renderResearch();
+    if (tab === "earnings") return refreshEarningsCenter({silent});
     return;
   }
+  const [field, path] = researchQuery(tab);
+  const key = `${tab}:${path}`;
+  // A slow read must be allowed to finish even if another poll or navigation fires.
+  if (silent && researchState.pending === key) return;
   const sequence = ++researchState.request;
-  renderResearch();
+  researchState.pending = key;
+  const cached = researchState[field];
+  if (switched || !cached) renderResearch();
   const button = researchEl("research-refresh"), status = researchEl("research-request-status");
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
-  const hasData = researchState.tab === "etf" ? researchState.etf : researchState.tab === "cards" ? researchState.cards : researchState.tab === "landscape" ? researchState.landscape : researchState.tab === "inputs" ? researchState.inputs : researchState.data;
-  if (!hasData) {
+  const busy = !silent || !cached;
+  if (busy || button.disabled) {
+    button.disabled = busy;
+    button.setAttribute("aria-busy", String(busy));
+  }
+  if (!cached) {
     researchEl("research-runtime").textContent = "正在读取";
     researchEl("research-notice").textContent = "";
-  }
-  status.classList.remove("error");
-  status.hidden = Boolean(hasData);
-  status.replaceChildren(el("span", "", "正在读取研究记录…"));
-  for (let index = 0; index < 3; index++) {
-    const line = el("div", "skeleton-row"); line.setAttribute("aria-hidden", "true"); status.append(line);
+    status.classList.remove("error");
+    status.hidden = false;
+    status.replaceChildren(el("span", "", "正在读取研究记录…"));
+    for (let index = 0; index < 3; index++) {
+      const line = el("div", "skeleton-row"); line.setAttribute("aria-hidden", "true"); status.append(line);
+    }
+  } else if (switched) {
+    status.hidden = true;
   }
   try {
-    if (researchState.tab === "etf") {
-      const data = await api("/api/research/inputs?kind=etf_holdings");
-      if (sequence !== researchState.request) return;
-      researchState.etf = data.items.find(item => item.identity === "IGV-XSW-WCLD-BUG") || {payload:{funds:{}}};
-      renderResearch(); await loadEtfSelection(); return;
+    let data = await api(path);
+    if (sequence !== researchState.request || tab !== researchState.tab) return;
+    if (tab === "etf") {
+      data = data.items.find(item => item.identity === "IGV-XSW-WCLD-BUG") || {payload:{funds:{}}};
+      for (const symbol of researchState.etfSymbols) {
+        const newer = researchState.etfRemote[symbol]?.fund, funds = data.payload.funds;
+        if (newer && (!funds[symbol] || newer.as_of >= funds[symbol].as_of)) funds[symbol] = newer;
+      }
     }
-    if (researchState.tab === "landscape") {
-      const data = await api("/api/research/companies");
-      if (sequence !== researchState.request) return;
-      researchState.landscape = data; renderResearch(); return;
+    if (!silent || !cached || (!switched && researchState.lastPath !== path) || JSON.stringify(cached) !== JSON.stringify(data)) {
+      researchState[field] = data;
+      renderResearch();
     }
-    if (researchState.tab === "cards") {
-      const params = new URLSearchParams({search:researchEl("strategy-search").value, stance:researchEl("strategy-stance").value, offset:researchState.cardOffset});
-      const cards = await api(`/api/research/cards?${params}`);
-      if (sequence !== researchState.request) return;
-      researchState.cards = cards; renderResearch(); return;
-    }
-    if (researchState.tab === "inputs") {
-      const inputs = await api(`/api/research/inputs?kind=${researchEl("research-kind").value}&offset=${researchState.inputOffset}`);
-      if (sequence !== researchState.request) return;
-      researchState.inputs = inputs; renderResearch(); return;
-    }
-    const params = researchFilters(); params.set("offset",researchState.offset);
-    const data = await api(`/api/research?${params}`);
-    if (sequence !== researchState.request) return;
-    researchState.data = data;
-    renderResearch();
+    researchState.lastPath = path;
+    if (tab === "etf") await loadEtfSelection(silent && Boolean(cached));
   } catch (error) {
-    if (sequence !== researchState.request) return;
+    if (sequence !== researchState.request || tab !== researchState.tab) return;
+    researchState.lastPath = null;
     researchEl("research-notice").hidden = false;
     researchEl("research-notice").textContent = `记录服务不可用：${error.message}`;
     if (!silent) showToast(error.message,"error");
-    if (!hasData) {
+    if (!cached) {
       status.classList.add("error");
       status.replaceChildren(el("span", "", "研究记录暂时不可用"));
     }
   } finally {
     if (sequence === researchState.request) {
-      button.disabled = false;
-      button.setAttribute("aria-busy", "false");
-      status.hidden = Boolean(hasData) || !status.classList.contains("error");
+      researchState.pending = null;
+      if (busy) {
+        button.disabled = false;
+        button.setAttribute("aria-busy", "false");
+      }
+      if (!cached) status.hidden = !status.classList.contains("error");
     }
   }
 }
 
 function renderResearch() {
   if (researchState.tab === "fundamentals") researchState.tab = "earnings";
+  researchState.renderedTab = researchState.tab;
   if (typeof updateResearchSourceSites === "function") updateResearchSourceSites();
   const earningsTab = researchState.tab === "earnings";
   researchEl("research-refresh").title=earningsTab ? "刷新财报中心" : "刷新研究记录";
@@ -234,7 +249,10 @@ function researchInputTarget(item) {
 }
 
 function renderResearchRecords(records) {
-  const container = researchEl("research-records"); container.replaceChildren();
+  const container = researchEl("research-records"), signature = JSON.stringify(records);
+  if (container.recordSignature === signature) return;
+  container.recordSignature = signature;
+  container.replaceChildren();
   if (!records.length) {container.append(emptyState("暂无预测记录","新鲜行情到达后开始留存，过去的预测不会补填")); return;}
   records.forEach(record => {
     const row = el("button","research-record-row"); row.type="button";
@@ -274,7 +292,9 @@ function renderResearchInputs(data) {
 }
 
 function renderResearchStats(groups) {
-  const select = researchEl("research-cohort"), previous = select.value;
+  const select = researchEl("research-cohort"), previous = select.value, signature = JSON.stringify(groups);
+  if (select.groupSignature === signature) return;
+  select.groupSignature = signature;
   select.replaceChildren();
   groups.forEach(group => {const option=el("option","",`${researchNames[group.asset]} · ${researchNames[group.horizon]} · ${group.cohort.slice(0,6)} · ${group.evaluated} 条已核对`); option.value=[group.asset,group.horizon,group.cohort].join(":"); select.append(option);});
   if (Array.from(select.options).some(option=>option.value===previous)) select.value=previous;
@@ -785,10 +805,11 @@ async function changeEtfSelection() {
   } catch(error) {input.setAttribute("aria-invalid","true");researchEl("etf-load-status").textContent=error.message;}
 }
 
-async function loadEtfSelection() {
+async function loadEtfSelection(silent=false) {
   if(researchEl("etf-symbols").getAttribute?.("aria-invalid")==="true")return;
   const generation=++researchState.etfLoad,symbols=researchState.etfSymbols.slice();
-  const status=researchEl("etf-load-status");status.textContent="正在读取公开行情与持仓…";
+  const status=researchEl("etf-load-status");
+  if (!silent) status.textContent="正在读取公开行情与持仓…";
   const queue=symbols.slice();let completed=0;
   const worker=async()=>{while(queue.length && generation===researchState.etfLoad){
     const symbol=queue.shift();
@@ -807,8 +828,12 @@ async function loadEtfSelection() {
       if(generation!==researchState.etfLoad)return;
       researchState.etfRemote[symbol]={...researchState.etfRemote[symbol],warnings:[`加载失败，保留上次资料：${error.message}`]};
     }
-    completed++;status.textContent=`已检查 ${completed} / ${symbols.length} · 各 ETF 的资料时间与缺失项见下方`;
-    renderEtfResearch(true);
+    completed++;
+    if (!silent || completed===symbols.length) {
+      const message=`已检查 ${completed} / ${symbols.length} · 各 ETF 的资料时间与缺失项见下方`;
+      if (status.textContent!==message) status.textContent=message;
+      renderEtfResearch();
+    }
   }};
   await Promise.all([worker(),worker()]);
 }

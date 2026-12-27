@@ -37,6 +37,52 @@ function listening(port) {
   });
 }
 
+async function checkRetainedView(page) {
+  const result = await page.evaluate(async () => {
+    const original = api;
+    let release, reads = 0;
+    const gate = new Promise(resolve => { release = resolve; });
+    try {
+      setView('portfolio', {refresh:false});
+      await refreshDashboard({silent:true});
+      const book = portfolioContext.id;
+      await window.PortfolioBooks.open(book);
+      // The same-book open intentionally returns before its background read.
+      // Join that request before installing a delay for the next visit.
+      await refreshDashboard({silent:true});
+      const principal = document.getElementById('portfolio-principal-input');
+      const before = principal.value;
+      const visible = () => principal.getBoundingClientRect().height > 0;
+      if (!visible()) throw Error('Initial portfolio did not open');
+      setView('overview', {refresh:false});
+      state.fullDashboardAt = Date.now() - 600000;
+      api = async (path, ...rest) => {
+        if (path !== '/api/portfolio/snapshot') return original(path, ...rest);
+        reads++;
+        await gate;
+        const portfolio = state.dashboard.portfolio;
+        return {portfolio:{...portfolio, account:{...portfolio.account, principal:8765}}};
+      };
+      window.PortfolioBooks.show(false);
+      setView('portfolio');
+      const opening = window.PortfolioBooks.open(book);
+      const immediate = visible();
+      await new Promise(resolve => setTimeout(resolve, 180));
+      const retained = visible() && principal.value === before;
+      release();
+      await opening;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return {immediate, retained, delayedRead:reads > 0, updated:visible() && Number(principal.value.replaceAll(',', '')) === 8765};
+    } finally {
+      release();
+      api = original;
+      setView('overview', {refresh:false});
+      await refreshDashboard({silent:true});
+    }
+  });
+  assert.deepEqual(result, {immediate:true, retained:true, delayedRead:true, updated:true});
+}
+
 async function launch(first) {
   const app = await electron.launch({
     executablePath: path.join(folder, dev ? 'node_modules/electron/dist/electron.exe' : 'STock.exe'),
@@ -65,6 +111,7 @@ async function launch(first) {
     assert.ok(fs.statSync(path.join(profile, 'data/monitor.db')).isFile());
     assert.deepEqual(json(config).portfolio.positions, []);
     if (first) {
+      await checkRetainedView(page);
       assert.equal(json(config).portfolio.principal_cny, 0);
       const saved = await page.evaluate(async () => {
         const response = await fetch('/api/portfolio/principal', {method:'POST',
@@ -93,6 +140,7 @@ async function launch(first) {
   const origin = await launch(true);
   assert.equal(await launch(false), origin, 'Local profile origin changed after restart');
   console.log(JSON.stringify({profile, mode:'local', origin, checks:[
-    'hidden sandboxed workbench', 'loopback only', 'principal persisted on restart', 'owned server shutdown',
+    'hidden sandboxed workbench', 'retained portfolio during delayed refresh', 'loopback only',
+    'principal persisted on restart', 'owned server shutdown',
   ]}));
 })().catch(error => { console.error(profile, error); process.exitCode = 1; });

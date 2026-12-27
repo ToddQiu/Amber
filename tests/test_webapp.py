@@ -700,7 +700,8 @@ class DashboardServerTests(unittest.TestCase):
 
     def test_research_detail_export_and_future_only_settings(self):
         from test_research_ledger import T0, quote, signal, POLICY, ENGINE
-        identifier=self.state.research_ledger.create_forecast(signal(),quote(),{"text":"frozen"},policy=POLICY,engine=ENGINE,now=T0)
+        evidence = {"text": "frozen" * 1500}
+        identifier=self.state.research_ledger.create_forecast(signal(),quote(),evidence,policy=POLICY,engine=ENGINE,now=T0)
         _,original=self.request(f"/api/research/forecasts/{identifier}")
         _,saved=self.request("/api/research/settings",{"enabled":False,"latency_seconds":3,"costs":{"BTC":{"fee_bps":8}}})
         self.assertTrue(saved["ok"])
@@ -708,12 +709,28 @@ class DashboardServerTests(unittest.TestCase):
         self.assertEqual(after,original)
         _,export=self.request("/api/research/export?asset=BTC")
         self.assertEqual(export["records"][0]["input_sha256"],original["input_sha256"])
-        self.assertEqual(export["records"][0]["inputs"],{"text":"frozen"})
+        self.assertEqual(export["records"][0]["inputs"], evidence)
+        _, versions = self.request("/api/research/export?type=inputs&kind=forecast_inputs")
+        self.assertEqual(versions["inputs"][0]["payload"], evidence)
         for path,payload,method in (("/api/research?asset=BAD",None,None),("/api/research/settings",{"latency_seconds":0},None),
                                      (f"/api/research/forecasts/{identifier}",None,"DELETE")):
             with self.subTest(path=path),self.assertRaises(HTTPError) as error:
                 self.request(path,payload,method)
             self.assertIn(error.exception.code,(400,404));error.exception.close()
+
+    def test_research_export_respects_shared_input_origin(self):
+        from quant_news_monitor.research_ledger import ResearchLedger
+        from quant_news_monitor.shared_layer import SharedResearchReader
+
+        local = self.state.research_ledger
+        shared = ResearchLedger(local.path.with_name("shared.db"))
+        evidence = {"text": "shared" * 1500}
+        shared.observe("forecast_inputs", "public", evidence)
+        local.observe("personal", "private", {"text": "unrelated"})
+        local.shared = SharedResearchReader(shared.path)
+        _, result = self.request("/api/research/export?type=inputs&kind=forecast_inputs")
+        self.assertEqual(result["inputs"][0]["payload"], evidence)
+        self.assertEqual(result["inputs"][0]["analyses"], [])
 
     def test_external_origin_and_rebinding_host_are_rejected(self):
         for headers in ({"Origin": "https://untrusted.example"}, {"Host": "untrusted.example:"+str(self.server.server_port)}):

@@ -11,7 +11,7 @@ Unicode true
   !define UNINSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\STockDesktop"
 !endif
 !ifndef VERSION
-  !define VERSION "1.3.0"
+  !define VERSION "1.3.1"
 !endif
 
 Name "STock"

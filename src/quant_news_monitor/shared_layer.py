@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
+
+from .research_payload import input_text
 
 # input_versions kinds whose payload is public market data, identical for
 # every member: news snapshots (observe_news), ETF holdings disclosures
@@ -72,7 +75,7 @@ class SharedResearchReader:
             return {"items": [], "total": 0}
         if not self.path.is_file():
             return {"items": [], "total": 0}
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             total = db.execute(
                 "SELECT COUNT(*) FROM input_versions WHERE kind=?",
                 (kind,)).fetchone()[0]
@@ -83,17 +86,17 @@ class SharedResearchReader:
                 "FROM input_versions v WHERE v.kind=? "
                 "ORDER BY v.id DESC LIMIT ? OFFSET ?",
                 (kind, max(1, min(limit, 200)), max(0, offset))).fetchall()
-        return {"items": [{**dict(r), "payload": json.loads(r["payload"]),
+        return {"items": [{**dict(r), "payload": json.loads(input_text(r["payload"], r["sha256"])),
                            "source": "shared"} for r in rows],
                 "total": total}
 
     def latest_payloads(self, kind: str) -> list[dict]:
         if not is_shared_input_kind(kind) or not self.path.is_file():
             return []
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
-                "SELECT identity, payload FROM input_versions WHERE kind=? "
+                "SELECT identity, payload, sha256 FROM input_versions WHERE kind=? "
                 "AND id IN (SELECT MAX(id) FROM input_versions "
                 "WHERE kind=? GROUP BY identity)",
                 (kind, kind)).fetchall()
-        return [json.loads(r["payload"]) for r in rows]
+        return [json.loads(input_text(r["payload"], r["sha256"])) for r in rows]

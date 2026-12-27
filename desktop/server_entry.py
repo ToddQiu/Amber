@@ -13,6 +13,7 @@ if not getattr(sys, "frozen", False):
 # Load NumPy's native DLLs before monitors start concurrent Windows threads.
 import exchange_calendars
 
+from quant_news_monitor.market_sessions import start_calendar_warmup
 from quant_news_monitor.webapp import AppState, DashboardServer
 
 
@@ -24,6 +25,7 @@ def main():
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     sys.stderr.reconfigure(encoding="utf-8", line_buffering=True)
+    start_calendar_warmup()
     state = AppState(args.config, start_asset_monitor=not args.smoke_test)
     if args.smoke_test:
         state.auto_enabled = False

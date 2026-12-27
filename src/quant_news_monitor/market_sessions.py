@@ -118,7 +118,7 @@ class SessionCalendar:
 
 
 def warm_market_calendars(now: datetime | None = None) -> None:
-    """Prepare the four public sentiment benchmarks once per hosted startup."""
+    """Prepare the four public sentiment benchmarks for their local years."""
     now = now or datetime.now(timezone.utc)
     calendar = SessionCalendar()
     for market in ("US", "CN", "HK", "KR"):
@@ -128,3 +128,8 @@ def warm_market_calendars(now: datetime | None = None) -> None:
         except CalendarUnavailable:
             # Leave misses uncached. Callers must still see unavailable years.
             continue
+
+
+def start_calendar_warmup() -> None:
+    """Launch once per local server entry point, never per workspace or request."""
+    threading.Thread(target=warm_market_calendars, name="calendar-warmup", daemon=True).start()

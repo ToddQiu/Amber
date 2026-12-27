@@ -214,7 +214,11 @@ class DashboardRoutesMixin:
                         inputs = state.research_ledger.inputs(value("kind","all"),limit=200)
                         result = {"schema_version":1,"exported_at":_wa("iso_utc", iso_utc)(_wa("utc_now", utc_now)()),"total_matching":inputs["total"],
                                   "exported_count":len(inputs["items"]),"truncated":inputs["total"]>len(inputs["items"]),
-                                  "inputs":[state.research_ledger.input_detail(row["id"]) for row in inputs["items"]]}
+                                  # Shared row IDs belong to another database, rolling rows have no version ID.
+                                  "inputs":[{**row, "versions": [], "analyses": []}
+                                            if row.get("source") == "shared" or not row["id"]
+                                            else state.research_ledger.input_detail(row["id"])
+                                            for row in inputs["items"]]}
                         self._send_json(result,download_name="quantify-input-versions.json")
                         return
                     filters = {key:value(key,"all") for key in ("asset","horizon","status")}

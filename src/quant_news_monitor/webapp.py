@@ -32,6 +32,7 @@ from .fund_data import FUND_SOURCE_NAME, search_china_funds
 from .korea_stock_monitor import KoreaStockMonitor
 from .index_monitor import IndexMonitor
 from .market_scanner import MarketMovementScanner, MovementRunSummary
+from .market_sessions import start_calendar_warmup
 from .models import iso_utc, news_event_key, parse_datetime, utc_now
 from .monitor import NewsMonitor, RunSummary
 from .portfolio_monitor import PortfolioMonitor, build_portfolio_analysis
@@ -1352,6 +1353,7 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
+    start_calendar_warmup()
     try:
         state = AppState(args.config)
         server = DashboardServer((args.host, args.port), state)

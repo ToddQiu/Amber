@@ -398,6 +398,8 @@ async function api(path, options = {}) {
   const memoryPath = path;
   path = portfolioRequestPath(path);
   const isRead = String(options.method || "GET").toUpperCase() === "GET";
+  // Scheduling analysis only updates its own results, never the portfolio or its settings.
+  const analysisCheck = memoryPath === "/api/portfolio/instrument-analysis" && options.body?.action === "ensure";
   if (!isRead && typeof startupMemory !== "undefined" && !startupMemory.ready) throw new Error("正在确认当前配置，请等待总览同步后再修改");
   if (isRead && pendingGetRequests.has(path)) return pendingGetRequests.get(path);
   const generation = apiReadGeneration;
@@ -422,7 +424,7 @@ async function api(path, options = {}) {
         throw error;
       }
       if (isRead && generation !== apiReadGeneration) throw new Error("数据已变更，等待下一次刷新");
-      if (!isRead) {
+      if (!isRead && !analysisCheck) {
         apiReadGeneration += 1;
         pendingGetRequests.clear();
         if (typeof invalidateStartupMemory === "function") invalidateStartupMemory();
@@ -1566,7 +1568,7 @@ function renderHeaderStatus() {
   if (headerStatus.error) {
     sideDot.className += " warning";
     status = `数据未同步，保留上次数据 · ${headerStatus.error.message} · 点击重试`;
-  } else if (headerStatus.cached) {
+  } else if (headerStatus.cached || headerStatus.resuming) {
     sideDot.className += " warning";
     status = "数据未同步，等待本次同步 · 点击重试";
   } else if (errors.length) {
@@ -1753,15 +1755,16 @@ function renderDashboardView(data = state.dashboard, {force = false} = {}) {
   const combinedAlerts = () => [...(data.alerts || []), ...(data.portfolio_risk_events || data.portfolio?.risk?.events || []).map(item => ({...item, is_portfolio_risk:true}))]
     .sort((a, b) => (Date.parse(b.created_at || b.alert_created_at) || 0) - (Date.parse(a.created_at || a.alert_created_at) || 0));
   const movement = [data.movements, data.movement_stats, data.movement_scope, data.extended_monitor, data.runtime?.last_movement_run];
+  const news = ["overview", "signals", "feed"].includes(view) ? currentNews() : null;
   const inputs = {
-    overview: [data.stats, data.portfolio, data.portfolios, data.shared_portfolios, currentNews(), data.alerts, data.portfolio_risk_events, data.sentiment_by_symbol, data.watchlist, state.newsLanguage, Boolean(state.liveNews?._startup_cache)],
+    overview: [data.stats, data.portfolio, data.portfolios, data.shared_portfolios, news, data.alerts, data.portfolio_risk_events, data.sentiment_by_symbol, data.watchlist, state.newsLanguage, Boolean(state.liveNews?._startup_cache)],
     portfolio: [data.portfolio, data.portfolios, data.shared_portfolios, data.watchlist, data.settings],
     settings: [data.settings, data.runtime?.auto_enabled, data.translation, data.trump?.runtime],
     watchlist: [data.watchlist, data.stock_whitelist, data.sentiment_by_symbol, data.portfolio],
-    feed: [currentNews(), data.watchlist],
+    feed: [news, data.watchlist],
     alerts: [data.alerts, data.portfolio_risk_events, data.portfolio?.risk?.events],
     movements: movement,
-    signals: [currentNews(), data.alerts, data.portfolio_risk_events, data.portfolio, data.sentiment_by_symbol, data.watchlist, data.trump, ...movement],
+    signals: [news, data.alerts, data.portfolio_risk_events, data.portfolio, data.sentiment_by_symbol, data.watchlist, data.trump, ...movement],
     "korea-stocks": [data.korea_quotes, data.news, data.portfolio, data.sentiment_by_symbol, data.watchlist],
     social: data.trump,
     research: data.settings,
@@ -1769,7 +1772,11 @@ function renderDashboardView(data = state.dashboard, {force = false} = {}) {
   if (!(view in inputs)) return;
   // Generation time alone is not a content change; quote/source timestamps remain part of the signature.
   const signature = JSON.stringify([portfolioContext.id, data._startup_cache, inputs[view]], (key, value) => key === "generated_at" ? undefined : value);
-  if (!force && dashboardViewSignatures.get(view) === signature) return;
+  const last = dashboardViewSignatures.get(view);
+  if (!force && last?.signature === signature) {
+    last.generation = apiReadGeneration;
+    return;
+  }
   if (view === "overview") {
     const overviewAlerts = combinedAlerts().filter(item => !item.is_portfolio_risk || overviewPortfolioVisible({name:item.portfolio_name}));
     renderOverview(); renderAlerts(document.getElementById("overview-alerts"), overviewAlerts, {limit:4});
@@ -1788,13 +1795,14 @@ function renderDashboardView(data = state.dashboard, {force = false} = {}) {
   else if (view === "korea-stocks") renderKoreaStocks(data);
   else if (view === "social") renderTrump(data);
   else if (view === "research" && typeof updateResearchSourceSites === "function") updateResearchSourceSites();
-  dashboardViewSignatures.set(view, signature);
+  dashboardViewSignatures.set(view, {signature, book:portfolioContext.id, generation:apiReadGeneration});
 }
 
 function renderDashboard(data) {
   if ((data.portfolio?.id || "default") !== portfolioContext.id) return;
   if (state.dashboard === data) return;
   state.dashboard = data;
+  state.dashboardGeneration = apiReadGeneration;
   const stats = data.stats;
   document.getElementById("threshold-label").textContent = `${stats.window_hours || 72}H 加权`;
 
@@ -1806,26 +1814,43 @@ function renderDashboard(data) {
   renderDashboardView(data);
 }
 
-async function refreshDashboard({ silent = false } = {}) {
-  try {
-    const localPortfolio = state.currentView === 'portfolio' && state.dashboard && !state.dashboard._startup_cache;
-    let data;
-    if (localPortfolio) {
-      try {
-        const patch = await api('/api/portfolio/snapshot');
-        data = {...state.dashboard, ...patch};
-      } catch (error) {
-        if (error.status !== 404) throw error;
-        data = await api('/api/dashboard?details=0');
-      }
-    } else data = await api("/api/dashboard?details=0");
-    renderDashboard(data);
-    renderConnection();
-    return data;
-  } catch (error) {
-    if (error.status === 400 && window.PortfolioBooks) return window.PortfolioBooks.recoverMissing();
-    renderConnection(error);
-    if (!silent) showToast(error.message, "error");
+let dashboardRequest = 0, dashboardApplied = 0;
+const dashboardLoads = new Map();
+async function refreshDashboard({silent = false, full = false} = {}) {
+  const book = portfolioContext.id, generation = apiReadGeneration;
+  const snapshot = !full && state.currentView === "portfolio" && state.dashboard && !state.dashboard._startup_cache;
+  const path = snapshot ? "/api/portfolio/snapshot" : "/api/dashboard?details=0";
+  // Returning to a pending request must not make that older response the newest one.
+  const pending = dashboardLoads.get(path);
+  if (pending && pending.book === book && pending.generation === generation) return pending.task;
+  const entry = {book, generation, task:load()};
+  dashboardLoads.set(path, entry);
+  try { return await entry.task; } finally {
+    if (dashboardLoads.get(path) === entry) dashboardLoads.delete(path);
+  }
+
+  async function load() {
+    const request = ++dashboardRequest;
+    const obsolete = () => book !== portfolioContext.id || generation !== apiReadGeneration || request < dashboardApplied;
+    try {
+      const payload = await api(path);
+      if (obsolete()) return;
+      const data = snapshot ? {...state.dashboard, ...payload} : payload;
+      if ((data.portfolio?.id || "default") !== book) return;
+      dashboardApplied = request;
+      if (!snapshot) state.fullDashboardAt = Date.now();
+      headerStatus.resuming = false;
+      renderDashboard(data);
+      renderConnection();
+      return data;
+    } catch (error) {
+      if (obsolete()) return;
+      if (snapshot && error.status === 404) return refreshDashboard({silent, full:true});
+      headerStatus.resuming = false;
+      if (error.status === 400 && window.PortfolioBooks) return window.PortfolioBooks.recoverMissing();
+      renderConnection(error);
+      if (!silent) showToast(error.message, "error");
+    }
   }
 }
 
@@ -1875,6 +1900,7 @@ async function refreshNews() {
     if (language !== state.newsLanguage) return;
     if (state.liveNews && data.generated_at < state.liveNews.generated_at) return;
     state.liveNews = data;
+    state.newsFetchedAt = Date.now();
     const caption = document.getElementById("auto-caption");
     caption.textContent = data.runtime.auto_enabled ? `${data.runtime.scan_in_progress ? "采集中" : "等待下一轮"} · 间隔 ${data.runtime.poll_interval_seconds} 秒` : "已关闭";
     caption.title = data.runtime.source_note;
@@ -2657,22 +2683,37 @@ function setView(view, { refresh = true } = {}) {
   document.getElementById("page-title").hidden = view === "overview";
   window.PortfolioBooks?.syncHeader();
   if (typeof saveStartupPreferences === "function") saveStartupPreferences();
-  renderDashboardView(undefined, {force:true});
+  // Show the existing page before comparing large snapshots or rebuilding lists.
+  const retained = refresh && previousView !== view && typeof window.requestAnimationFrame === "function"
+    && dashboardViewSignatures.get(view);
+  if (retained && retained.book === portfolioContext.id && retained.generation === apiReadGeneration) {
+    window.requestAnimationFrame(() => window.setTimeout(() => {
+      if (state.currentView === view && retained.book === portfolioContext.id &&
+          retained.generation === apiReadGeneration) renderDashboardView();
+    }, 0));
+  } else {
+    renderDashboardView(undefined, {force: !refresh && view === "research"});
+  }
   if (view === "sentimentrader") window.SentimenTrader?.refreshDaily();
   if (view === "overlay") window.MarketOverlay?.open();
   if (!refresh) return;
-  if (previousView === 'portfolio' && view !== 'portfolio') refreshDashboard({silent:true});
+  if (view !== "portfolio" && (previousView === "portfolio" ||
+      (state.fullDashboardAt && Date.now() - state.fullDashboardAt >= 10000))) {
+    refreshDashboard({silent:true});
+  }
+  if (state.dashboard && ["overview", "signals", "feed"].includes(view) &&
+      Date.now() - (state.newsFetchedAt || 0) >= NEWS_UI_POLL_MS) refreshNews();
   if (view === "assets") refreshAssets({silent:true});
   if (["overview", "indices"].includes(view) && typeof refreshIndices === "function") refreshIndices({silent:true});
   if (view === "korea-stocks") {
-    window.setTimeout(() => refreshKoreaStocks({ silent: true }), 0);
+    window.setTimeout(() => { if (state.currentView === view) refreshKoreaStocks({ silent: true }); }, 0);
   }
   if (view === "portfolio") {
-    window.setTimeout(() => refreshDashboard({ silent: true }), 0);
+    window.setTimeout(() => { if (state.currentView === view) refreshDashboard({ silent: true }); }, 0);
   }
-  if (view === "social") refreshSocial();
+  if (view === "social") refreshSocial({silent:true});
   if (view === "settings") refreshFeatureHealth();
-  if (view === "research") refreshResearch();
+  if (view === "research") refreshResearch({silent:true});
   if (view === "backtest" && window.BacktestWorkspace?.tab === "workbench") window.refreshBacktest?.();
 }
 
@@ -3274,7 +3315,17 @@ async function init() {
     if (document.visibilityState === "visible") refreshInstrumentEarnings();
   }, 60000);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") refreshInstrumentEarnings();
+    if (document.visibilityState !== "visible") return;
+    refreshInstrumentEarnings();
+    if (Date.now() - (state.fullDashboardAt || 0) < 10000) return;
+    headerStatus.resuming = true;
+    renderHeaderStatus();
+    refreshDashboard({silent:true});
+    if (["overview", "signals", "feed"].includes(state.currentView)) refreshNews();
+    if (["overview", "assets"].includes(state.currentView)) refreshAssets({silent:true});
+    if (["overview", "indices"].includes(state.currentView)) refreshIndices({silent:true});
+    if (state.currentView === "research") refreshResearch({silent:true});
+    if (state.currentView === "social") refreshSocial({silent:true});
   });
   window.setInterval(() => {
     if (document.visibilityState === "visible" && ["overview", "signals", "feed", "movements", "alerts"].includes(state.currentView)) refreshNews();

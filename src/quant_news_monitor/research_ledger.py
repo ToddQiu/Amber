@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .models import NewsItem, canonical_news_url, iso_utc, utc_now
+from .research_payload import encode_input, input_text
 from .shared_layer import SharedResearchReader, is_shared_input_kind
 
 
@@ -160,7 +161,7 @@ class ResearchLedger:
                 expected_version: int | None = None) -> dict:
         observed = iso_utc(now or utc_now())
         encoded = canonical(payload)
-        checksum = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        stored, checksum = encode_input(kind, encoded)
         if is_rolling_cache_kind(kind):
             with self.session() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -195,15 +196,27 @@ class ResearchLedger:
                         "observed_at": observed, "published_at": published_at, "payload": encoded, "sha256": checksum}
         with self.session() as db:
             db.execute("BEGIN IMMEDIATE")
-            latest = db.execute("SELECT * FROM input_versions WHERE kind=? AND identity=? ORDER BY id DESC LIMIT 1", (kind, identity)).fetchone()
-            if expected_version is not None and (latest["version"] if latest else 0) != expected_version:
-                raise ValueError("研究已被更新，请重新打开最新版本后保存")
-            if latest and latest["sha256"] == checksum:
-                return dict(latest)
-            version = latest["version"]+1 if latest else 1
-            cursor = db.execute("INSERT INTO input_versions(kind,identity,version,observed_at,published_at,payload,sha256) VALUES(?,?,?,?,?,?,?)",
-                                (kind, identity, version, observed, published_at, encoded, checksum))
-            return dict(db.execute("SELECT * FROM input_versions WHERE id=?", (cursor.lastrowid,)).fetchone())
+            version = self._append_version(db, kind, identity, observed, published_at, stored, checksum, expected_version)
+        return {**version, "payload": encoded}
+
+    @staticmethod
+    def _append_version(db, kind, identity, observed, published_at, stored, checksum, expected_version=None):
+        """Use the caller's write transaction. Avoid fetching the previous large payload."""
+        latest = db.execute(
+            "SELECT id,kind,identity,version,observed_at,published_at,sha256 FROM input_versions "
+            "WHERE kind=? AND identity=? ORDER BY id DESC LIMIT 1", (kind, identity)
+        ).fetchone()
+        previous = latest["version"] if latest else 0
+        if expected_version is not None and previous != expected_version:
+            raise ValueError("研究已被更新，请重新打开最新版本后保存")
+        if latest and latest["sha256"] == checksum:
+            return dict(latest)
+        cursor = db.execute(
+            "INSERT INTO input_versions(kind,identity,version,observed_at,published_at,payload,sha256) "
+            "VALUES(?,?,?,?,?,?,?)", (kind, identity, previous + 1, observed, published_at, stored, checksum)
+        )
+        return {"id": cursor.lastrowid, "kind": kind, "identity": identity, "version": previous + 1,
+                "observed_at": observed, "published_at": published_at, "sha256": checksum}
 
     def observe_news(self, item: NewsItem) -> dict:
         identity, payload = news_payload(item)
@@ -231,7 +244,7 @@ class ResearchLedger:
                 return None
         except (KeyError, TypeError, ValueError):
             return None
-        version = self.observe("forecast_inputs", asset, context, now=now)
+        stored, checksum = encode_input("forecast_inputs", canonical(context))
         cohort = digest({"method": METHOD_VERSION, "engine": engine, "policy": policy})[:16]
         due = now + timedelta(seconds=HORIZONS[horizon])
         identifier = uuid.uuid4().hex
@@ -239,7 +252,7 @@ class ResearchLedger:
                    "created_at": iso_utc(now), "signal_generated_at": row["updated_at"], "due_at": iso_utc(due),
                    "up_probability": probability, "direction": 1 if probability >= .58 else -1 if probability <= .42 else 0,
                    "reference_quote": quote, "signal": row, "policy": policy, "engine": engine,
-                   "cohort": cohort, "method": METHOD_VERSION, "input_id": version["id"], "input_sha256": version["sha256"],
+                   "cohort": cohort, "method": METHOD_VERSION, "input_sha256": checksum,
                    "entry_not_before": iso_utc(now+timedelta(seconds=policy["latency_seconds"])),
                    "entry_deadline": iso_utc(now+timedelta(seconds=policy["latency_seconds"]+ENTRY_GRACE)),
                    "exit_deadline": iso_utc(due+timedelta(seconds=EXIT_GRACE))}
@@ -248,6 +261,8 @@ class ResearchLedger:
             active = db.execute("SELECT 1 FROM forecasts f LEFT JOIN forecast_outcomes o ON o.forecast_id=f.id WHERE f.asset=? AND f.horizon=? AND (o.forecast_id IS NULL OR f.due_at>?)", (asset, horizon,iso_utc(now))).fetchone()
             if active:
                 return None
+            version = self._append_version(db, "forecast_inputs", asset, iso_utc(now), None, stored, checksum)
+            payload["input_id"] = version["id"]
             db.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?)", (identifier, asset, horizon, version["id"], iso_utc(now), iso_utc(due), cohort, canonical(payload)))
         return identifier
 
@@ -319,9 +334,9 @@ class ResearchLedger:
 
     def detail(self, identifier: str) -> dict:
         with self.session() as db:
-            row = db.execute("SELECT f.payload,e.payload AS entry,o.payload AS outcome,v.payload AS inputs,v.observed_at FROM forecasts f JOIN input_versions v ON v.id=f.input_id LEFT JOIN forecast_entries e ON e.forecast_id=f.id LEFT JOIN forecast_outcomes o ON o.forecast_id=f.id WHERE f.id=?", (identifier,)).fetchone()
+            row = db.execute("SELECT f.payload,e.payload AS entry,o.payload AS outcome,v.payload AS inputs,v.observed_at,v.sha256 FROM forecasts f JOIN input_versions v ON v.id=f.input_id LEFT JOIN forecast_entries e ON e.forecast_id=f.id LEFT JOIN forecast_outcomes o ON o.forecast_id=f.id WHERE f.id=?", (identifier,)).fetchone()
         if not row: raise ValueError("记录不存在")
-        return {**self._forecast_row(row), "inputs": json.loads(row["inputs"]), "input_observed_at": row["observed_at"]}
+        return {**self._forecast_row(row), "inputs": json.loads(input_text(row["inputs"], row["sha256"])), "input_observed_at": row["observed_at"]}
 
     def inputs(self, kind: str = "all", limit: int = 50, offset: int = 0) -> dict:
         if kind != "all" and is_rolling_cache_kind(kind):
@@ -340,7 +355,7 @@ class ResearchLedger:
             rows = db.execute("SELECT v.*, (SELECT MIN(observed_at) FROM input_versions p WHERE p.kind=v.kind AND p.identity=v.identity) AS first_received_at, (SELECT COUNT(*) FROM analysis_records a WHERE a.input_id=v.id) AS analysis_count FROM input_versions v"+where+" ORDER BY v.id DESC LIMIT ? OFFSET ?", (*args,max(1,min(limit,200)),max(0,offset))).fetchall()
         if total == 0 and self.shared is not None and is_shared_input_kind(kind):
             return self.shared.inputs(kind, limit, offset)
-        return {"items": [{**dict(r), "payload": json.loads(r["payload"])} for r in rows], "total": total}
+        return {"items": [{**dict(r), "payload": json.loads(input_text(r["payload"], r["sha256"]))} for r in rows], "total": total}
 
     def latest_payloads(self, kind: str) -> list[dict]:
         """Return the latest parsed payload per identity for rolling or immutable kinds."""
@@ -352,13 +367,13 @@ class ResearchLedger:
                     seen.add(row["identity"])
                     rows.append(json.loads(row["payload"]))
             legacy = db.execute(
-                "SELECT identity, payload FROM input_versions WHERE kind=? "
+                "SELECT identity, payload, sha256 FROM input_versions WHERE kind=? "
                 "AND id IN (SELECT MAX(id) FROM input_versions WHERE kind=? GROUP BY identity)",
                 (kind, kind),
             ).fetchall()
             for row in legacy:
                 if row["identity"] not in seen:
-                    rows.append(json.loads(row["payload"]))
+                    rows.append(json.loads(input_text(row["payload"], row["sha256"])))
             if not rows and self.shared is not None and is_shared_input_kind(kind):
                 return self.shared.latest_payloads(kind)
             return rows
@@ -502,7 +517,7 @@ class ResearchLedger:
             if not row: raise ValueError("输入版本不存在")
             versions = db.execute("SELECT id,version,observed_at,sha256 FROM input_versions WHERE kind=? AND identity=? ORDER BY version", (row["kind"],row["identity"])).fetchall()
             analyses = db.execute("SELECT * FROM analysis_records WHERE input_id=? ORDER BY completed_at", (identifier,)).fetchall()
-        return {**dict(row), "payload": json.loads(row["payload"]), "versions": [dict(v) for v in versions],
+        return {**dict(row), "payload": json.loads(input_text(row["payload"], row["sha256"])), "versions": [dict(v) for v in versions],
                 "analyses": [{**dict(a), "metadata": json.loads(a["metadata"]), "output": json.loads(a["output"])} for a in analyses]}
 
     def cards(self, *, search: str = "", stance: str = "all", offset: int = 0) -> dict:
