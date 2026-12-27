@@ -6,13 +6,16 @@
 
 | 工作方向 | 入口 | 当前约定 |
 | --- | --- | --- |
-| 主线与持仓 | [服务入口](src/quant_news_monitor/hosted.py) · [持仓](src/quant_news_monitor/hosted_portfolio.py) · [界面](src/quant_news_monitor/ui/) | 网站和云端数据库为业务主源。账号、空间和组合分开校验 |
+| 主线与持仓 | [桌面服务](desktop/server_entry.py) · [网站](src/quant_news_monitor/hosted.py) · [界面](src/quant_news_monitor/ui/) | 桌面读写本机工作区。网站独立校验账号、空间和组合 |
 | 行情与数据 | [共享行情服务](src/quant_news_monitor/shared_services.py) · [资产报价](src/quant_news_monitor/asset_quotes.py) | 复用公共行情，用户账本按空间隔离 |
 | 研究与估值 | [研究缓存](src/quant_news_monitor/research_ledger.py) · [PE‑TTM](src/quant_news_monitor/portfolio_valuation.py) | 查发布日期、指标口径和证据覆盖，保留缺失原因 |
-| 运维与桌面 | [部署](deploy/README.md) · [桌面壳](desktop/main.cjs) · [安装包](scripts/build_desktop_package.py) | 桌面壳加载云端工作台，更新包校验后交互安装 |
+| 运维与桌面 | [工作区](desktop/portable-backend.cjs) · [桌面壳](desktop/main.cjs) · [安装包](scripts/build_desktop_package.py) | 本地工作台只监听 127.0.0.1，安装包独立更新，暂缓网站部署 |
 | 小程序 | [云端候选](miniprogram-cloud/README.md) · [历史分支](legacy/README.md) | 新开发从云端候选开始，旧直连版已归档 |
 
 ## 版本与核对方法
+
+- 12 月 27 日 Windows 1.3.0 改为本地版，取代此前的云端桌面发布约定。源码与独立打包版均已用临时数据验证隐藏启动、仅请求本机工作台、重启保存和退出释放端口。现有工作区仅核对目录与配置，未做交易写入、云端同步或生产发布。仅存于原网站的记录不会自动出现。本机账本应单独备份。
+- 本地安装包未签名，已通过静默安装、4,775 个清单条目校验、两次隐藏启动和卸载检查。卸载后测试配置与自建文件均保留。快捷方式环境检查、9 项 Python 和 89 项 Node 测试通过。GitHub 独立构建与发布结果见 [Actions](https://github.com/ToddQiu/STock/actions) 和 [Releases](https://github.com/ToddQiu/STock/releases)。
 
 - 12 月 27 日框架升级范围已确定为 GitHub 私有仓库和本地源码。暂缓生产发布。GitHub Actions 运行测试和 Windows 安装包构建，线上工作台与网站下载安装包保持原版。各次构建结果以对应提交的 [Actions](https://github.com/ToddQiu/STock/actions) 为准。
 
@@ -52,6 +55,6 @@
 - 12 月 14 日已发布 `9dcc5da` 的持仓工具栏共用样式。公网返回的 CSS 与提交一致，健康检查正常。16 项界面测试已通过。用线上工具栏、脚本和样式在隔离环境分别验证无桌面桥接的网页模式与隐藏的 1.2.0 桌面壳，覆盖同排、窄窗换行和五个页签切换。未在真实账号中操作持仓。
 
 - 私有仓库为 [ToddQiu/STock](https://github.com/ToddQiu/STock)，主分支为 `main`。用 Git 和远端实际提交判断是否同步。旧的按日期命名的交接稿仅供追溯。
-- 本地 [桌面版本](desktop/package.json) 与网站 [桌面发布接口](https://stockfortodd.kdns.fr/api/desktop/release) 已核对为 **1.2.0**。接口只证明在发安装包的版本。云端服务是否运行某次提交需单独核实。
+- [桌面版本](desktop/package.json) 为 **1.3.0 本地版**。网站原有的 1.2.0 属于旧云端客户端。本次未访问、更新或验证网站。
 - 12 月 1 日的部署记录包括共享行情服务、研究缓存修复及桌面 1.2.0。12 月 12 日整理版本和交接资料，未重新部署业务或替换网站安装包。
-- 共享功能和客户端分别按 [发布规则](AGENTS.md) 验证。项目内未跟踪的本地运维记录、凭据、数据库、私人导入和历史截图不进入源码同步。
+- 客户端按[当前发布约定](DECISIONS.md)独立验证。项目内未跟踪的本地运维记录、凭据、数据库、私人导入和历史截图不进入源码同步。

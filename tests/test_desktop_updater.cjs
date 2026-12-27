@@ -21,7 +21,7 @@ test('compareVersions orders numeric semvers cleanly', () => {
 });
 
 test('isDesktopInstallerUrl allows only same-origin official installer executables', () => {
-  assert.equal(isDesktopInstallerUrl('https://stockfortodd.kdns.fr/downloads/STock-Setup-1.2.0-x64.exe'), true);
+  assert.equal(isDesktopInstallerUrl('https://stock.example.com/downloads/STock-Setup-1.2.0-x64.exe','https://stock.example.com'), true);
   assert.equal(isDesktopInstallerUrl('http://127.0.0.1:8080/downloads/STock-Setup-1.2.0-x64.exe', 'http://127.0.0.1:8080/'), true);
   for (const bad of [
     'https://evil.example/downloads/STock-Setup-1.2.0-x64.exe',
@@ -30,7 +30,7 @@ test('isDesktopInstallerUrl allows only same-origin official installer executabl
     'https://stockfortodd.kdns.fr/downloads/other.exe',
     'https://stockfortodd.kdns.fr/api/desktop/release',
   ]) {
-    assert.equal(isDesktopInstallerUrl(bad), false, bad);
+    assert.equal(isDesktopInstallerUrl(bad, 'https://stockfortodd.kdns.fr'), false, bad);
   }
 });
 

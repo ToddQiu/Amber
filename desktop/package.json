@@ -1,8 +1,8 @@
 {
   "name": "stock-desktop",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
-  "description": "STock cloud desktop with the shared hosted workbench and accounts",
+  "description": "STock desktop with an on-device workbench and local data",
   "main": "main.cjs",
   "scripts": { "start": "electron .", "postinstall": "install-electron" },
   "devDependencies": { "electron": "44.7.2" }

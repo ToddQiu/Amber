@@ -8,10 +8,14 @@ const {isAppUrl,isExternalUrl,isBriefingPdfUrl,isDownloadUrl} = require('../desk
 const {openReportPdf} = require('../desktop/report-window.cjs');
 const root = path.resolve(__dirname, '..');
 
-test('window controls trust only cloud workbench and account routes', () => {
-  for(const url of ['https://stockfortodd.kdns.fr/','https://stockfortodd.kdns.fr/?view=research#test','https://stockfortodd.kdns.fr/account/login','https://stockfortodd.kdns.fr/account/group/member']) assert.equal(isAppUrl(url),true,url);
-  for(const url of ['https://stockfortodd.kdns.fr.evil.test/','http://stockfortodd.kdns.fr/','https://stockfortodd.kdns.fr/api/health','https://example.com/','http://127.0.0.1:8766/','http://127.0.0.1:8765/api/health',
-    'http://user:secret@127.0.0.1:8765/','file:///app.html','data:text/html,test','javascript:alert(1)','invalid']) assert.equal(isAppUrl(url),false,url);
+const local = 'http://127.0.0.1:53123/';
+test('window controls trust only the exact local service origin and workbench route', () => {
+  for (const url of [local,local+'?view=research#test']) assert.equal(isAppUrl(url,local),true);
+  for (const url of ['https://stockfortodd.kdns.fr/',local+'account/login',local+'api/health','https://example.com/',
+    'http://localhost:53123/','http://127.0.0.1:8766/','http://user:secret@127.0.0.1:53123/',
+    'file:///app.html','data:text/html,test','javascript:alert(1)','invalid']) assert.equal(isAppUrl(url,local),false,url);
+  assert.equal(isAppUrl(local),false);
+  assert.equal(isAppUrl('https://example.com/', 'https://example.com/'),false);
 });
 
 test('original articles may open externally but not executable or credential URLs', () => {
@@ -30,13 +34,13 @@ test('PDF viewers accept only the configured service report endpoint', () => {
   }
 });
 
-test('authenticated export navigation stays inside the cloud session', () => {
+test('exports stay on the local service', () => {
   for (const route of ['/api/portfolio/export.xlsx?portfolio_id=x', '/api/investment/export?id=x&shared_book=b&book_workspace=group:1',
     '/api/research/earnings/export?market=US', '/api/research/export?type=inputs']) {
-    assert.equal(isDownloadUrl('https://stockfortodd.kdns.fr'+route),true);
+    assert.equal(isDownloadUrl(new URL(route,local).href,local),true);
   }
   for (const url of ['https://example.com/api/portfolio/export.xlsx','https://stockfortodd.kdns.fr/api/portfolio/positions',
-    'https://stockfortodd.kdns.fr/account/export','file:///api/portfolio/export.xlsx']) assert.equal(isDownloadUrl(url),false);
+    'https://stockfortodd.kdns.fr/account/export','file:///api/portfolio/export.xlsx']) assert.equal(isDownloadUrl(url,local),false);
 });
 
 test('PDF viewer stays isolated and hidden in QA, and limits follow-up navigation', async () => {
@@ -61,16 +65,15 @@ test('PDF viewer stays isolated and hidden in QA, and limits follow-up navigatio
   await assert.rejects(openReportPdf({BrowserWindow:Window,appUrl:base,url:'https://example.com/report.pdf'}),/Untrusted/);
 });
 
-test('preload exposes fixed window and updater actions, not the Electron IPC transport', async () => {
+test('preload exposes window controls without cloud update actions', async () => {
   const calls=[],listeners=new Map();const bridges={};
   const ipcRenderer={invoke:async(...args)=>{calls.push(args);return {maximized:false,focused:true};},on:(channel,fn)=>listeners.set(channel,fn),removeListener:(channel,fn)=>{if(listeners.get(channel)===fn)listeners.delete(channel);}};
   vm.runInNewContext(fs.readFileSync(path.join(root,'desktop/preload.cjs'),'utf8'),{
     require:name=>{assert.equal(name,'electron');return {ipcRenderer,contextBridge:{exposeInMainWorld:(name,value)=>{bridges[name]=value;}}};},
   });
   const bridge=bridges.stockWindow;
-  assert.deepEqual(Object.keys(bridge).sort(),['close','getState','minimize','onStateChanged','reconnect','toggleMaximize'].sort());
-  assert.deepEqual(Object.keys(bridges.stockDesktop).sort(),['checkUpdate','downloadUpdate','getVersion','installUpdate','version'].sort());
-  assert.equal(bridges.stockDesktop.version,'1.2.0');
+  assert.deepEqual(Object.keys(bridge).sort(),['close','getState','minimize','onStateChanged','toggleMaximize'].sort());
+  assert.equal(bridges.stockDesktop, undefined);
   await bridge.minimize();await bridge.toggleMaximize();await bridge.getState();await bridge.close();
   assert.deepEqual(calls.map(row=>row[1]),['minimize','toggle-maximize','state','close']);
   assert.ok(calls.every(row=>row[0]==='stock:window-action'));
@@ -90,7 +93,7 @@ test('shortcut defaults to a sandboxed frameless window with a browser escape ha
   assert.doesNotMatch(launcher,/--app=\$url/);
 });
 
-test('packaged startup uses cloud without a local backend and retries before showing', async () => {
+test('packaged startup waits for the local backend and stops it on quit', async () => {
   const calls = [];
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true, getPath: () => 'C:/QA', whenReady: async () => {},
@@ -102,7 +105,7 @@ test('packaged startup uses cloud without a local backend and retries before sho
       super();
       this.webContents = Object.assign(new EventEmitter(), {
         session: {setProxy: async options => calls.push(options.mode), setPermissionRequestHandler() {},
-          webRequest: {onHeadersReceived() {}}},
+          webRequest: {onBeforeRequest(filter, handler) { app.filter=handler; },onHeadersReceived() {}}},
         setWindowOpenHandler() {}, stop: () => calls.push('stop'),
       });
     }
@@ -112,18 +115,16 @@ test('packaged startup uses cloud without a local backend and retries before sho
     show() { calls.push('show'); }
     focus() {}
     async loadURL(url) {
-      const first = !calls.includes(url);
       calls.push(url);
-      if (first) throw Object.assign(new Error('reset'), {code:'ERR_CONNECTION_RESET'});
     }
   }
-  const url = 'https://stockfortodd.kdns.fr/';
+  const url = local;
   const modules = {
     electron: {app, BrowserWindow:Window, ipcMain:{handle() {}}, shell:{},
       dialog:{showErrorBox:() => calls.push('dialog')}},
     'node:fs': {mkdirSync() {}, appendFileSync:() => calls.push('log')},
     'node:timers/promises': {setTimeout:async () => {}},
-    './portable-backend.cjs': {startBackend:async () => {throw Error('local backend must never start');}},
+    './portable-backend.cjs': {startBackend:async () => {calls.push('backend');return {url,done:new Promise(()=>{}),stop:async()=>calls.push('shutdown')};}},
     './window-policy.cjs': require('../desktop/window-policy.cjs'),
     './report-window.cjs': {openReportPdf},
     [path.join(root,'desktop','updater.cjs')]: require('../desktop/updater.cjs'),
@@ -133,5 +134,10 @@ test('packaged startup uses cloud without a local backend and retries before sho
     process:{argv:[],env:{}}, console:{error() {}}, URL, setTimeout, clearTimeout,
   });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(calls, [url, 'log', 'stop', url, 'show']);
+  assert.deepEqual(calls, ['backend','direct',url,'show']);
+  app.filter({url:local+'api/health'}, res => assert.equal(res.cancel,false));
+  app.filter({url:'https://stockfortodd.kdns.fr/'}, res => assert.equal(res.cancel,true));
+  app.emit('before-quit',{preventDefault(){}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.slice(-2), ['shutdown','quit']);
 });

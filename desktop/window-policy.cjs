@@ -1,17 +1,14 @@
 "use strict";
 
-const APP_URL = "https://stockfortodd.kdns.fr/";
-const ACCOUNT_PAGES = new Set(['/account', '/account/login', '/account/activate', '/account/logout',
-  '/account/password', '/account/shared', '/account/holdings', '/account/admin',
-  '/account/invite', '/account/revoke', '/account/enable', '/account/grant',
-  '/account/position', '/account/trade', '/account/group/create', '/account/group/remove',
-  '/account/group/member', '/account/group/share', '/account/group/unshare']);
+function isLocalUrl(url, appUrl) {
+  return url.protocol === "http:" && url.hostname === "127.0.0.1" && !!url.port
+    && !url.username && !url.password && url.origin === new URL(appUrl).origin;
+}
 
-function isAppUrl(value, appUrl = APP_URL) {
+function isAppUrl(value, appUrl) {
   try {
     const url = new URL(value);
-    return url.origin === new URL(appUrl).origin && !url.username && !url.password
-      && (url.pathname === '/' || ACCOUNT_PAGES.has(url.pathname));
+    return isLocalUrl(url, appUrl) && url.pathname === "/";
   } catch { return false; }
 }
 
@@ -23,25 +20,25 @@ function isExternalUrl(value) {
   } catch { return false; }
 }
 
-function isBriefingPdfUrl(value, appUrl = APP_URL) {
+function isBriefingPdfUrl(value, appUrl) {
   try {
     const url = new URL(value);
-    return url.origin === new URL(appUrl).origin && !url.username && !url.password
+    return isLocalUrl(url, appUrl)
       && url.pathname === '/api/briefings/pdf' && url.searchParams.getAll('id').length === 1
       && Boolean(url.searchParams.get('id'))
       && [...url.searchParams.keys()].every(key => key === 'id' || key === 'download');
   } catch { return false; }
 }
 
-function isDownloadUrl(value, appUrl = APP_URL) {
+function isDownloadUrl(value, appUrl) {
   try {
     const url = new URL(value);
-    return url.origin === new URL(appUrl).origin && !url.username && !url.password
+    return isLocalUrl(url, appUrl)
       && /^\/api\/[a-z/_-]+\/(?:export(?:\.xlsx)?|analysis\.pdf)$/.test(url.pathname);
   } catch { return false; }
 }
 
-function isDesktopInstallerUrl(value, appUrl = APP_URL) {
+function isDesktopInstallerUrl(value, appUrl) {
   try {
     const url = new URL(value);
     const origin = new URL(appUrl);
@@ -52,4 +49,4 @@ function isDesktopInstallerUrl(value, appUrl = APP_URL) {
   } catch { return false; }
 }
 
-module.exports = { APP_URL, isAppUrl, isExternalUrl, isBriefingPdfUrl, isDownloadUrl, isDesktopInstallerUrl };
+module.exports = { isAppUrl, isExternalUrl, isBriefingPdfUrl, isDownloadUrl, isDesktopInstallerUrl };

@@ -25,24 +25,17 @@ function Test-AppReady {
 
 try {
     New-Item -ItemType Directory -Path $dataDirectory -Force | Out-Null
-    # The normal desktop shortcut connects to the authoritative hosted workspace.
-    # ServiceOnly remains an explicit developer command for the legacy local server.
-    if (-not $ServiceOnly) {
-        $url = 'https://stockfortodd.kdns.fr/'
+    if (-not $ServiceOnly -and -not $Browser) {
         $desktopDirectory = Join-Path $root 'desktop'
         $desktopExecutable = Join-Path $desktopDirectory 'node_modules\electron\dist\electron.exe'
-        if (-not $Browser -and -not (Test-Path -LiteralPath $desktopExecutable)) {
-            throw "The desktop runtime is missing: $desktopExecutable"
+        foreach ($file in @($desktopExecutable, (Join-Path $root '.venv\Scripts\python.exe'), (Join-Path $desktopDirectory 'server_entry.py'))) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing local runtime: $file" }
         }
-        if ($CheckOnly) {
-            Write-Output "STock cloud desktop ready: $url (local service not started)"
-        }
-        elseif ($Browser) { Start-Process $url }
-        else {
+        if (-not $CheckOnly) {
             $env:ELECTRON_RUN_AS_NODE = $null
             Start-Process -FilePath $desktopExecutable -ArgumentList @("`"$desktopDirectory`"") -WorkingDirectory $root
+            exit 0
         }
-        exit 0
     }
     if (Test-Path -LiteralPath $moduleRoot) {
         $modules = @((Get-ChildItem -LiteralPath $moduleRoot -File | Where-Object { $_.Extension -in @('.py', '.json') }).Name)
@@ -137,6 +130,7 @@ try {
         }
     }
 
+    if ($Browser) { Start-Process $url }
     if ($ServiceOnly) {
         Write-Output "STock service ready: $url"
         exit 0

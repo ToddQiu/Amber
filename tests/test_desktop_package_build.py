@@ -1,16 +1,16 @@
-import shutil
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts.build_desktop_package import MODELS, prepare_manifest, translation_ignore
+from scripts.build_desktop_package import LOCAL_FILES, prepare_manifest, sha256, translation_ignore
 
 
 class DesktopPackageBuildTests(unittest.TestCase):
-    def test_manifest_only_allows_the_bundled_certifi_ca_file(self):
+    def test_local_manifest_rejects_cloud_files_private_data_and_altered_resources(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             trusted = root / 'trusted.pem'
@@ -20,15 +20,31 @@ class DesktopPackageBuildTests(unittest.TestCase):
             pem = app / 'backend/_internal/certifi/cacert.pem'
             pem.parent.mkdir(parents=True)
             shutil.copyfile(trusted, pem)
+            (payload / 'build-info.json').write_text(json.dumps({'mode': 'local', 'personal_data_included': False}))
+            for name in (*LOCAL_FILES, 'package.json', 'logo.ico', 'backend/STockServer.exe', 'runtime/node.exe'):
+                file = app / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+            (app / 'translation_runtime').mkdir()
             (app / 'default-config.json').write_text(json.dumps({
                 'portfolio': {'positions': [], 'principal_cny': 0}, 'analysis': {'mode': 'rules'},
             }), encoding='utf-8')
-            for name in MODELS:
-                path = app / 'data/translation-models' / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.touch()
-            with patch.dict('sys.modules', {'certifi': SimpleNamespace(where=lambda: str(trusted))}):
+            model = app / 'data/translation-models/fixture.onnx'
+            model.parent.mkdir(parents=True)
+            model.write_bytes(b'model')
+            with patch.dict('sys.modules', {'certifi': SimpleNamespace(where=lambda: str(trusted))}), \
+                    patch('scripts.build_desktop_package.MODELS', {model.name: sha256(model)}):
                 self.assertIn(pem.relative_to(payload).as_posix(), prepare_manifest(payload))
+                for forbidden in ('config.json', 'workspace.json', 'offline.html', 'updater.cjs', 'data/research.db'):
+                    extra = app / forbidden
+                    extra.touch()
+                    with self.assertRaises(AssertionError, msg=forbidden):
+                        prepare_manifest(payload)
+                    extra.unlink()
+                model.write_bytes(b'changed model')
+                with self.assertRaisesRegex(AssertionError, 'Invalid translation resource'):
+                    prepare_manifest(payload)
+                model.write_bytes(b'model')
                 old_model_dir = app / '.stock-assistant'
                 old_model_dir.mkdir()
                 with self.assertRaisesRegex(AssertionError, 'local assistant'):

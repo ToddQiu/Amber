@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -14,14 +15,13 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = (
-    "marian-tokenizer/source.spm", "marian-tokenizer/target.spm", "marian-tokenizer/vocab.json",
-    "Xenova/opus-mt-en-zh/config.json", "Xenova/opus-mt-en-zh/generation_config.json",
-    "Xenova/opus-mt-en-zh/tokenizer_config.json", "Xenova/opus-mt-en-zh/tokenizer.json",
-    "Xenova/opus-mt-en-zh/onnx/encoder_model_quantized.onnx",
-    "Xenova/opus-mt-en-zh/onnx/decoder_model_merged_quantized.onnx",
-)
-CLOUD_FILES = ('main.cjs', 'preload.cjs', 'window-policy.cjs', 'report-window.cjs', 'updater.cjs', 'offline.html')
+if __package__:
+    from .prepare_hosted_translation import MODELS
+else:
+    from prepare_hosted_translation import MODELS
+
+LOCAL_FILES = ("main.cjs", "preload.cjs", "window-policy.cjs", "report-window.cjs",
+               "portable-backend.cjs", "default-config.json")
 
 
 def copy(source: Path, target: Path):
@@ -58,16 +58,19 @@ def prepare_manifest(folder: Path):
         else:
             assert path.suffix.lower() not in forbidden, f"Private/runtime file in package: {path}"
         assert not any(part in {".git", "desktop-profile", ".env", "__pycache__"} for part in path.parts)
-    info = folder / 'build-info.json'
-    cloud = info.exists() and json.loads(info.read_text(encoding='utf-8')).get('mode') == 'cloud'
-    if cloud:
-        assert {p.name for p in app.iterdir()} == {*CLOUD_FILES, 'package.json', 'logo.ico'}
-    else:
-        config = json.loads((app / "default-config.json").read_text(encoding="utf-8"))
-        assert config["portfolio"] == {"positions": [], "principal_cny": 0}
-        assert config["analysis"]["mode"] == "rules"
-        assert not (app / "config.json").exists()
-        assert sorted(p.relative_to(app / "data").as_posix() for p in (app / "data").rglob("*") if p.is_file()) == sorted("translation-models/" + name for name in MODELS)
+    info = json.loads((folder / "build-info.json").read_text(encoding="utf-8"))
+    assert info["mode"] == "local" and info["personal_data_included"] is False
+    assert {p.name for p in app.iterdir()} == {
+        *LOCAL_FILES, "package.json", "logo.ico", "backend", "data", "runtime", "translation_runtime"
+    }, "Unexpected files or missing desktop resources"
+    assert (app / "backend/STockServer.exe").is_file()
+    assert (app / "runtime/node.exe").is_file()
+    config = json.loads((app / "default-config.json").read_text(encoding="utf-8"))
+    assert config["portfolio"] == {"positions": [], "principal_cny": 0}
+    assert config["analysis"]["mode"] == "rules"
+    assert sorted(p.relative_to(app / "data").as_posix() for p in (app / "data").rglob("*") if p.is_file()) == sorted("translation-models/" + name for name in MODELS)
+    for name, expected in MODELS.items():
+        assert sha256(app / "data/translation-models" / name) == expected, f"Invalid translation resource: {name}"
     manifest = {p.relative_to(folder).as_posix(): sha256(p) for p in files if p.name != "manifest-sha256.json"}
     (folder / "manifest-sha256.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
@@ -130,14 +133,10 @@ def installer(
     work = ROOT / ".qa-runtime" / ("installer-" + folder.name)
     work.mkdir(parents=True, exist_ok=True)
     package = json.loads((folder / "resources/app/package.json").read_text(encoding="utf-8"))
-    version = str(package.get("version") or "1.2.0")
-    info = folder / "build-info.json"
-    is_cloud = info.exists() and json.loads(info.read_text(encoding="utf-8")).get("mode") == "cloud"
+    version = package["version"]
     dest_dir = (out_dir or (ROOT / "dist")).resolve()
     dest_dir.mkdir(parents=True, exist_ok=True)
-    exe_name = f"STock-Setup-{version}-x64.exe" if is_cloud else (
-        folder.name.replace("Windows-x64-", "Setup-Compact-") + "-x64.exe"
-    )
+    exe_name = f"STock-Setup-{version}-x64.exe"
     target = dest_dir / exe_name
     if target.exists():
         raise FileExistsError(target)
@@ -159,16 +158,16 @@ def installer(
     target.with_suffix(".exe.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii")
     release_payload = {
         "version": version,
+        "mode": "local",
         "filename": target.name,
         "download_path": f"/downloads/{target.name}",
         "sha256": digest,
         "bytes": target.stat().st_size,
         "released_at": datetime.now().astimezone().replace(microsecond=0).isoformat(),
         "signed": signed,
-        "min_supported_version": "1.1.0",
         "notes": [
-            "同步云端多租户共享行情池与接口响应性能优化",
-            "新增桌面端版本检测、SHA-256 校验下载与交互式安装入口",
+            "桌面工作台和数据库在本机运行，无需登录 STock 云端。",
+            "安装包包含本地翻译模型，实时行情和新闻仍需联网。",
         ],
     }
     (dest_dir / "release.json").write_text(json.dumps(release_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -177,34 +176,7 @@ def installer(
     return target
 
 
-def build_cloud(*, out_dir: Path | None = None):
-    stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-    base_dir = (out_dir or (ROOT / 'dist')).resolve()
-    base_dir.mkdir(parents=True, exist_ok=True)
-    folder = base_dir / ('STock-Cloud-Windows-x64-' + stamp)
-    shutil.copytree(ROOT / 'desktop/node_modules/electron/dist', folder)
-    (folder / 'electron.exe').rename(folder / 'STock.exe')
-    (folder / 'resources/default_app.asar').unlink(missing_ok=True)
-    app = folder / 'resources/app'
-    for name in CLOUD_FILES:
-        copy(ROOT / 'desktop' / name, app / name)
-    package = json.loads((ROOT / 'desktop/package.json').read_text(encoding='utf-8'))
-    (app / 'package.json').write_text(json.dumps({k: package[k] for k in ('name', 'version', 'main', 'private')}), encoding='utf-8')
-    copy(ROOT / 'src/quant_news_monitor/ui/logo.ico', app / 'logo.ico')
-    copy(ROOT / 'desktop/CLOUD_README.txt', folder / 'READ-ME.txt')
-    (folder / 'build-info.json').write_text(json.dumps({'mode':'cloud', 'built_at':stamp,
-        'origin':'https://stockfortodd.kdns.fr', 'personal_data_included':False,
-        'electron':json.loads((ROOT / 'desktop/node_modules/electron/package.json').read_text())['version']}, indent=2), encoding='utf-8')
-    prepare_manifest(folder)
-    print(json.dumps({'folder':str(folder)}, indent=2), flush=True)
-    return folder
-
-
-def build(node: Path):
-    assert sys.platform == "win32" and sys.maxsize > 2**32, "Build on Windows x64"
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    work = ROOT / ".qa-runtime" / ("desktop-build-" + stamp)
-    folder = ROOT / "dist" / ("STock-Windows-x64-" + stamp)
+def freeze_backend(work: Path):
     work.mkdir(parents=True)
     sources = work / "quant_news_monitor"
     sources.mkdir()
@@ -217,11 +189,24 @@ def build(node: Path):
         "--name", "STockServer", "--paths", str(ROOT / "src"),
         "--distpath", str(work / "frozen"), "--workpath", str(work / "build"), "--specpath", str(work),
         "--collect-data", "tzdata", "--collect-all", "exchange_calendars", "--collect-all", "reportlab",
-        "--collect-all", "openai",
+        "--collect-all", "openai", "--hidden-import", "sentencepiece",
         "--add-data", f"{sources}:quant_news_monitor",
         "--icon", str(ROOT / "src/quant_news_monitor/ui/logo.ico"),
         str(ROOT / "desktop/server_entry.py"),
     ], check=True)
+    return work / "frozen/STockServer"
+
+
+def build(node: Path, *, out_dir: Path | None = None):
+    assert sys.platform == "win32" and sys.maxsize > 2**32, "Build on Windows x64"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    work = ROOT / ".qa-runtime" / ("desktop-build-" + stamp)
+    folder = (out_dir or ROOT / "dist").resolve() / ("STock-Windows-x64-" + stamp)
+    backend = freeze_backend(work)
+    return assemble_desktop(node, work, folder, backend)
+
+
+def assemble_desktop(node: Path, work: Path, folder: Path, backend: Path, *, license_cache: Path | None = None):
     shutil.copytree(ROOT / "desktop/node_modules/electron/dist", folder)
     (folder / "electron.exe").rename(folder / "STock.exe")
     from PyInstaller.utils.win32.icon import CopyIcons
@@ -232,12 +217,12 @@ def build(node: Path):
     (folder / "resources/default_app.asar").unlink(missing_ok=True)
     app = folder / "resources/app"
     app.mkdir()
-    for name in ("main.cjs", "preload.cjs", "window-policy.cjs", "report-window.cjs", "portable-backend.cjs", "default-config.json"):
+    for name in LOCAL_FILES:
         copy(ROOT / "desktop" / name, app / name)
     version = json.loads((ROOT / "desktop/package.json").read_text(encoding="utf-8"))["version"]
     (app / "package.json").write_text(json.dumps({"name": "stock-desktop", "productName": "STock", "version": version, "main": "main.cjs", "private": True}), encoding="utf-8")
     copy(ROOT / "src/quant_news_monitor/ui/logo.ico", app / "logo.ico")
-    shutil.copytree(work / "frozen/STockServer", app / "backend")
+    shutil.copytree(backend, app / "backend")
     copy(node, app / "runtime/node.exe")
     for name in ("worker.mjs", "prepare.mjs", "package.json", "package-lock.json"):
         copy(ROOT / "translation_runtime" / name, app / "translation_runtime" / name)
@@ -262,21 +247,23 @@ def build(node: Path):
         "ONNX-model-card.txt": "https://huggingface.co/Xenova/opus-mt-en-zh/raw/main/README.md",
     }
     for name, url in urls.items():
+        if license_cache:
+            copy(license_cache / name, license_dir / name)
+            continue
         with urllib.request.urlopen(url, timeout=60) as response:
             (license_dir / name).write_bytes(response.read())
     versions = {dist.metadata["Name"]: dist.version for dist in importlib.metadata.distributions()}
-    (folder / "build-info.json").write_text(json.dumps({"built_at": stamp, "python": sys.version.split()[0], "node": node_version,
+    (folder / "build-info.json").write_text(json.dumps({"mode": "local", "built_at": datetime.now().strftime("%Y%m%d-%H%M%S"), "python": sys.version.split()[0], "node": node_version,
         "electron": json.loads((ROOT / "desktop/node_modules/electron/package.json").read_text())["version"],
         "python_dependencies": versions, "personal_data_included": False}, indent=2), encoding="utf-8")
+    prepare_manifest(folder)
     print(json.dumps({"folder": str(folder), "work": str(work)}, indent=2), flush=True)
     return folder
 
 
 if __name__ == "__main__":
-    import os
     parser = argparse.ArgumentParser()
     parser.add_argument("--node", type=Path)
-    parser.add_argument('--cloud', action='store_true', help='Build the cloud desktop without local databases or services')
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--installer", type=Path, help="Path to the NSIS compiler")
     parser.add_argument("--folder", type=Path, help="Use an already built payload for the installer")
@@ -292,9 +279,6 @@ if __name__ == "__main__":
             if not args.installer:
                 parser.error("--folder requires --installer")
             folder = args.folder.resolve()
-        elif args.cloud:
-            folder = build_cloud(out_dir=args.out_dir)
-            archive(folder)
         elif not args.node or not args.node.is_file():
             parser.error("--node must point to the bundled Windows x64 node.exe")
         else:

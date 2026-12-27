@@ -1,5 +1,7 @@
 # STock 云端桌面版 1.1.0
 
+> 本页是历史记录。自 1.3.0 起请使用 [Windows 本地版](../desktop/PORTABLE_README.txt)，旧版云端联调脚本已停用。
+
 网站是唯一业务数据来源：`https://stockfortodd.kdns.fr/`。
 桌面保留独立窗口、工作台布局、账号入口、PDF 查看和文件下载，直接加载网站正在运行的同一套工作台。
 
@@ -53,7 +55,7 @@ v1.1.0 安装包：157,572,480 字节，SHA-256 `626ce515c2a90979bcb41fe6001ca50
 
 ## 验证记录
 
-自动化脚本：`tests/check_cloud_desktop.cjs`。
+当时的联调脚本保存在 Git 历史中。当前桌面版使用 `tests/check_local_package.cjs` 验证。
 使用独立测试账号、无窗口 Chromium 和隐藏 Electron 分发包，不激活用户窗口或操作鼠标。
 验证持仓与流水双向读取、期权恢复、回测保存、工作台导航、Excel 下载、PDF 独立沙箱、账号管理与隔离，以及断网重连。
 逐项结果保存在 `artifacts/desktop-cloud-20261129/`。

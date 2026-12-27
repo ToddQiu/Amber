@@ -1,25 +1,24 @@
 # STock
 
-面向 A 股、港股和美股的新闻、持仓与研究工作台。网页版与 Windows 桌面版共用云端服务、账号和业务数据。
+面向 A 股、港股和美股的新闻、持仓与研究工作台。Windows 桌面版独立运行，使用本机账本。
 
 [项目现状](PROJECT_STATE.md) · [业务约定](DECISIONS.md) · [更新记录](CHANGELOG.md) · [待办](TODO.md) · [协作与发布](AGENTS.md)
 
-## 当前版本：云端工作台
+## Windows 本地版 1.3.0
 
-- 网站为业务数据主源。桌面版保留完整工作台，登录后按同一账号权限访问个人或 MH 共用空间。
-- 持仓、交易流水、白名单、研究、回测记录、期权练习与早晚报由云端保存；未提交表单和设备显示偏好不作为业务记录同步。
-- 登录页与网页工作台侧栏提供 Windows 10/11 64 位安装入口。
-- 开发机运行 `npm --prefix desktop ci` 后，可用 `start_desktop_app.ps1` 启动云端桌面；`-ServiceOnly` 保留显式的本地服务开发入口。
-- 云端桌面打包：`python scripts/build_desktop_package.py --cloud --installer <makensis.exe>`。
-- 账号与数据权限说明见 [账号模型](docs/hosted-account-model.md)；两端发布规则见 [AGENTS.md](AGENTS.md)。
+- Windows 10/11 x64 用户从 [GitHub 发布页](https://github.com/ToddQiu/STock/releases/latest) 选择 1.3.0 或更新的本地版。安装包内置运行环境，打开后直接进入工作台，退出时自动关闭专属本机服务。
+- 安装版默认将配置和数据保存在 `%APPDATA%\STock`。若该目录有 `workspace.json`，则使用其 `directory` 指定的现有工作区。备份前完全退出应用，再复制工作区的 `config.json` 和 `data`。详见[本地版说明](desktop/PORTABLE_README.txt)。
+- 本地版不登录网站、不查询网站更新，也不与网站或 MH 共享账本同步。行情、新闻及在线分析仍需联网。原网页版保留独立的[账号模型](docs/hosted-account-model.md)。
+- 源码版使用项目目录的配置和数据。准备好项目 `.venv` 和 `npm --prefix desktop ci` 后，运行 `start_desktop_app.ps1`。可用 `-CheckOnly` 检查环境。
+- 本地打包用 `python scripts/build_desktop_package.py --node <node.exe> --installer <makensis.exe>`。依赖、翻译资源和安装验证见 [Windows 构建流程](.github/workflows/windows-release.yml)。
 
-下文保留历史功能与本地服务开发说明；桌面客户端默认不会启动本地数据库或把本地存量数据上传覆盖云端。
+下文保留历史功能与本地服务开发说明。
 
 它只生成研究信号，不连接券商，也不会自动下单。
 
 ## 仓库主线与历史归档
 
-- **主线代码**：`src/quant_news_monitor/`（后端与 Web 工作台）、`desktop/`（Windows 云端桌面壳）、`deploy/`（雨云生产部署）、`miniprogram-cloud/`（云端小程序候选）。
+- **主线代码**：`src/quant_news_monitor/`（后端与 Web 工作台）、`desktop/`（Windows 本地版）、`deploy/`（网站部署）、`miniprogram-cloud/`（云端小程序候选）。
 - **历史归档**：已淘汰的公开来源直连小程序、早期 GitHub Pages 及本地便携/私有打包脚本已收口至 `legacy/`（见 [legacy/README.md](legacy/README.md)），保留本地 `data/`、`dist/`、`项目资料/` 与 `交易/` 不受影响。
 
 ## 使用说明
