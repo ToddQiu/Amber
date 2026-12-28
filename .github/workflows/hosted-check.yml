@@ -41,6 +41,7 @@ jobs:
             tests/test_webapp.py::DashboardServerTests::test_health_dashboard_and_settings_endpoints
           node --test legacy/tests/test_pages_core.mjs tests/test_desktop_workbench.cjs tests/test_startup_memory.cjs tests/test_portfolio_workspace.cjs tests/test_desktop_updater.cjs tests/test_mini_cloud.cjs
           node --test tests/test_portfolio_daily.cjs tests/test_etf_disclosure_lookthrough.cjs tests/test_etf_notional_lookthrough.cjs
+          node --test tests/test_portfolio_research.cjs tests/test_investment_exposure_ui.cjs tests/test_investment_auto_exposure.cjs
           node --test tests/test_dashboard_performance.cjs tests/test_overlay_return.cjs tests/test_portfolio_navigation.cjs tests/test_portfolio_records_navigation.cjs tests/test_portfolio_recovery.cjs tests/test_research_refresh.cjs
           .venv/bin/python scripts/package_hosted.py --output output/ci-launch
       - name: Real Linux image, persistence, translation and TLS proxy

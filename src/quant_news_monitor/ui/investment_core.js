@@ -209,30 +209,39 @@
       }
       const reference = ['notional_exposure','index_reference'].includes(fund.weight_basis);
       const holdings = reference ? fund.risk_holdings || [] : fund.holdings || [];
+      const partial = fund.partial || fund.coverage === 'disclosed_top_holdings';
       if (reference && !holdings.length) {complete = false; missing.push(position.name + '：衍生品敞口未解析');}
-      if (fund.risk_incomplete) complete = false;
+      if (fund.risk_incomplete) {complete = false; missing.push(position.name + '：指数或基金层尚未完全展开');}
+      if (partial) {complete = false; missing.push(position.name + '：部分持仓披露，仅展示已披露部分');}
       const disclosure = disclosureAge(fund.as_of, now);
       if (disclosure.stale) {
         complete = false;
         staleDisclosures.push({key: id, name: position.name, ...disclosure});
-        missing.push(position.name + '：' + disclosure.label + (disclosure.age_days == null ? '' :
+        missing.push(position.name + '：' + disclosure.label + (disclosure.status !== 'stale' ? '' :
           '（报告日 ' + disclosure.as_of + '，已 ' + disclosure.age_days + ' 个日历日，阈值 ' + DISCLOSURE_STALE_DAYS + ' 日）'));
       }
-      let covered = 0;
+      let covered = 0, weightSum = 0;
       for (const [index, holding] of holdings.entries()) {
+        if (!Number.isFinite(holding.weight)) {complete = false; missing.push(position.name + '：持仓权重无效'); continue;}
+        weightSum += holding.weight;
         const mapped = amount * holding.weight / 100; covered += mapped;
         const identity=(holding.key||'').split(':');
-        const holdingId = identity.length===2&&['CN','HK','US','KR','FUND','ASSET'].includes(identity[0])?key(identity[0],identity[1]):holding.key||id+':unmapped:'+index;
+        // A fund's cash leg must never collide with the account's CASH:<currency>.
+        const settlement = !reference && (holding.type==='cash' ||
+          !holding.key && holding.type==='other' && /^(?:KOREAN WON|OTHER PAYABLE & RECEIVABLES)$/i.test(holding.name));
+        const holdingId = settlement ? id+':unmapped:'+index :
+          identity.length===2&&['CN','HK','US','KR','FUND','ASSET'].includes(identity[0])?key(identity[0],identity[1]):holding.key||id+':unmapped:'+index;
         const proxy=holding.estimated_via && fund.swap_proxy;
         add(holdingId, holding.name, mapped, false, {key:id, fund:position.name, weight:holding.weight, amount:mapped,
           proxy,estimated:proxy?mapped:0,
           as_of:fund.as_of, age_days:disclosure.age_days, stale:disclosure.stale, expired:disclosure.expired, disclosure_status:disclosure.status, source_url:fund.source_url, reference, basis:fund.weight_basis, type:holding.type}, holding.industry || holding.sector);
-        if (!reference && !holding.key && (holding.type==='cash' ||
-            holding.type==='other' && /^(?:KOREAN WON|OTHER PAYABLE & RECEIVABLES)$/i.test(holding.name))) {
-          settlementKeys.push(holdingId);
-        }
+        if (settlement) settlementKeys.push(holdingId);
       }
-      breakdown.push({key: id, name: position.name, as_of: fund.as_of, age_days: disclosure.age_days, stale: disclosure.stale, expired: disclosure.expired, disclosure_status: disclosure.status, disclosure_label: disclosure.label, amount, mapped: covered, residual: reference ? null : amount - covered, coverage: fund.coverage, source_url: fund.source_url, weight_basis: fund.weight_basis, note: fund.risk_note});
+      if (!reference && Math.abs(weightSum - 100) > 0.05) {
+        complete = false;
+        missing.push(position.name + '：披露权重合计 ' + weightSum.toFixed(2) + '%，未补齐或归一化');
+      }
+      breakdown.push({key: id, name: position.name, as_of: fund.as_of, age_days: disclosure.age_days, stale: disclosure.stale, expired: disclosure.expired, disclosure_status: disclosure.status, disclosure_label: disclosure.label, amount, mapped: covered, residual: reference ? null : amount - covered, coverage: partial ? 'disclosed_top_holdings' : fund.coverage, source_url: fund.source_url, weight_basis: fund.weight_basis, note: fund.risk_note});
     }
     if (cash && Number.isFinite(cash.amount)) {
       total += cash.amount;
@@ -293,16 +302,21 @@
     const denominatorDefinition = info?.denominator_definition ||
       (mode === '当前持仓' ? '证券市值+库存现金（现金不可用时为证券市值）'
         : mode === '配置计划' ? '总预算' : /账本/.test(mode || '') ? '方案账本余额' : '占比分母金额见「占比分母」列');
-    const staleSources = [...funds.values()].filter(s => s.stale || s.expired);
-    const completeness = info ? (info.complete && !(info.missing || []).length && !(info.stale_disclosures || []).length
-        ? '完整：无缺失或过期披露警告'
-        : '不完整：' + [...(info.missing || []),
-            ...(info.stale_disclosures || []).map(d => (d.name || d.key) + ' 披露已过期（报告日 ' + d.as_of + '，已 ' + d.age_days + ' 个日历日）')]
-            .filter((v, i, a) => a.indexOf(v) === i).join('；') || '不完整：存在缺失或过期披露')
-      : staleSources.length || rows.some(r => r.directMissing)
-        ? '不完整：' + [...staleSources.map(s => s.fund + ' 披露已过期（报告日 ' + s.as_of + '，已 ' + s.age_days + ' 个日历日）'),
-            ...(rows.some(r => r.directMissing) ? ['直接持有金额待补'] : [])].join('；')
-        : '行内未见过期披露或直接持有缺失；基金披露缺失等完整性警告未随行数据传入，须与页面完整性标记一同核对';
+    const disclosureWarning = s => {
+      const name = s.fund || s.name || s.key, status = s.disclosure_status || s.status;
+      if (status === 'future') return name + ' 披露日期在未来';
+      if (status === 'unknown' || s.age_days == null) return name + ' 披露日期缺失或无效';
+      return name + ' 披露已过期（报告日 ' + s.as_of + '，已 ' + s.age_days + ' 个日历日）';
+    };
+    const warnings = new Set(info?.missing || []);
+    if (!warnings.size) {
+      const stale = info?.stale_disclosures || [...funds.values()].filter(s => s.stale || s.expired);
+      for (const s of stale) warnings.add(disclosureWarning(s));
+      if (rows.some(r => r.directMissing)) warnings.add('直接持有金额待补');
+    }
+    const completeness = warnings.size ? '不完整：' + [...warnings].join('；')
+      : !info ? '行内未见过期披露或直接持有缺失；基金披露缺失等完整性警告未随行数据传入，须与页面完整性标记一同核对'
+      : info.complete ? '完整：无缺失或过期披露警告' : '不完整：存在缺失或过期披露';
     const lines=[headers.map(cell).join(',')];
     for (const row of rows) {
       const values=[row.key,row.name,mode,currency,row.direct,row.indirect,row.total,row.pct,base,row.cash||(row.directMissing?'直接持有金额待补':row.reference?'含名义或目标敞口':'持仓')];
@@ -322,7 +336,7 @@
       const stale = rowSources.filter(s => s.stale || s.expired);
       values.push(denominatorDefinition, completeness,
         !rowSources.length ? '无基金披露来源（直接持有或现金）'
-        : stale.length ? stale.map(s => s.fund + ' 披露已过期（报告日 ' + s.as_of + '，已 ' + s.age_days + ' 个日历日）').join('；')
+        : stale.length ? [...new Set(stale.map(disclosureWarning))].join('；')
         : '披露未过期（报告日 ' + rowSources.map(s => s.as_of).filter(Boolean).sort()[0] + '）');
       lines.push(values.map(cell).join(','));
     }

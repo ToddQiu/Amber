@@ -96,6 +96,54 @@ test('CSV export carries denominator definition, completeness and disclosure sta
   assert.match(filtered, /须与页面完整性标记一同核对/);
 });
 
+test('partial disclosures stay incomplete even at 100%, without rescaling the evidence', () => {
+  const positions = ['ABC', 'DEF'].map(symbol => ({market:'US', symbol, name:symbol, amount:100, value:100}));
+  const sample = (weight, flags) => ({as_of:NOW, holdings:[{key:'US:ABC1',name:'Stock',type:'stock',weight}], ...flags});
+  for (const [weight, flags, warning] of [
+    [100, {partial:true}, /部分持仓披露/],
+    [100, {coverage:'disclosed_top_holdings'}, /部分持仓披露/],
+    [9, {}, /披露权重合计 9.00%/],
+    [101, {}, /披露权重合计 101.00%/],
+  ]) {
+    const funds = {'US:ABC':sample(weight,flags), 'US:DEF':sample(100)};
+    const a = I.exposure(positions, funds, null, null, {now:NOW});
+    const b = R.lookthrough(positions, funds, {now:NOW});
+    assert.equal(a.complete, false); assert.equal(b.complete, false);
+    assert.equal(a.rows[0].total, 100+weight); assert.equal(b.rows[0].value, 100+weight);
+    assert.equal(b.pairs[0].overlap, null);
+    assert.match(a.missing.join(' '), warning);
+    assert.match(I.exposureCsv(a.rows,'USD','当前持仓',a.denominator), warning);
+  }
+});
+
+test('fund settlement stays separate from inventory cash and invalid weights do not poison totals', () => {
+  const positions = [{market:'US',symbol:'ABC',name:'ABC',amount:100,value:100}];
+  const holdings = [{key:'US:XYZ',type:'stock',name:'XYZ',weight:101},
+    {key:'CASH:USD',type:'cash',name:'Cash',weight:-1}];
+  const funds = {'US:ABC':{as_of:NOW,holdings}};
+  const read = () => I.exposure(positions,funds,null,{amount:25,currency:'USD',name:'库存现金'}, {now:NOW});
+  const result = read(), research = R.lookthrough(positions,funds,{now:NOW,cash_base:25});
+  assert.equal(result.complete,true);
+  assert.equal(result.rows.find(r=>r.key==='CASH:USD').total,25);
+  assert.equal(result.rows.find(r=>r.key==='GROUP:CASH').total,-1);
+  assert.equal(research.rows.find(r=>r.target==='GROUP:CASH').value,-1);
+  assert.equal(result.rows.reduce((sum,r)=>sum+r.total,0),result.denominator);
+  holdings.push({key:'US:XYZ',name:'XYZ',weight:NaN});
+  const invalid = read();
+  assert.equal(invalid.complete,false);
+  assert.match(invalid.missing.join(' '),/持仓权重无效/);
+  assert.equal(invalid.rows.find(r=>r.key==='US:XYZ').total,101);
+});
+
+test('CSV distinguishes absent and future dates from expired disclosures', () => {
+  for (const [date, message] of [['',/披露日期缺失或无效/],['2026-12-22',/披露日期在未来/]]) {
+    const a = investment(date);
+    const csv = I.exposureCsv(a.rows,'USD','当前持仓',a.denominator);
+    assert.match(csv, message);
+    assert.doesNotMatch(csv, /披露已过期|已 (?:null|undefined|-)\S* 个日历日/);
+  }
+});
+
 test('concentration denominator stays net assets but is explicitly labelled', () => {
   const model = R.portfolio(
     [{market: 'US', symbol: 'AAPL', value: 80}, {market: 'US', symbol: 'MSFT', value: 20}],

@@ -249,13 +249,13 @@
     let total=0,complete=true;
     const now=account.now!=null?account.now:Date.now();
     const derivative=f=>['notional_exposure','index_reference'].includes(f?.weight_basis);
+    const partial=f=>f.partial||f.coverage==='disclosed_top_holdings';
     const holdings=f=>derivative(f)?f.risk_holdings||[]:f?.holdings||[];
     const find=p=>funds[key(p)]||funds[p.symbol];
     const fundPositions=positions.filter(p=>find(p)||isFund(p)||/etf|fund/i.test(p.type||''));
-    // Same settlement rule as investment_core exposure(): unkeyed fund cash and
-    // payable/receivable legs are netted into one row, never UNRESOLVED rows.
-    const settlement=(h,reference)=>!reference&&!(h.key||h.target)&&((h.type||'stock')==='cash'||
-      (h.type||'stock')==='other'&&/^(?:KOREAN WON|OTHER PAYABLE & RECEIVABLES)$/i.test(h.name||''));
+    // Net fund cash and unkeyed settlement legs separately from account cash.
+    const settlement=(h,reference)=>!reference&&(h.type==='cash'||
+      !(h.key||h.target)&&h.type==='other'&&/^(?:KOREAN WON|OTHER PAYABLE & RECEIVABLES)$/i.test(h.name||''));
     function add(id,name,value,origin,type='stock',reference=false){
       const row=exposures.get(id)||{target:id,name,value:0,origins:[],type,reference:false};row.value+=value;row.origins.push(origin);row.reference ||= reference;exposures.set(id,row);
     }
@@ -269,16 +269,16 @@
       dates.push({target:key(row),as_of:fund.as_of||fund.holdings_date||null,source:fund.source,source_url:fund.source_url,
         age_days:disclosure.age_days,stale:disclosure.stale,expired:disclosure.expired,
         disclosure_status:disclosure.status,disclosure_label:disclosure.label,
-        status:(reference?(fund.weight_basis==='index_reference'?'日目标参考敞口':'名义敞口（已含杠杆）'):fund.partial?'部分持仓披露':'持仓披露')+(disclosure.stale?'；'+disclosure.label:''),
+        status:(reference?(fund.weight_basis==='index_reference'?'日目标参考敞口':'名义敞口（已含杠杆）'):partial(fund)?'部分持仓披露':'持仓披露')+(disclosure.stale?'；'+disclosure.label:''),
         note:fund.risk_note||fund.provenance||''});
       if(reference&&!hs.length){unknown.push(key(row)+' 衍生品敞口未解析，不能按普通资产权重穿透');continue;}
       if(fund.risk_incomplete)unknown.push(key(row)+' 已显示可核实敞口，指数或基金层尚未完全展开');
-      if(fund.partial)unknown.push(key(row)+' 仅取得公开重仓，底仓范围不完整');
+      if(partial(fund))unknown.push(key(row)+' 仅取得公开重仓，底仓范围不完整');
       if(!reference&&hs.some(h=>!settlement(h,reference)&&(h.type||'stock')!=='cash'&&
         (!(h.key||h.target)||!['stock'].includes(h.type||'stock')&&!['US:GDX','US:GDXJ'].includes(h.key||h.target))))
         unknown.push(key(row)+' 部分资产尚未映射到可核实的股票');
       if(disclosure.stale){staleDisclosures.push({target:key(row),...disclosure});
-        unknown.push(key(row)+' '+disclosure.label+(disclosure.age_days==null?'':'（报告日 '+disclosure.as_of+'，已 '+disclosure.age_days+' 个日历日，阈值 '+DISCLOSURE_STALE_DAYS+' 日）'));}
+        unknown.push(key(row)+' '+disclosure.label+(disclosure.status!=='stale'?'':'（报告日 '+disclosure.as_of+'，已 '+disclosure.age_days+' 个日历日，阈值 '+DISCLOSURE_STALE_DAYS+' 日）'));}
       let sum=0;
       for(const holding of hs) {
         if(!finite(holding.weight)){unknown.push(key(row)+' 持仓权重无效');continue;}sum+=holding.weight;
@@ -318,7 +318,7 @@
       const fs=[funds[names[i]],funds[names[j]]];
       const maps=fs.map(f=>{const map=new Map();for(const h of holdings(f)){const k=h.key||h.target;if(k&&finite(h.weight)&&h.weight>0&&(h.type||'stock')==='stock')map.set(k,(map.get(k)||0)+h.weight);}return map;});
       const shared=[...maps[0]].filter(([id])=>maps[1].has(id));
-      const valid=fs.every(f=>{const hs=holdings(f);return f&&!derivative(f)&&!f.partial&&hs.length&&hs.every(h=>finite(h.weight)&&h.weight>=0&&['stock','cash'].includes(h.type||'stock')&&((h.type||'stock')==='cash'||h.key||h.target))&&Math.abs(hs.reduce((s,h)=>s+h.weight,0)-100)<=0.05;})&&!!fs[0].as_of&&fs[0].as_of===fs[1].as_of;
+      const valid=fs.every(f=>{const hs=holdings(f);return f&&!derivative(f)&&!partial(f)&&!f.risk_incomplete&&hs.length&&hs.every(h=>finite(h.weight)&&h.weight>=0&&['stock','cash'].includes(h.type||'stock')&&((h.type||'stock')==='cash'||h.key||h.target))&&Math.abs(hs.reduce((s,h)=>s+h.weight,0)-100)<=0.05;})&&!!fs[0].as_of&&fs[0].as_of===fs[1].as_of;
       const reason=fs.some(f=>!f)?'底层数据缺失':fs.some(derivative)?'含杠杆或指数敞口，不作普通权重重叠率':fs[0].as_of!==fs[1].as_of?'披露日期不同':'权重范围不完整或含负权重';
       pairs.push({a:names[i],b:names[j],count:maps.every(m=>m.size)?shared.length:null,overlap:valid?shared.reduce((s,[id,w])=>s+Math.min(w,maps[1].get(id)),0):null,reason:valid?'':reason});
     }

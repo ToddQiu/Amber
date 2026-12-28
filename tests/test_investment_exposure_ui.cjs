@@ -145,9 +145,11 @@ test('same underlying merges fund legs while preserving direct holdings and sepa
     'US:SOXL':{weight_basis:'notional_exposure',risk_incomplete:true,as_of:'2026-12-18',
       risk_holdings:[...Array(9).fill(swap),stock]},
     'US:ABC':{holdings:[stock],as_of:'2026-12-17'}
-  });
+  },null,null,{now:'2026-12-21'});
   assert.equal(result.complete,false);
-  assert.deepEqual(result.missing,[]);
+  assert.equal(result.missing.length,2);
+  assert.match(result.missing.join(' '),/SOXL：.*尚未完全展开/);
+  assert.match(result.missing.join(' '),/ABC：披露权重合计 5.00%/);
   assert.equal(result.total,300);
   assert.equal(result.rows.length,2);
   const [index,intel]=result.rows;
@@ -162,6 +164,7 @@ test('same underlying merges fund legs while preserving direct holdings and sepa
   assert.match(csv,/US:SOXL 贡献金额/);
   assert.match(csv,/180,180,"2026-12-18"/);
   assert.match(csv,/US:ABC 贡献金额/);
+  assert.match(csv,/不完整：SOXL：.*尚未完全展开/);
   assert.match(csv,/100,10,110,/);
   const text=C.exposureCsv([{...intel,name:'=X,"a"\nB'}],'USD','配置计划',null);
   assert.match(text,/"'=X,""a"" B"/);

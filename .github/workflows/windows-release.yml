@@ -65,6 +65,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/test_portfolio_daily.cjs tests/test_etf_disclosure_lookthrough.cjs tests/test_etf_notional_lookthrough.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test tests/test_portfolio_research.cjs tests/test_investment_exposure_ui.cjs tests/test_investment_auto_exposure.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:NODE_PATH = "$PWD/.qa-runtime/release-test-tools/node_modules"
+          node --test tests/test_annotations_ui.cjs tests/test_indices_ui.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/test_native_window.cjs tests/test_local_backend.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/test_dashboard_performance.cjs tests/test_overlay_return.cjs tests/test_portfolio_navigation.cjs tests/test_portfolio_records_navigation.cjs tests/test_portfolio_recovery.cjs tests/test_research_refresh.cjs

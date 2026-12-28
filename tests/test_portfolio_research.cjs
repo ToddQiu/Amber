@@ -3,13 +3,21 @@ const C=require('../src/quant_news_monitor/ui/portfolio_research_core');
 const {fixture,loadPage}=require('./mini_harness.cjs');
 const now=Date.parse('2026-10-22T20:00:00Z'),DAY=86400000;
 function points(count=65){return Array.from({length:count},(_,i)=>({time:new Date(now-(count-i)*DAY).toISOString(),close:100+i+Math.sin(i),volume:1000+i}));}
-test('shared desktop and mini engines stay identical',()=>assert.equal(require('node:fs').readFileSync('src/quant_news_monitor/ui/portfolio_research_core.js','utf8'),require('node:fs').readFileSync('legacy/miniprogram/services/portfolio_research_core.js','utf8')));
-test('cash and complete coverage drive concentration, never normalize missing values away',()=>{
- const result=C.portfolio([{market:'US',symbol:'AAPL',name:'Apple',currency:'USD',sector:'Tech',value:80},{market:'US',symbol:'MSFT',value:20}],{cash_base:100,position_limit:35});
- assert.equal(result.max,40);assert.equal(result.top5,50);assert.equal(result.cash,50);assert.equal(result.alerts.length,1);
- const lots=C.portfolio([{market:'US',symbol:'AAPL',value:30},{market:'US',symbol:'AAPL',value:50},{market:'US',symbol:'MSFT',value:20}],{cash_base:100});assert.equal(lots.max,40);
- const missing=C.portfolio([{market:'US',symbol:'AAPL',value:null}],{cash_base:100});assert.equal(missing.max,null);assert.equal(missing.total,null);assert.deepEqual(missing.alerts,[]);
-});
+// The archived mini-program predates the desktop disclosure rules. Both still
+// use the same cash, valuation and concentration calculations.
+const archivedMini=require('../legacy/miniprogram/services/portfolio_research_core');
+for (const [name,core] of [['desktop',C],['archived mini-program',archivedMini]]) {
+ test(name+' counts cash, combines lots and suspends concentration when a value is missing',()=>{
+  const result=core.portfolio([{market:'US',symbol:'AAPL',name:'Apple',currency:'USD',sector:'Tech',value:80},{market:'US',symbol:'MSFT',value:20}],{cash_base:100,position_limit:35});
+  assert.equal(result.complete,true);assert.equal(result.total,200);
+  assert.equal(result.max,40);assert.equal(result.top5,50);assert.equal(result.cash,50);assert.equal(result.alerts.length,1);
+  const lots=core.portfolio([{market:'US',symbol:'AAPL',value:30},{market:'US',symbol:'AAPL',value:50},{market:'US',symbol:'MSFT',value:20}],{cash_base:100});
+  assert.equal(lots.max,40);assert.equal(lots.largest.length,2);assert.equal(lots.largest[0].value,80);
+  const missing=core.portfolio([{market:'US',symbol:'AAPL',value:null},{market:'US',symbol:'MSFT',value:80}],{cash_base:100});
+  assert.equal(missing.complete,false);assert.equal(missing.known,180);assert.equal(missing.missing,1);
+  assert.equal(missing.max,null);assert.equal(missing.total,null);assert.equal(missing.top5,null);assert.deepEqual(missing.alerts,[]);
+ });
+}
 test('returns align start AND end date; too few or constant samples have no correlation',()=>{
  const p=points();assert.ok(Math.abs(C.correlations({a:{points:p},b:{points:p}},now)[0].correlation-1)<1e-12);
  assert.equal(C.pearson(Array(30).fill(1),Array(30).fill(2)),null);
@@ -24,9 +32,18 @@ test('7-day returns require 8 prices; future bars and cancelled events do not va
  const frozen=C.freeze('US:AAPL',{points:points()},[{...event,status:'estimated'}],{direction:1,fee_bps:5,slippage_bps:5},now);
  assert.equal(frozen.created_at,new Date(now).toISOString());assert.equal(C.backtest([frozen],{'US:AAPL':{points:points()}},now).rows[0].status,'pending');
 });
-test('ETF lookthrough preserves raw weights, cash and negatives, merges by identifier not name',()=>{
- const result=C.lookthrough([{market:'US',symbol:'AAPL',name:'Apple',value:50},{market:'US',symbol:'IGV',value:100}],{IGV:{as_of:'2026-10-01',holdings:[{key:'US:AAPL',name:'Apple',type:'stock',weight:10},{key:'CASH:USD',name:'Cash',type:'cash',weight:-1}]}});
- assert.equal(result.overlaps[0].value,60);assert.equal(result.rows.find(r=>r.type==='cash').value,-1);assert.ok(result.unknown[0].includes('9.00'));
+test('ETF lookthrough preserves raw weights, identifiers and negative cash across the disclosure cutoff',()=>{
+ const positions=[{market:'US',symbol:'AAPL',name:'Apple',value:50},{market:'US',symbol:'IGV',value:100}];
+ const funds={IGV:{as_of:'2026-10-01',holdings:[{key:'US:AAPL',name:'Apple Inc.',type:'stock',weight:10},{key:'CASH:USD',name:'Cash',type:'cash',weight:-1}]}};
+ for (const [date,age,expired] of [['2026-10-15',14,false],['2026-10-16',15,true]]) {
+  const result=C.lookthrough(positions,funds,{now:date,cash_base:0});
+  assert.equal(result.overlaps[0].target,'US:AAPL');assert.equal(result.overlaps[0].value,60);
+  assert.equal(result.rows.find(r=>r.type==='cash').value,-1);
+  assert.equal(result.complete,false);
+  assert.equal(result.dates[0].age_days,age);assert.equal(result.dates[0].expired,expired);
+  assert.ok(result.unknown.some(message=>message.includes('披露权重合计 9.00%')));
+  assert.equal(result.unknown.some(message=>message.includes('披露已过期')),expired);
+ }
 });
 test('post dedup and imported observation time prevent retrospective backfill from becoming a tradable signal',()=>{
  const post={source:'News',title:'Same title',published_at:'2026-10-20T00:00:00Z',observed_at:'2026-10-21T00:00:00Z',url:'https://news.example/a'};

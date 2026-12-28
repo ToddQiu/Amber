@@ -248,7 +248,7 @@
     const cash=M.mode==='target'?{currency,name:'预留现金',amount:p.cash_target,source:'配置计划'}:
       book?{currency,name:'账本现金',amount:book.accounts.some(a=>a.currency!==currency&&a.cash!==0)?null:book.accounts.reduce((sum,a)=>sum+a.cash,0),source:'方案账本'}:
       {currency,name:'库存现金',amount:summary.cash_base,source:summary.cash_status==='estimated'?'自动估算':summary.cash_status==='manual'?'手动录入':'账户余额'};
-    const result=C.exposure(inputs,exposureFunds(p),M.mode==='target'?p.budget:null,cash);
+    const result=C.exposure(inputs,exposureFunds(p),M.mode==='target'?p.budget:null,cash,M.mode==='target'?{denominator_definition:'总预算'}:{});
     const basis=M.mode==='target'?'总预算':Number.isFinite(cash.amount)?'证券市值＋现金':'证券市值（现金待核实）';
     const ticker=key=>key.split(':').at(-1);
     const names={'US:GDX':'VanEck 金矿 ETF','US:GDXJ':'VanEck 小盘金银矿 ETF'};
@@ -271,7 +271,7 @@
     });
     M.page=Math.min(M.page,Math.max(0,Math.ceil(filtered.length/50)-1));
     const page=filtered.slice(M.page*50,M.page*50+50);
-    M.exposureView={rows:filtered,currency,mode:modes[M.mode],base:result.denominator};
+    M.exposureView={rows:filtered,currency,mode:modes[M.mode],base:result.denominator,meta:result.rows.exposureMeta};
     const proxy=filtered.flatMap(r=>r.sources).find(s=>s.proxy)?.proxy;
     const notices=[...result.missing];
     let pending=0;
@@ -385,9 +385,9 @@
     dialog.showModal();
   }
   function downloadExposure() {
-    const {rows,currency,mode,base}=M.exposureView;
+    const {rows,currency,mode,base,meta}=M.exposureView;
     if(!rows.length)return;
-    const csv=C.exposureCsv(rows,currency,mode,base);
+    const csv=C.exposureCsv(rows,currency,mode,base,meta);
     const link=document.createElement('a');
     link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
     link.download=`ETF穿透-${state.dashboard?.portfolio?.name||'组合'}-${mode}-${today()}.csv`;

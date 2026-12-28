@@ -60,6 +60,27 @@ test('cash follows account currency, updates, stays outside stock and fund filte
 });
 const fund=(symbol='588000.SS',date='2026-09-30',weight=25)=>({symbol,as_of:date,coverage:'disclosed_top_holdings',holdings:[{key:'CN:600519.SS',name:'A',weight}]});
 
+test('filtered download keeps portfolio warnings even when only a direct position is visible',async()=>{
+  const h=harness(), portfolio=h.state.dashboard.portfolio;
+  portfolio.positions=[position(),{market:'US',symbol:'MSFT',name:'Microsoft',market_value_cny:200}];
+  portfolio.summary={cash_base:50,cash_status:'manual'};
+  h.run('keepFund('+JSON.stringify(fund('588000.SS',new Date().toISOString().slice(0,10),9))+')');
+  h.M.scope='direct';
+  let file;
+  h.context.document.createElement=()=>({click(){}});
+  Object.assign(h.context,{esc:String,num:String,td:String,money:String,icon:()=>'',markSort:()=>'',
+    sortHeader:String,compareValues:(a,b)=>b-a,table:(headers,rows)=>rows.join(''),
+    Blob,URL:{createObjectURL:blob=>{file=blob;return 'blob:test';}},today:()=>'',setTimeout(){}});
+  vm.runInContext(exposure+source.slice(source.indexOf('  function downloadExposure('),source.indexOf('  async function action(')),h.context);
+  h.run('renderExposure();downloadExposure()');
+  const csv=await file.text();
+  assert.match(csv,/US:MSFT/);
+  assert.doesNotMatch(csv,/CN:600519|须与页面完整性标记一同核对/);
+  assert.match(csv,/不完整：科创50：部分持仓披露/);
+  assert.match(csv,/证券市值\+库存现金/);
+  assert.match(csv,/,1250,/);
+});
+
 test('actual ETF exposure needs no configuration plan and retains partial disclosure weights',()=>{
   const h=harness();h.state.dashboard.portfolio.positions=[position()];
   h.run('keepFund('+JSON.stringify(fund())+')');
