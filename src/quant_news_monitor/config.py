@@ -57,6 +57,13 @@ def _resolve(base: Path, value: str) -> Path:
     return path if path.is_absolute() else (base / path).resolve()
 
 
+# Online news detection must not hammer free RSS endpoints: a 60-second poll
+# over a ~70-symbol watchlist fires hundreds of requests per round. Five
+# minutes is the floor for live network RSS cycles; explicit offline/local
+# intervals continue to round-trip unchanged on AppConfig.news_interval_seconds.
+MIN_NEWS_POLL_SECONDS = 300
+
+
 member_credentials = ContextVar("hosted_member_credentials", default=None)
 
 

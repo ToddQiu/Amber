@@ -923,6 +923,54 @@
     result.note+=' 所用PE是当前前瞻PE，不是未来期末PE；未做独立现金流折现，不能把结果当成未来可兑现价格。';
     return result;
   }
-  const api={finite,pearson,bars,returns,portfolio,correlations,portfolioPerformance,lookthrough,retrospective,researchHistory,eventStudy,eventKey,rememberEvents,newsEventLeads,eventDraft,eventFollowup,peers,peerRows,peerProfile,peerAnalysis,dividendTerms,dividendDisclosure,dedupePosts,attention,sampleAttention,propagation,attentionPrice,attentionBacktest,ATTENTION_VERSION,validateImport,freeze,backtest,portfolioReport,researchMetrics,peerInsights,earningsOutlook,valuationScenario,consensusSnapshot,consensusModel,classificationRows,classificationName,disclosureAge,DISCLOSURE_STALE_DAYS};
+  // 细分行业穿透敞口：固定映射（美股代码 → 细分行业与杠杆倍数），
+  // 未映射标的归入「未分类」按 1 倍计，不丢数。穿透有效敞口 = 名义市值 × 倍数。
+  const industryGroups=[
+    {name:'贵金属(金矿)',members:[['GDXU',3]]},
+    {name:'半导体',members:[['SOXL',3],['INTC',1],['MRVL',1]]},
+    {name:'AI 基建与软件',members:[['AIPO',1],['GOOG',1],['ANT',1]]},
+    {name:'金融/投行',members:[['MS',1]]},
+    {name:'稀土与资源',members:[['MP',1]]},
+    {name:'量子计算',members:[['IONQ',1],['QNT',1]]},
+    {name:'网络安全',members:[['BUG',1]]}
+  ];
+  function industryExposure(positions,account={},options={}) {
+    const lookup=new Map();
+    industryGroups.forEach((group,index)=>group.members.forEach(([symbol,leverage],order)=>lookup.set(symbol,{index,leverage,order})));
+    const groups=industryGroups.map(group=>({name:group.name,tickers:[],seen:new Set(),nominal:0,effective:0}));
+    const unclassified={name:'未分类',tickers:[],seen:new Set(),nominal:0,effective:0};
+    let missing=0;
+    for(const row of positions||[]){
+      const value=finite(row.value)?row.value:finite(row.market_value_base)?row.market_value_base:null;
+      const symbol=String(row.symbol||'').toUpperCase();
+      const mapped=row.market==='US'?lookup.get(symbol):undefined;
+      const group=mapped?groups[mapped.index]:unclassified;
+      const label=mapped?(mapped.leverage>1?symbol+' ('+mapped.leverage+'x)':symbol):(row.market&&row.market!=='US'?row.market+':'+symbol:symbol);
+      if(!group.seen.has(label)){group.seen.add(label);group.tickers.push({label,order:mapped?mapped.order:group.tickers.length});}
+      if(value===null){missing++;continue;}
+      group.nominal+=value;
+      group.effective+=value*(mapped?mapped.leverage:1);
+    }
+    const rows=[...groups,unclassified].filter(group=>group.tickers.length);
+    const nominalTotal=rows.reduce((sum,group)=>sum+group.nominal,0);
+    const effectiveTotal=rows.reduce((sum,group)=>sum+group.effective,0);
+    const cash=finite(account.cash_base)?account.cash_base:0;
+    const receivable=finite(account.receivable_base)?account.receivable_base:0;
+    const payable=finite(account.payable_base)?account.payable_base:0;
+    const netAssets=nominalTotal+cash+receivable-payable;
+    const basis=options.basis==='invested'?'invested':'total';
+    const denominator=basis==='invested'?nominalTotal:netAssets;
+    const share=(value,total)=>total>0?value/total*100:null;
+    return {basis,missing,nominalTotal,effectiveTotal,netAssets,denominator,
+      rows:rows.map(group=>{
+        const nominalWeight=share(group.nominal,nominalTotal),effectiveWeight=share(group.effective,effectiveTotal);
+        return {name:group.name,
+          tickers:group.tickers.sort((a,b)=>a.order-b.order).map(ticker=>ticker.label),
+          nominal:group.nominal,effective:group.effective,nominalWeight,effectiveWeight,
+          netWeight:share(group.effective,denominator),
+          weightChange:nominalWeight===null||effectiveWeight===null?null:effectiveWeight-nominalWeight};
+      })};
+  }
+  const api={finite,pearson,bars,returns,portfolio,correlations,portfolioPerformance,lookthrough,retrospective,researchHistory,eventStudy,eventKey,rememberEvents,newsEventLeads,eventDraft,eventFollowup,peers,peerRows,peerProfile,peerAnalysis,dividendTerms,dividendDisclosure,dedupePosts,attention,sampleAttention,propagation,attentionPrice,attentionBacktest,ATTENTION_VERSION,validateImport,freeze,backtest,portfolioReport,researchMetrics,peerInsights,earningsOutlook,valuationScenario,consensusSnapshot,consensusModel,classificationRows,classificationName,industryExposure,disclosureAge,DISCLOSURE_STALE_DAYS};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.STockPortfolioResearch=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

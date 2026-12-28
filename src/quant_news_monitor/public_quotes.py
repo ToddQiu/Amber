@@ -26,7 +26,7 @@ def cnbc_quote(symbol, timeout):
     return rows[0]
 
 
-def cnbc_us_price(symbol, timeout):
+def cnbc_us_price(symbol, timeout, *, allow_stale=False):
     from .us_sessions import us_quote_fields
     code = CNBC_INDICES.get(symbol, symbol)
     row = cnbc_quote(code, timeout)
@@ -43,7 +43,9 @@ def cnbc_us_price(symbol, timeout):
     previous = float(str(row.get("previous_day_closing") or 0).replace(",", ""))
     source = {"symbol": symbol, "currency": "USD", "source": "CNBC", "source_url": "https://www.cnbc.com/quotes/" + code}
     if kind == "INDEX":
-        if not 0 <= (datetime.now(timezone.utc) - stamp).total_seconds() <= 120:
+        # Outside regular hours there is no quote younger than 120s; callers
+        # that accept a marked-delayed close pass allow_stale=True.
+        if not allow_stale and not 0 <= (datetime.now(timezone.utc) - stamp).total_seconds() <= 120:
             raise ValueError("尚未取得当前指数点位")
         return dict(source, price=regular, quote_time=stamp.isoformat(), previous_close=previous or None,
                     change=regular-previous if previous else None, change_pct=(regular/previous-1)*100 if previous else None)

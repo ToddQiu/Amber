@@ -377,6 +377,30 @@ class PortfolioTradeTests(unittest.TestCase):
         finally:
             server.shutdown(); server.server_close(); worker.join()
 
+    def test_purchase_settles_manual_cash_and_preserves_net_cost_basis(self):
+        self.store.set_portfolio_account({"cash_balances": {"USD": 3000, "CNY": 100}})
+        opened = self.store.add_position({
+            "market": "US", "symbol": "AAPL", "quantity": 5, "average_cost": 200,
+            "opening_trade": {"trade_date": "2026-11-01", "fee": 3, "request_id": "open-aapl"},
+        })
+        self.assertAlmostEqual(opened["average_cost"], 200.6)
+        self.assertEqual(self.account()["cash_balances"], {"USD": 1997.0, "CNY": 100.0})
+        # Adding shares deducts manual cash and updates net invested cost; legacy buy without fee leaves cash unchanged.
+        added = self.store.adjust_position({
+            "market": "US", "symbol": "AAPL", "action": "buy", "quantity": 5,
+            "execution_price": 220, "fee": 2, "trade_date": "2026-11-02", "request_id": "add-aapl",
+        })
+        self.assertAlmostEqual(added["average_cost"], 210.5)
+        self.assertEqual(self.account()["cash_balances"], {"USD": 895.0, "CNY": 100.0})
+        sold = self.store.adjust_position({
+            "market": "US", "symbol": "AAPL", "action": "sell", "quantity": 5,
+            "execution_price": 250, "fee": 5, "trade_date": "2026-11-03",
+            "cost_fees_confirmed": True, "request_id": "sell-aapl",
+        })
+        # Net cost remaining = 2105 - (5*250 - 5) = 860 -> 172/share; manual cash = 895 + 1245 = 2140.
+        self.assertAlmostEqual(sold["average_cost"], 172.0)
+        self.assertEqual(self.account()["cash_balances"], {"USD": 2140.0, "CNY": 100.0})
+
 
 if __name__ == '__main__':
     unittest.main()

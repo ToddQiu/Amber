@@ -9,10 +9,13 @@
 | 主线与持仓 | [桌面服务](desktop/server_entry.py) · [网站](src/quant_news_monitor/hosted.py) · [界面](src/quant_news_monitor/ui/) | 桌面读写本机工作区。网站独立校验账号、空间和组合 |
 | 行情与数据 | [共享行情服务](src/quant_news_monitor/shared_services.py) · [资产报价](src/quant_news_monitor/asset_quotes.py) | 复用公共行情，用户账本按空间隔离 |
 | 研究与估值 | [研究缓存](src/quant_news_monitor/research_ledger.py) · [PE‑TTM](src/quant_news_monitor/portfolio_valuation.py) | 查发布日期、指标口径和证据覆盖，保留缺失原因 |
-| 运维与桌面 | [工作区](desktop/portable-backend.cjs) · [桌面壳](desktop/main.cjs) · [安装包](scripts/build_desktop_package.py) | 本地工作台只监听 127.0.0.1，安装包独立更新，暂缓网站部署 |
+| 运维与桌面 | [工作区](desktop/portable-backend.cjs) · [桌面壳](desktop/main.cjs) · [安装包](scripts/build_desktop_package.py) | 桌面只监听 127.0.0.1；网站共用服务已对齐同版代码，安装包由 GitHub Releases 独立分发 |
 | 小程序 | [云端候选](miniprogram-cloud/README.md) · [历史分支](legacy/README.md) | 新开发从云端候选开始，旧直连版已归档 |
 
 ## 版本与核对方法
+
+- 12 月 28 日完成桌面快捷方式、本地仓库、GitHub `main` 与雨云生产服务器四端对齐。线上独有修改（手动库存现金买入扣减、细分行业穿透敞口、英译中专有名词保护及子进程换行修复）与 `fix/p0-p1-news-sync`（`6d6c4a6` 新闻降频缓存与退避旧缓存兜底、跨源标题去重、中韩美指数多源回退及界面交互改进）已无损合入 `1.3.1` 主线，保留跨进程配置锁、净投入成本、视图保留与 ETF 部分披露规则。本机全量回归通过 598 项 Python 测试（含 268 项子测试）、712 项 Node 测试及 7 项归档页测试，隔离临时配置下隐藏 Electron 双次启动检查通过。
+- 同日备份云服务器运行包、账号库及各空间配置至 `/var/backups/stock-align-20261228` 后完成原子升级，并对全部工作空间 `research.db` 按体积升序做复制式整理与历史 `forecast_inputs` 无损压缩，净释放 `8.09 GiB`（系统盘从 `86%` 降至 `57%`，可用约 `13 GiB`，`integrity_check=ok`）。服务重启零异常，LF 归一化后本机与线上健康接口的 `build_id` / `ui_build_id` 完全一致，登录页（200）、未授权健康检查（401）及已授权各空间组合快照、日结对账接口均核验正常（本机经系统代理 HTTPS 可达，直连仍受网络链路限制）。本地工作区已备份原配置并同步最新云端账本、白名单与日结文件，本机 `research.db` 同步瘦身约 `465 MiB`。网站原有的旧 1.2.0 下载入口按约定保持未动。
 
 - 12 月 28 日 Windows 本地版 1.3.1 保留已加载的页面，后台更新。隐藏 Electron 在独立临时账本下模拟离开 10 分钟和延迟返回，验证同一组合立即可见、等待期间内容保留、响应后数据更新及重启保存。另测快速切页、旧响应、并发记账及预测依据读写与导出。未在真实账户上交易，未部署云服务器。
 - 1.3.1 的 [Windows 构建 76](https://github.com/ToddQiu/STock/actions/runs/52157327798) 和 [Linux 检查 68](https://github.com/ToddQiu/STock/actions/runs/52157327719) 已通过。[本地版安装包](https://github.com/ToddQiu/STock/releases/tag/v1.3.1-build.76.1) 对应主线 `921f9a2`，未签名。新格式仅写入新增的大份预测依据，旧客户端无法读取新增压缩记录。
@@ -60,6 +63,6 @@
 - 12 月 14 日已发布 `9dcc5da` 的持仓工具栏共用样式。公网返回的 CSS 与提交一致，健康检查正常。16 项界面测试已通过。用线上工具栏、脚本和样式在隔离环境分别验证无桌面桥接的网页模式与隐藏的 1.2.0 桌面壳，覆盖同排、窄窗换行和五个页签切换。未在真实账号中操作持仓。
 
 - 私有仓库为 [ToddQiu/STock](https://github.com/ToddQiu/STock)，主分支为 `main`。用 Git 和远端实际提交判断是否同步。旧的按日期命名的交接稿仅供追溯。
-- [桌面版本](desktop/package.json) 为 **1.3.0 本地版**。网站原有的 1.2.0 属于旧云端客户端。本次未访问、更新或验证网站。
+- [桌面版本](desktop/package.json) 为 **1.3.1 本地版**（桌面快捷方式直连本机源码工作区 `127.0.0.1`；网站原有的 1.2.0 下载包属于旧云端客户端，按约定未改动）。
 - 12 月 1 日的部署记录包括共享行情服务、研究缓存修复及桌面 1.2.0。12 月 12 日整理版本和交接资料，未重新部署业务或替换网站安装包。
 - 客户端按[当前发布约定](DECISIONS.md)独立验证。项目内未跟踪的本地运维记录、凭据、数据库、私人导入和历史截图不进入源码同步。

@@ -94,3 +94,27 @@ test('leaving research during refresh releases the spinner and rejects late UI w
  fixture();const service=require('../legacy/miniprogram/services/portfolio_research'),page=loadPage('portfolio-research');let finish,valid;
  service.refresh=async(target,progress,active)=>{valid=active;await new Promise(r=>finish=r);};page.onShow();const pending=page.refresh();assert.equal(page.data.loading,true);page.onHide();page.onShow();assert.equal(page.data.loading,false);assert.equal(valid(),false);finish();await pending;assert.equal(page.data.loading,false);
 });
+
+test('industryExposure expands 3x leveraged ETFs and preserves unmapped holdings without losing value',()=>{
+ const positions=[
+  {market:'US',symbol:'SOXL',value:100},
+  {market:'US',symbol:'INTC',value:50},
+  {market:'US',symbol:'MP',value:50},
+  {market:'HK',symbol:'0700.HK',value:100},
+ ];
+ const total=C.industryExposure(positions,{cash_base:100},{basis:'total'});
+ assert.equal(total.nominalTotal,300);
+ assert.equal(total.effectiveTotal,500);
+ assert.equal(total.netAssets,400);
+ const semi=total.rows.find(r=>r.name==='半导体');
+ assert.deepEqual(semi.tickers,['SOXL (3x)','INTC']);
+ assert.equal(semi.nominal,150);
+ assert.equal(semi.effective,350);
+ assert.ok(Math.abs(semi.nominalWeight-50)<1e-9);
+ assert.ok(Math.abs(semi.effectiveWeight-70)<1e-9);
+ assert.ok(Math.abs(semi.netWeight-87.5)<1e-9);
+ assert.ok(Math.abs(semi.weightChange-20)<1e-9);
+ const unmapped=total.rows.find(r=>r.name==='未分类');
+ assert.deepEqual(unmapped.tickers,['HK:0700.HK']);
+ assert.equal(unmapped.effective,100);
+});

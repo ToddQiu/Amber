@@ -70,7 +70,7 @@ class GoogleNewsRssSource:
     name = "google-news-rss"
     is_network = True
 
-    def __init__(self, timeout_seconds: int = 12, *, cache_seconds: int = 15, chinese: bool = False):
+    def __init__(self, timeout_seconds: int = 12, *, cache_seconds: int = 900, chinese: bool = False):
         self.timeout_seconds = timeout_seconds
         self.cache_seconds = cache_seconds
         self.chinese = chinese
@@ -93,7 +93,9 @@ class GoogleNewsRssSource:
             relevant = _recent_matching_items(feed_items,watch)
             return [_to_news_item(raw, watch) for raw in relevant[:max_items]]
 
-        items, self.errors = _collect_watchlist(watchlist, collect_watch)
+        # Google News RSS rate-limits parallel bursts; 2 workers plus the
+        # transport's per-host pacing keep one round under the limit.
+        items, self.errors = _collect_watchlist(watchlist, collect_watch, max_workers=2)
         if self.errors and not items:
             raise RuntimeError("；".join(self.errors[:3]))
         return items
@@ -103,7 +105,7 @@ class YahooFinanceRssSource:
     name = "yahoo-finance-rss"
     is_network = True
 
-    def __init__(self, timeout_seconds: int = 12, *, cache_seconds: int = 15):
+    def __init__(self, timeout_seconds: int = 12, *, cache_seconds: int = 600):
         self.timeout_seconds = timeout_seconds
         self.cache_seconds = cache_seconds
         self.errors: list[str] = []
@@ -139,7 +141,7 @@ class BingNewsRssSource:
     name = "bing-news-rss"
     is_network = True
 
-    def __init__(self, timeout_seconds: int = 12, *, cache_seconds: int = 15):
+    def __init__(self, timeout_seconds: int = 12, *, cache_seconds: int = 600):
         self.timeout_seconds = timeout_seconds
         self.cache_seconds = cache_seconds
         self.errors: list[str] = []
@@ -181,7 +183,7 @@ class BingNewsRssSource:
 class CustomRssSource:
     is_network = True
 
-    def __init__(self, name: str, url: str, timeout_seconds: int = 15, *, cache_seconds: int = 15):
+    def __init__(self, name: str, url: str, timeout_seconds: int = 15, *, cache_seconds: int = 600):
         self.name = name
         self.url = url
         self.timeout_seconds = timeout_seconds
@@ -206,10 +208,12 @@ class CustomRssSource:
 def _collect_watchlist(
     watchlist: tuple[WatchItem, ...],
     collector: Callable[[WatchItem], list[NewsItem]],
+    *,
+    max_workers: int = 8,
 ) -> tuple[list[NewsItem], list[str]]:
     items: list[NewsItem] = []
     errors: list[str] = []
-    worker_count = min(8, max(1, len(watchlist)))
+    worker_count = min(max_workers, max(1, len(watchlist)))
     with ThreadPoolExecutor(max_workers=worker_count) as executor:
         futures = {executor.submit(collector, watch): watch for watch in watchlist}
         for future in as_completed(futures):

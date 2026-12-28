@@ -146,7 +146,10 @@ class IndexLiveSessionTests(unittest.TestCase):
                 monitor.configure([definition["id"]])
                 data = payload(definition, now)
                 data["chart"]["result"][0]["meta"]["exchangeDataDelayedBy"] = 0
-                with patch("quant_news_monitor.index_monitor._request_json", return_value=data):
+                # The quote path tries CNBC first during US hours; keep this
+                # fixture test hermetic by making CNBC unavailable.
+                with patch("quant_news_monitor.index_monitor._request_json", return_value=data), \
+                        patch("quant_news_monitor.public_quotes.cnbc_us_price", side_effect=ValueError("CNBC unavailable in tests")):
                     fresh = monitor.refresh()["quotes"][0]
                 self.assertEqual(fresh["status"], "live")
                 self.assertEqual(fresh["delay_status"], "reported_realtime")

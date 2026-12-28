@@ -418,10 +418,21 @@ class ResearchLedger:
                 )
                 while batch := cursor.fetchmany(500):
                     kept_expected += len(batch)
+                    packed_batch = []
+                    for row in batch:
+                        payload = row["payload"]
+                        if row["kind"] == "forecast_inputs" and isinstance(payload, str):
+                            stored, computed_sha = encode_input("forecast_inputs", payload)
+                            if computed_sha == row["sha256"]:
+                                payload = stored
+                        packed_batch.append((
+                            row["id"], row["kind"], row["identity"], row["version"],
+                            row["observed_at"], row["published_at"], payload, row["sha256"],
+                        ))
                     dst.executemany(
                         "INSERT INTO input_versions(id,kind,identity,version,observed_at,published_at,payload,sha256) "
                         "VALUES(?,?,?,?,?,?,?,?)",
-                        [tuple(row) for row in batch],
+                        packed_batch,
                     )
 
                 has_src_cache = src.execute(

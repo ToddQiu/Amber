@@ -105,30 +105,96 @@ def _empty_quote(definition: dict) -> dict:
             "session_start": None, "session_end": None, "market_status": None}
 
 
+def _fetch_cn_index_sina(definition: dict, timeout_seconds: int, tencent_error: Exception) -> dict:
+    """Fallback for 上证/科创50 when Tencent's quote endpoint is unreachable.
+
+    Sina's public quote text (GBK): name, open, previous close, price, high,
+    low, ..., date, time. Verified live 2026-12-11.
+    """
+    import urllib.request
+
+    code = {"shanghai": "sh000001", "star50": "sh000688"}[definition["id"]]
+    request = urllib.request.Request(
+        f"https://hq.sinajs.cn/list={code}",
+        headers={"User-Agent": "Mozilla/5.0", "Referer": "https://finance.sina.com.cn/"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=min(timeout_seconds, 5)) as response:
+            raw = response.read(4096).decode("gbk", errors="replace")
+    except Exception as exc:
+        raise ValueError(f"指数行情暂不可用（腾讯: {tencent_error}；新浪: {exc}）") from exc
+    fields = raw.split('"')[1].split(",") if '"' in raw else []
+    try:
+        price = _number(fields[3])
+        previous = _number(fields[2])
+        if price is None or price <= 0:
+            raise ValueError("Missing positive finite index value")
+        stamp = datetime.strptime(f"{fields[30]} {fields[31]}", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=ZoneInfo("Asia/Shanghai"))
+    except (IndexError, ValueError) as exc:
+        raise ValueError(f"指数行情暂不可用（腾讯: {tencent_error}；新浪响应无效）") from exc
+    return {**_empty_quote(definition), "price": price, "previous_close": previous,
+            "change": price - previous if previous else None,
+            "change_pct": _number((price / previous - 1) * 100) if previous else None,
+            "quote_time": iso_utc(stamp), "day_high": _number(fields[4]), "day_low": _number(fields[5]),
+            "provider_currency": "CNY", "delay_seconds": None, "delay_status": "unknown",
+            "market_status": None, "source": "新浪财经 · 公开参考",
+            "source_url": f"https://finance.sina.com.cn/realstock/company/{code}/nc.shtml"}
+
+
 def _fetch_index_quote(definition: dict, timeout_seconds: int) -> dict:
     if definition["id"] == "kospi":
         return _fetch_kospi_quote(definition, timeout_seconds)
     if definition["id"] in {"star50", "shanghai"}:
-        row = fetch_tencent_quote("CN", definition["symbol"], min(timeout_seconds, 5))
+        try:
+            row = fetch_tencent_quote("CN", definition["symbol"], min(timeout_seconds, 5))
+        except Exception as exc:
+            return _fetch_cn_index_sina(definition, timeout_seconds, exc)
         previous = row["previous_close"]
         return {**_empty_quote(definition), **{key: row[key] for key in (
             "price", "previous_close", "change_pct", "quote_time", "day_high", "day_low")},
             "change": row["price"] - previous if previous else None, "provider_currency": "CNY",
             "delay_seconds": 0 if row.get("status") == "live" else None,
             "market_status": "OPEN" if row.get("status") == "live" else None}
-    encoded = quote(definition["symbol"], safe="")
     from .public_quotes import cnbc_us_price
     from .us_sessions import us_scheduled_periods, session_at
     now = utc_now()
     periods = us_scheduled_periods(now)
-    if session_at(periods, now.timestamp()) == "regular":
+    session = session_at(periods, now.timestamp())
+    if session == "regular":
+        # Regular hours: CNBC first (fresh quote), Yahoo as fallback.
         try:
             tick = cnbc_us_price(definition["symbol"], min(timeout_seconds, 5))
-            return {**_empty_quote(definition), **tick, "provider_currency":"USD", "currency":None,
-                    "session_start":periods["regular"]["start"], "session_end":periods["regular"]["end"],
-                    "delay_seconds":0, "delay_status":"reported_realtime"}
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
+            return {**_empty_quote(definition), **tick, "provider_currency": "USD", "currency": None,
+                    "session_start": periods["regular"]["start"], "session_end": periods["regular"]["end"],
+                    "delay_seconds": 0, "delay_status": "reported_realtime"}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            cnbc_error = exc
+        try:
+            return _fetch_yahoo_index_quote(definition, timeout_seconds)
+        except Exception as exc:
+            raise ValueError(f"指数行情暂不可用（CNBC: {cnbc_error}；Yahoo: {exc}）") from exc
+    # Outside regular hours Yahoo used to be the only source, and its chart
+    # API now returns 429 for unauthenticated requests. Try it first (its
+    # fixtures stay mockable in tests), then fall back to CNBC's last quote,
+    # accepted stale and labelled delayed instead of leaving the index blank.
+    try:
+        return _fetch_yahoo_index_quote(definition, timeout_seconds)
+    except Exception as exc:
+        yahoo_error = exc
+    try:
+        tick = cnbc_us_price(definition["symbol"], min(timeout_seconds, 5), allow_stale=True)
+        quote_age = (now - _timestamp(tick["quote_time"])).total_seconds() if tick.get("quote_time") else None
+        fresh = quote_age is not None and 0 <= quote_age <= 120
+        return {**_empty_quote(definition), **tick, "provider_currency": "USD", "currency": None,
+                "session_start": periods["regular"]["start"], "session_end": periods["regular"]["end"],
+                "delay_seconds": 0 if fresh else None, "delay_status": "reported_realtime" if fresh else "delayed"}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"指数行情暂不可用（Yahoo: {yahoo_error}；CNBC: {exc}）") from exc
+
+
+def _fetch_yahoo_index_quote(definition: dict, timeout_seconds: int) -> dict:
+    encoded = quote(definition["symbol"], safe="")
     payload = _request_json(
         f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded}?interval=1d&range=1d&includePrePost=false",
         timeout_seconds=timeout_seconds,
@@ -168,6 +234,39 @@ def _fetch_index_quote(definition: dict, timeout_seconds: int) -> dict:
 
 
 def _fetch_kospi_quote(definition: dict, timeout_seconds: int) -> dict:
+    try:
+        return _fetch_kospi_polling(definition, timeout_seconds)
+    except OSError as exc:
+        last_error = exc
+    # The polling API can fail transport outside KR trading hours; the daily
+    # chart still gives the last close, labelled delayed instead of blank.
+    # Invalid polling payloads (ValueError) still raise directly.
+    import json as _json
+    import urllib.request as _request
+
+    request = _request.Request("https://api.stock.naver.com/chart/domestic/index/KOSPI/day",
+                               headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with _request.urlopen(request, timeout=timeout_seconds) as response:
+            rows = _json.loads(response.read(200_000))
+        last = rows[-1]
+        price = _number(last["closePrice"])
+        if price is None or price <= 0:
+            raise ValueError("Missing positive finite index value")
+        day = datetime.strptime(str(last["localDate"]), "%Y%m%d").date()
+        stamp = datetime.combine(day, clock_time(15, 30), tzinfo=ZoneInfo("Asia/Seoul"))
+        previous = _number(rows[-2]["closePrice"]) if len(rows) > 1 else None
+    except (KeyError, IndexError, TypeError, ValueError, OSError) as exc:
+        raise ValueError(f"KOSPI 行情暂不可用（轮询: {last_error}；日线: {exc}）") from exc
+    return {**_empty_quote(definition), "price": price, "quote_time": iso_utc(stamp),
+            "previous_close": previous, "change": price - previous if previous else None,
+            "change_pct": _number((price / previous - 1) * 100) if previous else None,
+            "day_high": _number(last.get("highPrice")), "day_low": _number(last.get("lowPrice")),
+            "provider_currency": "KRW", "delay_seconds": None, "delay_status": "delayed",
+            "market_status": None, "source_note": "Naver 日线收盘（轮询接口暂不可用）"}
+
+
+def _fetch_kospi_polling(definition: dict, timeout_seconds: int) -> dict:
     payload = _request_json("https://polling.finance.naver.com/api/realtime/domestic/index/KOSPI",
                             timeout_seconds=timeout_seconds)
     try:

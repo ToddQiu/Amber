@@ -448,6 +448,7 @@ class ConfigStore:
                 trade.update(request, cycle_id=trade["id"])
                 if source:
                     trade["whitelist_source"] = dict(source)
+                portfolio_cash.settle_buy(portfolio, trade)
                 portfolio.setdefault("trades", []).append(trade)
             else:
                 portfolio.setdefault("position_imports", []).append(portfolio_trades.initial_position_record(position))
@@ -725,6 +726,7 @@ class ConfigStore:
                 position["cost_basis_total"] = str(updated_cost)
                 _store_net_cost(position, updated_net, updated_quantity)
                 position["cost_fees_complete"] = fee is not None and position.get("cost_fees_complete") is True
+                portfolio_cash.settle_buy(account, trade)
             trade.update(request)
             if source:
                 trade["whitelist_source"] = dict(source)

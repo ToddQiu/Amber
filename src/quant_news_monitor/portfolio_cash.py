@@ -54,3 +54,31 @@ def settle_sale(account, trade):
         account.pop("cash", None)
         account.pop("cash_currency", None)
     trade["cash_posted"] = float(proceeds)
+
+
+def settle_buy(account, trade):
+    """Post an actual purchase to manual cash, mirroring settle_sale."""
+    from .portfolio_trades import trade_details
+
+    if mode(account) != "manual" or trade["origin"] not in {"opening", "adjust"} or trade["action"] != "buy":
+        return
+    movement = trade_details(trade)["cash_change"]
+    if movement is None:
+        trade["cash_posted"] = None  # Legacy submission without an explicit buying fee.
+        return
+    currency = trade["currency"]
+    posted = Decimal(str(trade.get("cash_posted") or 0))
+    outflow = Decimal(str(movement)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    amounts = balances(account)
+    amounts[currency] = Decimal(str(amounts.get(currency, 0))) + outflow - posted
+    # A purchase may take manual cash negative (margin); keep two decimals
+    # instead of normalize_balances, which rejects negative manual input.
+    amounts = {key: float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+               for key, value in amounts.items()}
+    if "cash_balances" not in account and len(amounts) == 1:
+        account["cash"] = amounts[currency]
+    else:
+        account["cash_balances"] = amounts
+        account.pop("cash", None)
+        account.pop("cash_currency", None)
+    trade["cash_posted"] = float(outflow)

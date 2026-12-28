@@ -170,6 +170,8 @@
   #portfolio-insights .pr-quality { margin:6px 0; }
   #portfolio-insights .pr-overview-grid th,#portfolio-insights .pr-overview-grid td { padding:6px 8px; }
 }
+#pr-industry-exposure td:first-child { white-space:nowrap; }
+#pr-industry-exposure td:nth-child(n+3),#pr-industry-exposure th:nth-child(n+3) { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
 
 /* Daily P&L uses a signed coral / blue calendar distinct from the quote ticker. */
 #portfolio-insights .pr-analysis-navigation .pr-tabs { overflow-x:auto; }

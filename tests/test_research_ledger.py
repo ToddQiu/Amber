@@ -269,5 +269,27 @@ class ForwardMonitorTests(unittest.TestCase):
         self.monitor.step()
         self.assertEqual(self.ledger.forecasts()[1],0)
 
+    def test_compact_rolling_cache_losslessly_compresses_legacy_text_forecast_inputs(self):
+        from contextlib import closing
+        import hashlib
+        import sqlite3
+        from unittest.mock import patch
+        big_context = {"news": [{"title": f"Headline {i}", "summary": "x" * 200} for i in range(40)]}
+        # Simulate a legacy pre-1.3.1 database storing raw uncompressed TEXT in input_versions.
+        with patch("quant_news_monitor.research_ledger.encode_input",
+                   side_effect=lambda kind, text: (text, hashlib.sha256(text.encode("utf-8")).hexdigest())):
+            fid = self.ledger.create_forecast(self.signal, self.market, big_context, policy=POLICY, engine=ENGINE, now=T0)
+        self.assertIsNotNone(fid)
+        before_detail = self.ledger.detail(fid)
+        with closing(sqlite3.connect(self.ledger.path)) as db:
+            stored_before = db.execute("SELECT typeof(payload) FROM input_versions WHERE kind='forecast_inputs'").fetchone()[0]
+        self.assertEqual(stored_before, "text")
+        stats = self.ledger.compact_rolling_cache()
+        self.assertTrue(stats["integrity_ok"])
+        with closing(sqlite3.connect(self.ledger.path)) as db:
+            stored_after = db.execute("SELECT typeof(payload) FROM input_versions WHERE kind='forecast_inputs'").fetchone()[0]
+        self.assertEqual(stored_after, "blob")
+        self.assertEqual(self.ledger.detail(fid)["inputs"], before_detail["inputs"])
+
 
 if __name__ == "__main__": unittest.main()

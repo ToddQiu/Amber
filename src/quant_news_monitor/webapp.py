@@ -1233,9 +1233,12 @@ class AppState:
             }
         finally:
             try:
+                from .config import MIN_NEWS_POLL_SECONDS
                 interval = load_config(self.config_path).news_interval_seconds
+                if not offline:
+                    interval = max(MIN_NEWS_POLL_SECONDS, interval)
             except Exception:
-                interval = 60
+                interval = 300 if not offline else 60
             self.invalidate_read_snapshots()
             with self._lock:
                 self.last_run = result

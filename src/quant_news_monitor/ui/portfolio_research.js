@@ -222,7 +222,8 @@
     const overview=document.getElementById('pr-analysis-overview');overview.querySelector('.pr-focus').prepend(overview.querySelector('.pr-summary'));
     document.getElementById('pr-rolling-result').innerHTML=table(['标的','对比标的','相关系数','对齐区间','数据状态'],analysis.correlations.map(r=>[holdingLabel(r.a),holdingLabel(r.b),n(r.correlation,3),r.samples,esc(r.reason||'来源复权收盘')]));
     document.getElementById('pr-rolling-correlations').querySelector('summary').textContent=`近期相关性 · ${riskWindow}日窗口`;
-    document.getElementById('pr-analysis-distribution').innerHTML=`<div class="pr-bands">${[['sector','行业'],['market','市场'],['currency','计价币种']].map(([id,label])=>`<section><h4>${label}分布</h4>${table([label,'仓位'],analysis[id].map(r=>[esc(id==='sector'?C.classificationName(r.name):id==='market'?({CN:'A股',HK:'港股',US:'美股',KR:'韩股',FUND:'基金'}[r.name]||r.name):r.name),pct(r.weight)]))}</section>`).join('')}</div><div id="pr-exposure-result"></div>`;
+    document.getElementById('pr-analysis-distribution').innerHTML=`<div class="pr-bands">${[['sector','行业'],['market','市场'],['currency','计价币种']].map(([id,label])=>`<section><h4>${label}分布</h4>${table([label,'仓位'],analysis[id].map(r=>[esc(id==='sector'?C.classificationName(r.name):id==='market'?({CN:'A股',HK:'港股',US:'美股',KR:'韩股',FUND:'基金'}[r.name]||r.name):r.name),pct(r.weight)]))}</section>`).join('')}</div><div id="pr-industry-result"></div><div id="pr-exposure-result"></div>`;
+    renderIndustryExposure();
     renderExposure();
     const classifications=C.classificationRows(portfolio.positions||[]);
     document.getElementById('pr-analysis-distribution').insertAdjacentHTML('beforeend',`<details id="pr-classifications"><summary>行业与基金投资方向 · ${classifications.length} 项</summary>${table(['标的 / 类型','行业或投资方向','资料来源 / 时间'],classifications.map(r=>[`${esc(r.name)}<br><small>${esc(r.target)} · ${esc(r.type)}</small>`,`${esc(r.description)}${r.note?`<br><small>${esc(r.note)}</small>`:''}`,`${source(r)}<br><small>${esc(/^\d{4}-\d{2}-\d{2}$/.test(r.as_of)?r.as_of:when(r.as_of))}</small>`]))}</details>`);
@@ -361,6 +362,17 @@
       if(selected===portfolioContext.id&&year===performanceYear&&sequence===loadSequence&&(requested===null||requested===target))
         poll=setTimeout(load,document.hidden?60000:data.busy||data.performance?.busy||['refreshing','queued'].includes(data.company_status?.[target]?.state)?2000:30000);
     }
+  }
+  function renderIndustryExposure(){
+    const summary=portfolio.summary||{};
+    const model=C.industryExposure(portfolio.positions||[],{cash_base:summary.cash_base,receivable_base:summary.receivable_base,payable_base:summary.payable_base},{basis:riskBasis});
+    const unit=esc(portfolio.base_currency||'CNY');
+    const sign=unit==='CNY'?'¥':'';
+    const money=v=>C.finite(v)?sign+n(v):'--';
+    const signed=v=>C.finite(v)?(v>0?'+':'')+n(v)+'%':'--';
+    const netLabel=model.basis==='invested'?'占证券市值比':'占净资产比';
+    const rows=model.rows.map(r=>[`<strong>${esc(r.name)}</strong>`,esc(r.tickers.join(', ')),money(r.nominal),pct(r.nominalWeight),`<strong>${money(r.effective)}</strong>`,`<strong>${pct(r.effectiveWeight)}</strong>`,`<strong>${pct(r.netWeight)}</strong>`,signed(r.weightChange)]);
+    document.getElementById('pr-industry-result').innerHTML=`<section id="pr-industry-exposure" aria-label="细分行业穿透敞口"><h4>细分行业穿透敞口</h4>${table(['细分行业','对应标的','名义市值 ('+unit+')','名义仓位占比','穿透有效敞口 ('+unit+')','有效敞口占比',netLabel,'权重变化'],rows,'暂无持仓')}<p class="pr-muted">名义总市值 ${money(model.nominalTotal)} · 穿透有效总敞口 ${money(model.effectiveTotal)} · 净资产 ${money(model.netAssets)}。杠杆标的按倍数穿透（GDXU、SOXL 为 3 倍），未映射标的列入未分类按 1 倍计；名义仓位占比以持仓名义总市值为分母，有效敞口占比以有效总敞口为分母，权重变化 = 有效敞口占比 − 名义仓位占比。${model.missing?`另有 ${model.missing} 项持仓缺估值，未计入金额。`:''}</p></section>`;
   }
   function renderExposure(){
     const fx=Object.entries(portfolio.fx_details||{});

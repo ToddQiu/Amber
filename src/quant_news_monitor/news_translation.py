@@ -17,16 +17,93 @@ from decimal import Decimal
 from pathlib import Path
 
 
-MODEL_VERSION = "opus-mt-en-zh-q8-sentencepiece-checked-v3"
+MODEL_VERSION = "opus-mt-en-zh-q8-sentencepiece-checked-v4-protected-names"
+
+# Translation backlog caps. Every render enqueues titles + summaries and one
+# worker translates them one by one; without a cap the queue grows without
+# bound (637 pending observed) and fresh headlines wait behind stale ones.
+MAX_PENDING_TRANSLATIONS = 400
+MAX_PENDING_BEFORE_SUMMARY_SKIP = 200
+
+# Proper names the local model mangles (Micron -> "微微", Dow Jones Futures
+# -> "道琼斯·琼斯·未来"). They are swapped for rare letter-only placeholders
+# before translation and restored as the standard Chinese name afterwards.
+# Letter-only (no digits) so numeric_facts() validation is unaffected.
+# Longest phrases first so "Dow Jones Futures" wins over "Dow Jones";
+# bare "Futures" is deliberately not protected (only the index phrase).
+# Entries flagged case-sensitive avoid matching ordinary words (meta, amd).
+_PROTECTED_NAMES = (
+    ("Dow Jones Futures", "道琼斯期货", False),
+    ("SK hynix", "SK海力士", False),
+    ("Dow Jones", "道琼斯", False),
+    ("Micron", "美光", False),
+    ("Nvidia", "英伟达", False),
+    ("Broadcom", "博通", False),
+    ("Oracle", "甲骨文", False),
+    ("Apple", "苹果", False),
+    ("Tesla", "特斯拉", False),
+    ("Microsoft", "微软", False),
+    ("Amazon", "亚马逊", False),
+    ("Alphabet", "谷歌", False),
+    ("Google", "谷歌", False),
+    ("Meta", "Meta", True),
+    ("AMD", "AMD", True),
+    ("Intel", "英特尔", False),
+    ("TSMC", "台积电", True),
+    ("Samsung", "三星", False),
+)
+_PROTECTED_PATTERNS = tuple(
+    (re.compile(r"\b" + re.escape(name) + r"\b",
+                0 if case_sensitive else re.IGNORECASE), chinese)
+    for name, chinese, case_sensitive in _PROTECTED_NAMES
+)
+
+
+def protect_names(text: str) -> tuple[str, dict[str, tuple[str, int]]]:
+    # Returns (protected text, {placeholder: (chinese name, occurrences)}).
+    # One placeholder per distinct Chinese name; placeholders already present
+    # in the source are skipped so restoration stays unambiguous.
+    mapping: dict[str, tuple[str, int]] = {}
+    by_chinese: dict[str, str] = {}
+    for pattern, chinese in _PROTECTED_PATTERNS:
+        if not pattern.search(text):
+            continue
+        placeholder = by_chinese.get(chinese)
+        if placeholder is None:
+            index = len(by_chinese)
+            while True:
+                placeholder = "ZQXJ" + chr(ord("A") + index) + "VKZ"
+                if placeholder not in text and placeholder not in mapping:
+                    break
+                index += 1
+            by_chinese[chinese] = placeholder
+            mapping[placeholder] = (chinese, 0)
+        text, count = pattern.subn(placeholder, text)
+        name, seen = mapping[placeholder]
+        mapping[placeholder] = (name, seen + count)
+    return text, mapping
+
+
+def restore_names(translated: str, mapping: dict[str, tuple[str, int]]) -> str | None:
+    # SentencePiece decoding may insert spaces inside a placeholder or change
+    # its case, so match tolerantly; any placeholder that is missing,
+    # duplicated or mangled beyond that returns None and the caller falls
+    # back to translating the unprotected original.
+    for placeholder, (chinese, expected) in mapping.items():
+        pattern = re.compile(r"\s*".join(map(re.escape, placeholder)), re.IGNORECASE)
+        translated, count = pattern.subn(chinese, translated)
+        if count != expected:
+            return None
+    return translated
 
 
 def numeric_facts(text: str) -> Counter:
     scales = {"trillion": "1e12", "billion": "1e9", "million": "1e6", "thousand": "1e3",
               "万亿": "1e12", "亿": "1e8", "億": "1e8", "万": "1e4", "萬": "1e4", "千": "1e3"}
     facts = Counter()
-    for match in re.finditer(r"(\d+(?:[, ]\d{3})*(?:\.\d+)?)\s*(trillion|billion|million|thousand|万亿|亿|億|万|萬|千|%)?", text, re.I):
+    for match in re.finditer(r"(\d+(?:[, ]\d{3})*(?:\.\d+)?)\s*(trillion|billion|million|thousand|万亿|亿|億|万|萬|千|percent|per cent|%)?", text, re.I):
         value = Decimal(match[1].replace(",", "").replace(" ", "")) * Decimal(scales.get((match[2] or "").lower(), "1"))
-        unit = "%" if match[2] == "%" else "number"
+        unit = "%" if (match[2] or "").lower() in {"%", "percent", "per cent"} else "number"
         before, after = text[max(0, match.start()-1):match.start()], text[match.end():match.end()+3]
         if before == "$" or after.startswith("美元"):
             unit = "USD"
@@ -35,9 +112,25 @@ def numeric_facts(text: str) -> Counter:
 
 
 def translation_is_safe(original: str, translated: str) -> bool:
-    return (bool(re.search(r"[\u3400-\u9fff]", translated))
-            and numeric_facts(original) == numeric_facts(translated)
-            and not re.search(r"(.{3,16})\1{2,}", translated))
+    if not re.search(r"[\u3400-\u9fff]", translated):
+        return False
+    if numeric_facts(original) != numeric_facts(translated):
+        return False
+    if re.search(r"(.{3,16})\1{2,}", translated):
+        return False
+    # Degenerate model output: one character (or a two-character unit) stamped
+    # over and over, e.g. "黄黄黄". The old check only caught repeats of
+    # 3-16 character blocks, so single-character stutter passed as safe.
+    if re.search(r"([\u3400-\u9fff])\1{2,}", translated):
+        return False
+    if re.search(r"([\u3400-\u9fff]{2})\1{2,}", translated):
+        return False
+    # Length collapse: a long English headline rendered as a couple of
+    # characters means the model dropped most of the content.
+    latin_words = len(re.findall(r"[A-Za-z]+", original))
+    if latin_words >= 8 and len(translated) < max(4, latin_words * 2 // 3):
+        return False
+    return True
 
 
 _USD_AMOUNT = r"\$(?:\d{1,3}(?:,\d{3})+|\d{1,10})(?:\.\d{1,8})? (?:million|billion|trillion|thousand)"
@@ -182,6 +275,14 @@ class NewsTranslator:
             if self._failed_until.get(key, 0) > time.monotonic():
                 return None, "unavailable"
             if key not in self._pending:
+                # Bound the backlog: past the cap, summaries (priority > 0)
+                # are skipped and titles wait instead of growing the queue
+                # without bound. lookup() returns "waiting" either way, so
+                # the UI keeps showing the English original.
+                if len(self._pending) >= MAX_PENDING_TRANSLATIONS:
+                    return None, "waiting"
+                if priority > 0 and len(self._pending) >= MAX_PENDING_BEFORE_SUMMARY_SKIP:
+                    return None, "waiting"
                 try:
                     self._sequence += 1
                     self._jobs.put_nowait((priority, self._sequence, key, text))
@@ -286,6 +387,23 @@ class NewsTranslator:
         if not self._read_response(120).get("ready"):
             raise RuntimeError("Translation worker is not ready")
 
+    def _translate_once(self, text, key):
+        if self._translate:
+            return self._translate(text)
+        if not self._process:
+            self._state = "loading"
+            self._start_worker()
+        pieces = self._source_sp.encode(text, out_type=str)
+        input_ids = [self._vocab.get(piece, self._vocab["<unk>"]) for piece in pieces] + [self._vocab["</s>"]]
+        self._process.stdin.write(json.dumps({"id": key, "input_ids": input_ids}) + "\n")
+        self._process.stdin.flush()
+        response = self._read_response(120)
+        if response.get("id") != key:
+            raise RuntimeError("Translation response mismatch")
+        tokens = [self._reverse_vocab[token] for token in response.get("output_ids", [])
+                  if token in self._reverse_vocab and self._reverse_vocab[token] not in {"</s>", "<pad>"}]
+        return self._target_sp.decode_pieces(tokens)
+
     def _run(self):
         retry_at = 0
         while not self._stop.is_set():
@@ -302,22 +420,16 @@ class NewsTranslator:
                 continue
             try:
                 self._state = "translating"
-                if self._translate:
-                    translated = self._translate(original)
-                else:
-                    if not self._process:
-                        self._state = "loading"
-                        self._start_worker()
-                    pieces = self._source_sp.encode(original, out_type=str)
-                    input_ids = [self._vocab.get(piece, self._vocab["<unk>"]) for piece in pieces] + [self._vocab["</s>"]]
-                    self._process.stdin.write(json.dumps({"id": key, "input_ids": input_ids}) + "\n")
-                    self._process.stdin.flush()
-                    response = self._read_response(120)
-                    if response.get("id") != key:
-                        raise RuntimeError("Translation response mismatch")
-                    tokens = [self._reverse_vocab[token] for token in response.get("output_ids", [])
-                              if token in self._reverse_vocab and self._reverse_vocab[token] not in {"</s>", "<pad>"}]
-                    translated = self._target_sp.decode_pieces(tokens)
+                protected, name_mapping = protect_names(original)
+                translated = self._translate_once(protected, key)
+                if name_mapping and isinstance(translated, str):
+                    restored = restore_names(translated, name_mapping)
+                    if restored is None:
+                        # Placeholder damaged by the model: fall back to the
+                        # previous unprotected behaviour for this headline.
+                        translated = self._translate_once(original, key)
+                    else:
+                        translated = restored
                 if not isinstance(translated, str) or not translation_is_safe(original, translated):
                     self._failed_until[key] = time.monotonic() + 300
                     self._state = "ready"
