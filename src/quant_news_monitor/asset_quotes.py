@@ -44,11 +44,12 @@ def _am(name: str, default=None):
 PRICE_INTERVAL_SECONDS = 1
 OIL_PRICE_INTERVAL_SECONDS = 60
 SLOW_ASSET_INTERVALS = {"OIL": OIL_PRICE_INTERVAL_SECONDS, "US5Y": 60}
+TREASURY_LAST_SECONDS = 12 * 3600
 NEWS_INTERVAL_SECONDS = 15
 HISTORY_INTERVAL_SECONDS = 5 * 60
 NEWS_LOOKBACK_HOURS = 72
 POLICY_NEWS_LOOKBACK_HOURS = 14 * 24
-MAX_LIVE_GOLD_AGE_SECONDS = 180
+MAX_LIVE_QUOTE_AGE_SECONDS = 120
 MAX_NEWS_PER_ASSET = 30
 ASSET_ANALYSIS_VERSION = 7
 
@@ -246,6 +247,16 @@ GENERAL_NEGATIVE = (
 )
 
 
+def _trade_age(stamp: datetime) -> float:
+    """Wait out subsecond clock skew on the worker, never rewrite the trade timestamp."""
+    now = _am("utc_now", utc_now)
+    age = (now() - stamp).total_seconds()
+    if -1 < age < 0:
+        time.sleep(-age)
+        age = (now() - stamp).total_seconds()
+    return age
+
+
 def _fetch_btc_market_data(
     timeout_seconds: int,
     previous: AssetMarketData | None = None,
@@ -265,24 +276,33 @@ def _fetch_btc_market_data(
         raise ValueError("Coinbase 即时报价格式异常")
     price = float(ticker["price"])
     price_time = _parse_iso_datetime(str(ticker.get("time", "")), strict=True)
-    if not math.isfinite(price) or price <= 0 or not -60 <= (_am("utc_now", utc_now)() - price_time).total_seconds() <= MAX_LIVE_GOLD_AGE_SECONDS:
+    age = _trade_age(price_time)
+    if not math.isfinite(price) or price <= 0 or not 0 <= age <= MAX_LIVE_QUOTE_AGE_SECONDS:
         raise ValueError("BTC 报价无效或已过期")
-    if previous is not None and not refresh_history:
-        bars = _merge_live_price(previous.bars, price, price_time)
-        return _market_data_from_bars(
-            key="BTC",
-            symbol="BTC-USD",
-            name="Bitcoin",
-            subtitle="BTC / USD",
-            price=price,
-            currency="USD",
-            price_time=price_time,
-            bars=bars,
-            source="Coinbase Exchange",
-            source_url="https://www.coinbase.com/advanced-trade/spot/BTC-USD",
-            delayed=False,
-        )
+    bars = previous.bars if previous else ()
+    if refresh_history or not bars:
+        try:
+            bars = _btc_candles(headers, timeout_seconds)
+        except (OSError, ValueError, TypeError):
+            if not bars:
+                raise
+    bars = _merge_live_price(bars, price, price_time)
+    return _market_data_from_bars(
+        key="BTC",
+        symbol="BTC-USD",
+        name="Bitcoin",
+        subtitle="BTC / USD",
+        price=price,
+        currency="USD",
+        price_time=price_time,
+        bars=bars,
+        source="Coinbase Exchange",
+        source_url="https://www.coinbase.com/advanced-trade/spot/BTC-USD",
+        delayed=False,
+    )
 
+
+def _btc_candles(headers: dict[str, str], timeout_seconds: int) -> list[PriceBar]:
     candles = _am("_read_json", _read_json)(
         "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=300",
         headers,
@@ -307,20 +327,7 @@ def _fetch_btc_market_data(
     )
     if len(bars) < 20:
         raise ValueError("BTC 分钟线不足")
-    bars = _merge_live_price(bars, price, price_time)
-    return _market_data_from_bars(
-        key="BTC",
-        symbol="BTC-USD",
-        name="Bitcoin",
-        subtitle="BTC / USD",
-        price=price,
-        currency="USD",
-        price_time=price_time,
-        bars=bars,
-        source="Coinbase Exchange",
-        source_url="https://www.coinbase.com/advanced-trade/spot/BTC-USD",
-        delayed=False,
-    )
+    return bars
 
 
 def _fetch_gold_market_data(
@@ -335,24 +342,20 @@ def _fetch_gold_market_data(
     }
     try:
         live_quote = _am("_read_json", _read_json)("https://api.gold-api.com/price/XAU", headers, min(timeout_seconds, 5))
-    except OSError:
+        if not isinstance(live_quote, dict) or live_quote.get("symbol", "XAU") != "XAU" or live_quote.get("currency", "USD") != "USD":
+            raise ValueError("黄金即时现货标的或币种异常")
+        price = float(live_quote["price"])
+        price_time = _parse_iso_datetime(str(live_quote["updatedAt"]), strict=True)
+        age = (_am("utc_now", utc_now)() - price_time).total_seconds()
+        if not math.isfinite(price) or price <= 0 or not 0 <= age <= MAX_LIVE_QUOTE_AGE_SECONDS:
+            raise ValueError("黄金即时现货报价已过期")
+        source, source_url = "Gold API 即时现货", "https://gold-api.com/"
+    except (OSError, ValueError, KeyError, TypeError):
         tick = _am("_cnbc_live_asset", _cnbc_live_asset)("GOLD", min(timeout_seconds, 5))
         if tick is None:
             raise
-        live_quote = {"price":tick["price"], "updatedAt":tick["price_time"], "currency":"USD",
-                      "source":tick["source"], "source_url":tick["source_url"]}
-    if not isinstance(live_quote, dict):
-        raise ValueError("黄金即时现货返回格式异常")
-    try:
-        price = float(live_quote["price"])
-        price_time = _parse_iso_datetime(str(live_quote["updatedAt"]), strict=True)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError("黄金即时现货缺少有效报价") from exc
-    quote_age = (_am("utc_now", utc_now)() - price_time).total_seconds()
-    if not math.isfinite(price) or price <= 0 or quote_age < -60 or quote_age > MAX_LIVE_GOLD_AGE_SECONDS:
-        raise ValueError("黄金即时现货报价已过期")
-    source = live_quote.get("source") or "Gold API 即时现货"
-    source_url = live_quote.get("source_url") or "https://gold-api.com/"
+        price, price_time = tick["price"], datetime.fromisoformat(tick["price_time"])
+        source, source_url = tick["source"], tick["source_url"]
 
     if previous is not None and not refresh_history:
         bars = _merge_live_price(previous.bars, price, price_time)
@@ -362,7 +365,7 @@ def _fetch_gold_market_data(
             name="黄金",
             subtitle="XAU / USD 现货",
             price=price,
-            currency=str(live_quote.get("currency") or "USD"),
+            currency="USD",
             price_time=price_time,
             bars=bars,
             source=source,
@@ -381,7 +384,7 @@ def _fetch_gold_market_data(
         # A chart refresh failure must not discard a valid spot quote.
         return _market_data_from_bars(
             key="GOLD", symbol="XAU-USD", name="黄金", subtitle="XAU / USD 现货",
-            price=price, currency=str(live_quote.get("currency") or "USD"), price_time=price_time,
+            price=price, currency="USD", price_time=price_time,
             bars=_merge_live_price(previous.bars, price, price_time),
             source=source, source_url=source_url, delayed=False,
         )
@@ -435,7 +438,7 @@ def _fetch_gold_market_data(
         name="黄金",
         subtitle="XAU / USD 现货",
         price=price,
-        currency=str(live_quote.get("currency") or "USD"),
+        currency="USD",
         price_time=price_time,
         bars=bars,
         source=source,
@@ -444,7 +447,7 @@ def _fetch_gold_market_data(
     )
 
 
-def _cnbc_live_asset(key, timeout):
+def _cnbc_live_asset(key, timeout, *, allow_previous=False):
     symbol, venue, kind = {"US5Y": ("US5Y", "Tradeweb", "BOND"),
                           "GOLD": ("XAU=", "Exchange", "INDEX"),
                           "OIL": ("@CL.1", "New York Mercantile Exchange", "DERIVATIVE")}[key]
@@ -455,18 +458,76 @@ def _cnbc_live_asset(key, timeout):
         return None
     if key == "GOLD" and row.get("currencyCode") != "USD":
         return None
-    stamp = _parse_iso_datetime(row["last_time"], strict=True)
-    if not 0 <= (_am("utc_now", utc_now)() - stamp).total_seconds() <= 120:
+    stamp = _parse_iso_datetime(str(row["last_time"]), strict=True)
+    age = (_am("utc_now", utc_now)() - stamp).total_seconds()
+    if not 0 <= age <= (TREASURY_LAST_SECONDS if key == "US5Y" and allow_previous else MAX_LIVE_QUOTE_AGE_SECONDS):
         return None
-    if key == "US5Y" and (not row["last"].endswith("%") or not row["previous_day_closing"].endswith("%")):
+    if key == "US5Y" and not all(str(row[k]).endswith("%") for k in ("last", "previous_day_closing")):
         return None
-    price, base = (float(row[k].rstrip("%").replace(",", "")) for k in ("last", "previous_day_closing"))
+    price, base = (float(str(row[k]).rstrip("%").replace(",", "")) for k in ("last", "previous_day_closing"))
     if not all(math.isfinite(v) and v > 0 for v in (price, base)):
         return None
     return {"key": key, "name": ASSET_DEFINITIONS[key]["name"], "price": price, "price_time": iso_utc(stamp),
             "currency": "%" if key == "US5Y" else "USD", "unit": "年化收益率 %" if key == "US5Y" else "USD/盎司" if key == "GOLD" else "USD / 桶",
             "change_bps": (price-base)*100 if key == "US5Y" else None, "change_pct": (price/base-1)*100 if key != "US5Y" else None,
-            "quote_status": "live", "source": f"CNBC / {venue}", "source_url": "https://www.cnbc.com/quotes/" + symbol}
+            "quote_status": "live" if age <= MAX_LIVE_QUOTE_AGE_SECONDS else "last", "source": f"CNBC / {venue}", "source_url": "https://www.cnbc.com/quotes/" + symbol}
+
+
+def _eastmoney_treasury_reference(timeout):
+    """An independent, timestamped US5Y reference. Never use as a live tick or an FVX bar."""
+    source_url = "https://quote.eastmoney.com/stock/171.US5Y.html"
+    raw = _am("_read_json", _read_json)(
+        "https://push2.eastmoney.com/api/qt/stock/get?secid=171.US5Y&fields=f43,f57,f58,f59,f60,f86,f107",
+        {"User-Agent": "Mozilla/5.0", "Referer": source_url}, timeout)
+    row = raw.get("data") if isinstance(raw, dict) else None
+    if (not isinstance(row, dict) or raw.get("rc") != 0 or row.get("f57") != "US5Y"
+            or row.get("f107") != 171 or row.get("f58") != "美国5年期国债收益率"
+            or row.get("f59") != 4):
+        return None
+    stamp = datetime.fromtimestamp(int(row["f86"]), timezone.utc)
+    if not 0 <= (_am("utc_now", utc_now)() - stamp).total_seconds() <= 1800:
+        return None
+    price, previous = (float(row[k]) / 10_000 for k in ("f43", "f60"))
+    if not all(math.isfinite(number) and number > 0 for number in (price, previous)):
+        return None
+    return {"key":"US5Y", "name":ASSET_DEFINITIONS["US5Y"]["name"], "unit":"年化收益率 %",
+            "price":price, "currency":"%", "change_bps":round((price-previous)*100, 2),
+            "price_time":iso_utc(stamp), "source":"东方财富", "source_url":source_url,
+            "quote_status":"reference"}
+
+
+def _tvc_treasury_reference(timeout):
+    row = _am("_read_json", _read_json)(
+        "https://scanner.tradingview.com/symbol?symbol=TVC%3AUS05Y&fields=name,exchange,"
+        "type,country_code,update_mode,close,change_abs,last_bar_update_time",
+        {"User-Agent":"Mozilla/5.0", "Accept":"application/json"}, timeout)
+    if (not isinstance(row, dict) or row.get("exchange") != "TVC" or row.get("name") != "US05Y"
+            or row.get("type") != "bond" or row.get("country_code") != "US" or row.get("update_mode") != "streaming"):
+        return None
+    stamp = datetime.fromtimestamp(int(row["last_bar_update_time"]), timezone.utc)
+    age = (_am("utc_now", utc_now)() - stamp).total_seconds()
+    price, change = float(row["close"]), float(row["change_abs"])
+    if not 0 <= age <= 1800 or not math.isfinite(price) or price <= 0 or not math.isfinite(change):
+        return None
+    return {"key":"US5Y", "name":ASSET_DEFINITIONS["US5Y"]["name"], "unit":"年化收益率 %",
+            "price":price, "currency":"%", "change_bps":round(change*100, 2),
+            "price_time":iso_utc(stamp), "source":"TradingView · US05Y",
+            "source_url":"https://www.tradingview.com/symbols/TVC-US05Y/",
+            "quote_status":"streaming_reference" if age <= MAX_LIVE_QUOTE_AGE_SECONDS else "last"}
+
+
+def _treasury_reference(timeout):
+    latest = None
+    for fetch in (_eastmoney_treasury_reference, _tvc_treasury_reference):
+        try:
+            quote = fetch(timeout)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            continue
+        if quote and (not latest or quote["price_time"] > latest["price_time"]):
+            latest = quote
+            if (_am("utc_now", utc_now)() - datetime.fromisoformat(quote["price_time"])).total_seconds() <= 120:
+                break
+    return latest
 
 
 def _uso_reference(timeout):
@@ -494,7 +555,7 @@ def _oil_perpetual_reference(timeout):
         return None
     stamp = datetime.fromtimestamp(trade["time"] / 1000, timezone.utc)
     price = float(trade["px"])
-    if not math.isfinite(price) or price <= 0 or not 0 <= (_am("utc_now", utc_now)() - stamp).total_seconds() <= 120:
+    if not math.isfinite(price) or price <= 0 or not 0 <= _trade_age(stamp) <= MAX_LIVE_QUOTE_AGE_SECONDS:
         return None
     quote = {"symbol":symbol, "name":"xyz:CL 原油永续", "price":price, "unit":"USD/桶",
              "quote_status":"live", "price_time":iso_utc(stamp), "source":"trade.xyz / Hyperliquid",

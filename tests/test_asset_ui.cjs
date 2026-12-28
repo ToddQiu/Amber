@@ -130,12 +130,66 @@ test('five year treasury renders yield and basis points, not dollars', () => {
   assert.equal(run('typeof showNativeAssetNotification'), 'undefined');
 });
 
+test('the treasury headline identifies its tick source and separates out-of-date FVX history', () => {
+  const {nodes,run} = setup();
+  run(`var oldYield={key:'US5Y',name:'美债（五年期）',symbol:'^FVX',price:4.862,currency:'%',
+      price_time:new Date(Date.now()-87*3600000).toISOString(),quote_status:'stale',
+      high_24h:4.873,low_24h:4.857,chart:[[1,4.87],[2,4.86]]};
+    var tick={key:'US5Y',name:oldYield.name,price:4.846,change_bps:-2,quote_status:'live',
+      price_time:new Date().toISOString(),source:'CNBC / Tradeweb',unit:'年化收益率 %'};
+    renderAssetPriceCards([oldYield],{},{US5Y:tick});`);
+  const card=()=>text(nodes.get('asset-price-us5y'));
+  assert.match(card(),/Tradeweb/);
+  run('oldYield.chart[1][0]=Date.now()-89*3600000;renderAssetPriceCards([oldYield],{},{US5Y:tick})');
+  assert.ok(card().includes(run('formatDate(oldYield.chart[1][0],true)')));
+  assert.match(card(),/4\.846/);
+  assert.doesNotMatch(card(),/4\.873|4\.857|24h 高点/);
+  assert.match(card(),/历史|待更新/);
+  for(const status of ['closed','delayed','stale','reference','last']){
+    assert.equal(run(`recentAssetQuote({...tick,quote_status:'${status}'})`),null);
+  }
+  run(`renderAssetPriceCards([oldYield],{},{},null,{...tick,source:'东方财富',quote_status:'reference'})`);
+  assert.match(card(),/东方财富/);
+  assert.match(card(),/4\.846/);
+  assert.match(card(),/参考/);
+  assert.doesNotMatch(card(),/实时/);
+  run(`renderAssetPriceCards([oldYield],{},{},null,{...tick,source:'TradingView',quote_status:'streaming_reference'})`);
+  assert.match(card(),/实时参考/);
+  assert.match(card(),/TradingView/);
+  run(`renderAssetPriceCards([oldYield],{},{},null,{...tick,quote_status:'last',price_time:new Date(Date.now()-2100000).toISOString()})`);
+  assert.match(card(),/上次报价/);
+  run(`renderAssetPriceCards([oldYield],{},{},null,{...tick,quote_status:'last',price_time:new Date(Date.now()-125000).toISOString()})`);
+  assert.match(card(),/上次报价/);
+  assert.doesNotMatch(card(),/实时/);
+});
+
+test('failed manual polling releases the regular timer and stops stale forecasts until recovery', async () => {
+  const {run} = setup();
+  run(`window.clearInterval=()=>{};window.setInterval=fn=>{window.poll=fn;return 1};
+    api=async()=>{throw Error('offline')};
+    renderAssets=data=>{state.assets=data};
+    state.assets={runtime:{refresh_in_progress:true}, current_quotes:{US5Y:{
+      key:'US5Y',price:4.82,quote_status:'live',source:'CNBC / Tradeweb',
+      price_time:new Date(Date.now()-121000).toISOString()}},
+      probabilities:[{asset:'US5Y',available:true,up_probability:68}],
+      outlooks:[{asset:'US5Y',forecast:{available:true}}]};
+    pollAssetStatus()`);
+  await run('window.poll()');
+  assert.equal(run('state.assetPoller'), null);
+  assert.equal(run('state.assets.runtime.refresh_in_progress'),false);
+  assert.equal(run('state.assets.probabilities[0].available'),false);
+  assert.equal(run('state.assets.outlooks[0].forecast.available'),false);
+  assert.equal(run('displayAssetQuote("US5Y",null,state.assets.current_quotes,null,state.assets.treasury_reference).status'),'上次报价');
+  await run('api=async()=>({runtime:{},current_quotes:{US5Y:{price:4.85,price_time:new Date().toISOString()}}});refreshAssets()');
+  assert.equal(run('displayAssetQuote("US5Y",null,state.assets.current_quotes).status'),'实时');
+});
+
 test('stale bitcoin is labelled old and its unavailable outlook has no invented probability', () => {
   const {nodes, run} = setup();
   run(`renderAssetPriceCards([{key:'BTC',name:'Bitcoin',symbol:'BTC-USD',price:100,currency:'USD',
     price_time:'2026-09-10T07:00:00Z',age_seconds:181,quote_status:'stale',source:'Coinbase'}]);
     renderAssetOutlooks([{asset:'BTC',news_summary:{text:'新闻继续收集',story_count:1},
-      forecast:{available:false,signal:'待确认',text:'报价超过3分钟未更新，暂停预测'}}]);`);
+    forecast:{available:false,signal:'待确认',text:'报价超过2分钟未更新，暂停预测'}}]);`);
   assert.match(text(nodes.get('asset-price-btc')), /报价时间 · 实时源缺失/);
   assert.doesNotMatch(text(nodes.get('asset-price-btc')), /undefined|24h 高点 0|24h 低点 0/);
   assert.doesNotMatch(text(nodes.get('asset-price-btc')), /实时成交/);

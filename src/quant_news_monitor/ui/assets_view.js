@@ -41,8 +41,8 @@ function renderAssets(data) {
     ? `黄金/BTC ${intervalLabel(runtime.price_interval_seconds)} · 原油/美债 ${intervalLabel(runtime.oil_price_interval_seconds, 60)} · RSS ${intervalLabel(runtime.news_interval_seconds, 15)} · 搜索 ${intervalLabel(runtime.search_interval_seconds,60)} · 更新于 ${formatDate(runtime.last_updated_at, true)}`
     : updating ? "正在连接行情" : "等待首次行情";
   const liveDot = document.getElementById("asset-live-dot");
-  liveDot.className = runtime.restored_from_cache ? "warning" : updating ? "running" : errors.length ? "warning" : "";
-  document.getElementById("asset-live-text").textContent = updating
+  liveDot.className = runtime.restored_from_cache || runtime.disconnected ? "warning" : updating ? "running" : errors.length ? "warning" : "";
+  document.getElementById("asset-live-text").textContent = runtime.disconnected ? "连接中断 · 自动重试中" : updating
     ? "正在更新"
     : runtime.restored_from_cache ? "上次行情快照 · 待确认" : errors.length ? `${errors.length} 项数据警告` : "实时监控中";
   document.getElementById("asset-news-sync").textContent = runtime.news_updated_at
@@ -58,7 +58,8 @@ function renderAssets(data) {
   const history = data.assets || [], current = data.current_quotes || {};
   const items = [...history,...Object.values(current).filter(q=>!history.some(row=>row.key===q.key))];
   if (!items.some(row => row.key === "OIL")) items.push({key:"OIL",name:"WTI 原油"});
-  renderAssetPriceCards(items, runtime,current,data.oil_reference);
+  if (data.treasury_reference && !items.some(row => row.key === "US5Y")) items.push({key:"US5Y",name:ASSET_NAMES.US5Y});
+  renderAssetPriceCards(items, runtime, current, data.oil_reference, data.treasury_reference);
   renderProbabilityTable(data.probabilities || []);
   renderFreshnessStatus();
   renderAssetOutlooks(data.outlooks || []);
@@ -66,6 +67,8 @@ function renderAssets(data) {
 }
 
 function recentAssetQuote(quote) {
+  if (!quote || quote.restored_from_cache || quote.delayed || (quote.quote_status && quote.quote_status !== "live") ||
+      !Number.isFinite(quote.price) || quote.price <= 0) return null;
   const age = Date.now() - Date.parse(quote?.price_time || "");
   return age >= 0 && age <= 120000 ? quote : null;
 }
@@ -77,7 +80,32 @@ function assetReferenceQuote(quote) {
   return maxAge && age >= 0 && age <= maxAge && typeof quote.price === "number" && Number.isFinite(quote.price) ? quote : null;
 }
 
-function renderAssetPriceCards(items, runtime = {}, current = {}, oilReference = null) {
+function displayAssetQuote(key, item, current, oilReference, treasuryReference) {
+  const direct = recentAssetQuote(current?.[key]);
+  if (direct) return {quote:direct, status:"实时"};
+  const reference = key === "OIL" && recentAssetQuote(oilReference);
+  if (reference) return {quote:reference, status:"实时参考", reference};
+  const history = assetReferenceQuote(item);
+  const previous = current?.US5Y;
+  if (key === "US5Y" && !treasuryReference && previous?.quote_status === "live" && !previous.delayed &&
+      previous.source === "CNBC / Tradeweb") {
+    treasuryReference = {...previous, quote_status:"last"};
+  }
+  if (key === "US5Y" && treasuryReference?.key === key && !treasuryReference.restored_from_cache &&
+      ["reference","streaming_reference","last"].includes(treasuryReference.quote_status) &&
+      Number.isFinite(treasuryReference.price) && treasuryReference.price > 0) {
+    const stamp = Date.parse(treasuryReference.price_time), age = Date.now() - stamp;
+    const last = treasuryReference.quote_status === "last";
+    const maxAge = last && treasuryReference.source === "CNBC / Tradeweb" ? 12 * 3600000 : 1800000;
+    if (age >= 0 && age <= maxAge && (!history || stamp >= Date.parse(history.price_time))) {
+      const status = last || age > 120000 ? "上次报价" : treasuryReference.quote_status === "streaming_reference" ? "实时参考" : "参考";
+      return {quote:treasuryReference, status};
+    }
+  }
+  return {quote:history, status:history?.quote_status === "closed" ? "休市参考" : history ? "延迟参考" : "实时源缺失"};
+}
+
+function renderAssetPriceCards(items, runtime = {}, current = {}, oilReference = null, treasuryReference = null) {
   const containers = {
     GOLD: document.getElementById("asset-price-gold"),
     BTC: document.getElementById("asset-price-btc"),
@@ -101,13 +129,11 @@ function renderAssetPriceCards(items, runtime = {}, current = {}, oilReference =
     const nameRow = el("div", "asset-name-row");
     nameRow.append(el("strong", "", item.name));
     if (chartContext) nameRow.append(minuteChartButton({market:"ASSET", symbol:item.key, name:chartContext[0], currency:item.key === "US5Y" ? "%" : "USD", chartBrief:chartContext[1]}));
-    const direct = recentAssetQuote(current[item.key]);
-    const reference = item.key === "OIL" && !direct ? recentAssetQuote(oilReference) : null;
-    const live = direct || reference || assetReferenceQuote(item);
+    const {quote:live, status:quoteState, reference} = displayAssetQuote(item.key, item, current, oilReference, treasuryReference);
     identity.append(nameRow, el("small", "", item.key === "OIL" ?
-      (reference ? `${reference.name} · ${reference.source} · 实时参考` : "NYMEX WTI 近月期货 · USD/桶") :
+      (reference ? `${reference.name} · ${reference.source}` : "NYMEX WTI 近月期货 · USD/桶") :
+      item.key === "US5Y" && live?.source ? "5年期收益率 · " + live.source :
       [item.subtitle, item.symbol].filter(Boolean).join(" · ")));
-    const quoteState = reference ? "实时参考" : direct ? "实时" : live?.quote_status === "closed" ? "休市参考" : live ? "延迟参考" : "实时源缺失";
     const source = el("a", "asset-quote-time", live ? formatDate(live.price_time, true) : "—");
     if (live?.source_url || item.source_url) source.href = live?.source_url || item.source_url;
     source.target = "_blank";
@@ -133,14 +159,28 @@ function renderAssetPriceCards(items, runtime = {}, current = {}, oilReference =
     canvas.setAttribute("aria-label", `${item.name} 近八小时价格走势`);
 
     const metrics = el("div", "asset-mini-metrics");
-    metrics.append(
-      assetMetric("24h 高点", formatAssetPrice({ ...item, price: item.high_24h })),
-      assetMetric("24h 低点", formatAssetPrice({ ...item, price: item.low_24h })),
-    );
+    const slow = item.key === "US5Y" || item.key === "OIL";
+    const chartTime = item.chart?.at(-1)?.[0];
+    const chartAge = Date.now() - chartTime;
+    const historical = slow && (item.quote_status !== "delayed" || !(chartAge >= 0 && chartAge <= 1800000));
+    if (slow && Number.isFinite(chartTime)) {
+      const series = item.key === "US5Y" ? "^FVX" : "WTI 期货";
+      const at = formatDate(chartTime, true);
+      const caption = `${series} · ${historical ? "历史走势" : "延迟走势"}截至 ${at}`;
+      metrics.append(el("small", "asset-series-note", caption));
+      canvas.setAttribute("aria-label", caption);
+    } else if (slow) {
+      metrics.append(el("small", "asset-series-note", "分时走势待更新"));
+    }
+    if (!slow || (Number.isFinite(chartTime) && assetReferenceQuote(item))) {
+      metrics.append(
+        assetMetric(historical ? "历史高点" : "24h 高点", formatAssetPrice({ ...item, price: item.high_24h })),
+        assetMetric(historical ? "历史低点" : "24h 低点", formatAssetPrice({ ...item, price: item.low_24h })),
+      );
+    }
     const timing = el("div", "asset-quote-timing");
     timing.append(el("span", "", quoteState ? `报价时间 · ${quoteState}` : "报价时间"), source);
     metrics.append(timing);
-    if (reference) metrics.prepend(el("small", "", "走势图及高低点采用 WTI 期货行情"));
     card.append(header, quote, canvas, metrics);
     container.append(card);
     window.requestAnimationFrame(() => drawAssetSparkline(canvas, item.chart || [], Number(item.change_24h) >= 0));
@@ -348,12 +388,25 @@ function renderAssetNews(container, items) {
   container.append(fragment);
 }
 
+function renderAssetDisconnect() {
+  if (!state.assets) {
+    updateAssetRefreshButton(false);
+    return;
+  }
+  const data = state.assets;
+  const reason = "连接中断，等待新行情";
+  renderAssets({...data, runtime:{...data.runtime, refresh_in_progress:false, disconnected:true},
+    probabilities:(data.probabilities || []).map(row => ({...row, available:false, up_probability:null,
+      down_probability:null, confidence:null, probability_change:null, signal:"待确认", drivers:[reason]})),
+    outlooks:(data.outlooks || []).map(row => ({...row, forecast:{available:false, signal:"待确认", text:reason}}))});
+}
+
 async function refreshAssets({ silent = false } = {}) {
   try {
     const data = await api("/api/assets");
     renderAssets(data);
   } catch (error) {
-    if (state.assets) renderAssets({...state.assets});
+    renderAssetDisconnect();
     if (!silent) showToast(error.message, "error");
   }
 }
@@ -379,9 +432,10 @@ async function runAssetRefresh() {
 
 function pollAssetStatus() {
   window.clearInterval(state.assetPoller);
-  state.assetPoller = window.setInterval(async () => {
+  const timer = state.assetPoller = window.setInterval(async () => {
     try {
       const data = await api("/api/assets");
+      if (state.assetPoller !== timer) return;
       renderAssets(data);
       if (!data.runtime.refresh_in_progress) {
         window.clearInterval(state.assetPoller);
@@ -389,7 +443,12 @@ function pollAssetStatus() {
         const errors = data.runtime.errors || [];
         showToast(errors.length ? `更新完成，${errors.length} 项数据警告` : "黄金、BTC、原油与美债已更新", errors.length ? "error" : "success");
       }
-    } catch (_) { /* regular refresh will recover */ }
+    } catch (_) {
+      if (state.assetPoller !== timer) return;
+      window.clearInterval(timer);
+      state.assetPoller = null;
+      renderAssetDisconnect();
+    }
   }, 1000);
 }
 

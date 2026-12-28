@@ -95,7 +95,8 @@ class BriefingHTTPTests(unittest.TestCase):
         research = self.state.get_portfolio_research('default')
         research.performance = {'year': 2026, 'histories': {}, 'errors': []}
         research.performances[2025] = {'year': 2025, 'histories': {'US:MU': {'points': []}}, 'errors': []}
-        with patch.object(research, 'ensure_analysis', return_value=False) as ensure:
+        with patch.object(research, 'ensure_analysis', return_value=False) as ensure, \
+             patch.object(research, 'ensure_company', return_value=False):
             status, result = self.request('/api/portfolio/research?year=2025')
             self.assertEqual(status, 200)
             self.assertEqual(result['performance']['year'], 2025)

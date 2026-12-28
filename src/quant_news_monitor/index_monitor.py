@@ -11,7 +11,8 @@ from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 from .models import iso_utc, utc_now
-from .portfolio_chart import _request_json
+from .portfolio_chart import ChartDataUnavailable, _fetch_naver_chart, _request_json
+from .market_sessions import SessionCalendar
 from .startup_cache import SnapshotStore
 from .config_store import ConfigStore
 from .public_quotes import fetch_tencent_quote
@@ -183,11 +184,12 @@ def _fetch_index_quote(definition: dict, timeout_seconds: int) -> dict:
     except Exception as exc:
         yahoo_error = exc
     try:
-        tick = cnbc_us_price(definition["symbol"], min(timeout_seconds, 5), allow_stale=True)
+        tick = cnbc_us_price(definition["symbol"], min(timeout_seconds, 5), allow_stale=True, now=now)
         quote_age = (now - _timestamp(tick["quote_time"])).total_seconds() if tick.get("quote_time") else None
-        fresh = quote_age is not None and 0 <= quote_age <= 120
+        fresh = tick.get("quote_time_basis") != "scheduled_close" and quote_age is not None and 0 <= quote_age <= 120
+        regular = periods.get("regular", {})
         return {**_empty_quote(definition), **tick, "provider_currency": "USD", "currency": None,
-                "session_start": periods["regular"]["start"], "session_end": periods["regular"]["end"],
+                "session_start": regular.get("start"), "session_end": regular.get("end"),
                 "delay_seconds": 0 if fresh else None, "delay_status": "reported_realtime" if fresh else "delayed"}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"指数行情暂不可用（Yahoo: {yahoo_error}；CNBC: {exc}）") from exc
@@ -236,11 +238,30 @@ def _fetch_yahoo_index_quote(definition: dict, timeout_seconds: int) -> dict:
 def _fetch_kospi_quote(definition: dict, timeout_seconds: int) -> dict:
     try:
         return _fetch_kospi_polling(definition, timeout_seconds)
-    except OSError as exc:
+    except (OSError, ChartDataUnavailable) as exc:
         last_error = exc
-    # The polling API can fail transport outside KR trading hours; the daily
-    # chart still gives the last close, labelled delayed instead of blank.
-    # Invalid polling payloads (ValueError) still raise directly.
+    # Only transport failures take this path. Invalid polling identities still fail.
+    now = utc_now()
+    calendar = SessionCalendar()
+    today = calendar.session("KR", now.astimezone(ZoneInfo("Asia/Seoul")).date())
+    if today and today.open <= now < today.close:
+        try:
+            chart = _fetch_naver_chart("KR", "^KS11", "1d", "intraday", timeout_seconds)
+            stats = chart["stats"]
+            stamp = datetime.fromtimestamp(stats["latest_timestamp"], timezone.utc)
+            if today.open <= stamp <= now:
+                price, previous = stats["latest"], stats["previous_close"]
+                return {**_empty_quote(definition), "price": price, "quote_time": iso_utc(stamp),
+                        "previous_close": previous, "change": price - previous if previous else None,
+                        "change_pct": _number((price / previous - 1) * 100) if previous else None,
+                        "day_high": stats["high"], "day_low": stats["low"],
+                        "provider_currency": "KRW", "delay_status": "delayed",
+                        "source_note": "Naver 分时参考（轮询接口暂不可用）"}
+        except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
+            last_error = f"{last_error}；分时: {exc}"
+
+    # /day may contain just today's unfinished bar. Never assign a future close.
+    completed = calendar.last_completed("KR", now)
     import json as _json
     import urllib.request as _request
 
@@ -249,13 +270,15 @@ def _fetch_kospi_quote(definition: dict, timeout_seconds: int) -> dict:
     try:
         with _request.urlopen(request, timeout=timeout_seconds) as response:
             rows = _json.loads(response.read(200_000))
-        last = rows[-1]
+        by_day = {str(r["localDate"]): r for r in rows}
+        last = by_day[completed.date.strftime("%Y%m%d")]
         price = _number(last["closePrice"])
         if price is None or price <= 0:
             raise ValueError("Missing positive finite index value")
-        day = datetime.strptime(str(last["localDate"]), "%Y%m%d").date()
-        stamp = datetime.combine(day, clock_time(15, 30), tzinfo=ZoneInfo("Asia/Seoul"))
-        previous = _number(rows[-2]["closePrice"]) if len(rows) > 1 else None
+        stamp = completed.close
+        prior_day = calendar.previous("KR", completed.date).date.strftime("%Y%m%d")
+        previous = _number(by_day.get(prior_day, {}).get("closePrice"))
+        previous = previous if previous and previous > 0 else None
     except (KeyError, IndexError, TypeError, ValueError, OSError) as exc:
         raise ValueError(f"KOSPI 行情暂不可用（轮询: {last_error}；日线: {exc}）") from exc
     return {**_empty_quote(definition), "price": price, "quote_time": iso_utc(stamp),
@@ -263,7 +286,8 @@ def _fetch_kospi_quote(definition: dict, timeout_seconds: int) -> dict:
             "change_pct": _number((price / previous - 1) * 100) if previous else None,
             "day_high": _number(last.get("highPrice")), "day_low": _number(last.get("lowPrice")),
             "provider_currency": "KRW", "delay_seconds": None, "delay_status": "delayed",
-            "market_status": None, "source_note": "Naver 日线收盘（轮询接口暂不可用）"}
+            "market_status": None, "quote_time_basis": "scheduled_close",
+            "source_note": "Naver 日线收盘，时间取 XKRX 交易日历收盘时刻"}
 
 
 def _fetch_kospi_polling(definition: dict, timeout_seconds: int) -> dict:

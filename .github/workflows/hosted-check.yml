@@ -29,6 +29,8 @@ jobs:
           .venv/bin/pip install '.[hosted]' pytest pytest-subtests pypdf
           PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -p 'test_hosted*.py' -v
           .venv/bin/python -m unittest discover -s tests -p test_deploy.py -v
+          .venv/bin/python -m pytest -q tests/test_asset_monitor.py tests/test_asset_quote_reliability.py tests/test_oil_monitor.py tests/test_treasury_monitor.py tests/test_index_live_sessions.py tests/test_quote_source_sessions.py tests/test_cutoff_realtime_quotes.py
+          node --test tests/test_asset_ui.cjs tests/test_overview_silent.cjs
           .venv/bin/python -m pytest -q tests/test_portfolio*.py tests/test_etf*.py tests/test_us_sessions.py \
             tests/test_dividend_cost_basis.py tests/test_fund_data.py tests/test_fund_nav_status.py \
             tests/test_read_snapshot.py tests/test_shared_layer.py tests/test_shared_services_and_perf.py \

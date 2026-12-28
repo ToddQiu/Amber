@@ -36,6 +36,7 @@ from .startup_cache import SnapshotStore
 
 
 from .asset_quotes import *  # noqa: F401,F403
+from .asset_quotes import _treasury_reference
 from .asset_quotes import _NextDataParser, _bar_at_or_before, _clamp, _cnbc_live_asset, _delayed_analysis_unavailable, _delayed_quote_status, _fetch_btc_market_data, _fetch_delayed_market_data, _fetch_gold_market_data, _fetch_oil_market_data, _fetch_treasury_market_data, _market_data_from_bars, _merge_live_price, _oil_perpetual_reference, _parse_iso_datetime, _percent_change, _read_json, _return_for_minutes, _uso_reference
 from .asset_signals import *  # noqa: F401,F403
 from .asset_signals import _aggregate_news, _analysis_unavailable, _article_quality, _asset_alert_candidate, _asset_anomaly_metrics, _asset_event_category, _asset_event_label, _build_probabilities, _canonical_url_key, _clean_article_url, _collect_and_analyze_news, _contains_asset_term, _contains_pattern, _deduplicate_asset_articles, _ema, _fetch_asset_news, _fetch_bing_asset_news, _fetch_direct_feed_news, _fetch_nation_gold_policy_news, _headline_actions, _live_analysis_unavailable, _looks_like_gold_company_news, _momentum_scale, _news_direction, _normalized_story_title, _oil_inventory_text, _oil_news_direction, _oil_news_reason, _oil_rule_evidence, _parse_nation_gold_policy_page, _probability_drivers, _publisher_weight, _realized_volatility, _rsi, _same_news_story, _select_asset_articles, _sensitive_macro_event, _serialize_market_data, _strip_html, _treasury_news_direction, _trend_signal
@@ -67,6 +68,7 @@ class CrossAssetMonitor:
         self._slow_threads: dict[str, threading.Thread] = {}
         self._slow_refreshing: set[str] = set()
         self._next_slow_at = {key: 0.0 for key in SLOW_ASSET_INTERVALS}
+        self._next_slow_history_at = dict(self._next_slow_at)
         self._slow_errors: dict[str, list[str]] = {key: [] for key in SLOW_ASSET_INTERVALS}
         self._price_refreshing = False
         self._news_refreshing = False
@@ -166,6 +168,7 @@ class CrossAssetMonitor:
             self._force_prices = True
             for key in self._next_slow_at:
                 self._next_slow_at[key] = 0.0
+                self._next_slow_history_at[key] = 0.0
             if include_news:
                 self._force_news = True
             already_refreshing = self._price_refreshing or self._news_refreshing
@@ -235,9 +238,15 @@ class CrossAssetMonitor:
                     asset["anomaly"] = {"triggered": False}
             now = utc_now()
             current_quotes = {a["key"]: a for a in assets if not a.get("delayed") and a["quote_status"] == "live"
-                              and 0 <= (now - datetime.fromisoformat(a["price_time"])).total_seconds() <= 120}
-            current_quotes.update({k: dict(v) for k,v in self._current_ticks.items()
-                                   if 0 <= (now - datetime.fromisoformat(v["price_time"])).total_seconds() <= 120})
+                              and 0 <= (now - datetime.fromisoformat(a["price_time"])).total_seconds() <= MAX_LIVE_QUOTE_AGE_SECONDS}
+            treasury_reference = None
+            for key, tick in self._current_ticks.items():
+                age = (now - datetime.fromisoformat(tick["price_time"])).total_seconds()
+                if tick["quote_status"] == "live" and 0 <= age <= MAX_LIVE_QUOTE_AGE_SECONDS:
+                    current_quotes[key] = dict(tick)
+                elif key in {"US5Y", "treasury_reference"} and 0 <= age <= (TREASURY_LAST_SECONDS if key == "US5Y" else 1800):
+                    if not treasury_reference or tick["price_time"] > treasury_reference["price_time"]:
+                        treasury_reference = dict(tick, quote_status=tick["quote_status"] if age <= MAX_LIVE_QUOTE_AGE_SECONDS else "last")
             assets.sort(key=lambda item: list(ASSET_DEFINITIONS).index(item["key"]))
             news_channels = sorted(
                 {
@@ -251,6 +260,7 @@ class CrossAssetMonitor:
                 "generated_at": iso_utc(utc_now()),
                 "assets": assets,
                 "oil_reference": current_quotes.pop("oil_reference", None),
+                "treasury_reference": treasury_reference if "US5Y" not in current_quotes else None,
                 "current_quotes": {k:{f:v.get(f) for f in ("key","name","price","currency","price_time","change_bps",
                         "change_24h","change_pct","source","source_url","unit","quote_status")} for k,v in current_quotes.items()},
                 "probabilities": copy.deepcopy(self._probabilities),
@@ -479,19 +489,36 @@ class CrossAssetMonitor:
                 if key in self._slow_refreshing or time.monotonic() < self._next_slow_at[key]:
                     continue
                 self._slow_refreshing.add(key)
-                self._next_slow_at[key] = time.monotonic() + SLOW_ASSET_INTERVALS[key]
+                now = time.monotonic()
+                self._next_slow_at[key] = now + SLOW_ASSET_INTERVALS[key]
+                if now < self._next_slow_history_at[key]:
+                    fetcher = None
+                else:
+                    self._next_slow_history_at[key] = now + SLOW_ASSET_INTERVALS[key]
                 worker = threading.Thread(target=self._refresh_slow_background, args=(key, fetcher), name=f"{key.lower()}-quotes", daemon=True)
                 self._slow_threads[key] = worker
                 worker.start()
 
+    def _store_tick(self, slot: str, quote: dict) -> None:
+        with self._lock:
+            previous = self._current_ticks.get(slot)
+            if not self._stop_event.is_set() and (not previous or
+                    datetime.fromisoformat(quote["price_time"]) >= datetime.fromisoformat(previous["price_time"])):
+                self._current_ticks[slot] = quote
+
     def _refresh_slow_background(self, key: str, fetcher: Any) -> None:
         errors = []
+        tick = reference = None
+        ref_key = "oil_reference" if key == "OIL" else "treasury_reference"
         try:
             try:
-                tick = _cnbc_live_asset(key, min(self.timeout_seconds, 5))
+                tick = _cnbc_live_asset(key, min(self.timeout_seconds, 5), allow_previous=key == "US5Y")
             except (OSError, ValueError, TypeError, KeyError, IndexError):
-                tick = None
-            reference = None
+                pass
+            if tick:
+                self._store_tick(key, tick)
+            if key == "US5Y" and (not tick or (utc_now() - datetime.fromisoformat(tick["price_time"])).total_seconds() >= 60):
+                reference = _treasury_reference(min(self.timeout_seconds, 4))
             if key == "OIL" and not tick:
                 try:
                     reference = _uso_reference(min(self.timeout_seconds, 5))
@@ -502,12 +529,10 @@ class CrossAssetMonitor:
                         reference = _oil_perpetual_reference(min(self.timeout_seconds, 5))
                     except (OSError, ValueError, TypeError, KeyError, IndexError):
                         pass
-            with self._lock:
-                if reference:
-                    self._current_ticks["oil_reference"] = reference
-                if tick:
-                    self._current_ticks[key] = tick
-                # snapshot() expires quotes by exchange time, including after a failed poll.
+            if reference:
+                self._store_tick(ref_key, reference)
+            if fetcher is None or self._stop_event.is_set():
+                return
             market = fetcher(self.timeout_seconds)
             with self._lock:
                 if self._stop_event.is_set():
@@ -523,10 +548,20 @@ class CrossAssetMonitor:
             errors.append(f"{key} 行情: {type(exc).__name__}: {exc}")
         finally:
             with self._lock:
-                self._slow_errors[key] = errors
+                if fetcher is not None or errors:
+                    self._slow_errors[key] = errors
                 self._slow_refreshing.discard(key)
-                self._next_slow_at[key] = time.monotonic() + SLOW_ASSET_INTERVALS[key]
-            self._persist_snapshot()
+                # Check aging quotes ahead of the 120 s cutoff without refetching
+                # the chart or postponing its next scheduled refresh.
+                latest = max((datetime.fromisoformat(self._current_ticks[slot]["price_time"])
+                              for slot in (key, ref_key) if slot in self._current_ticks), default=None)
+                age = (utc_now() - latest).total_seconds() if latest else float("inf")
+                wait = SLOW_ASSET_INTERVALS[key]
+                if age < MAX_LIVE_QUOTE_AGE_SECONDS + 60:
+                    wait = max(15, min(wait, MAX_LIVE_QUOTE_AGE_SECONDS - 25 - age))
+                self._next_slow_at[key] = min(time.monotonic() + wait, self._next_slow_history_at[key])
+            if fetcher is not None:
+                self._persist_snapshot()
 
     def _emit_system_alerts(
         self,

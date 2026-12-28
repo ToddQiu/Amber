@@ -1,4 +1,6 @@
 import copy
+import io
+import json
 import unittest
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
@@ -73,6 +75,65 @@ class IndexLiveSessionTests(unittest.TestCase):
         self.assertEqual(result["candles"][-1]["datetime"], "2026-10-29T05:03:00+00:00")
         self.assertIn("/domestic/index/KOSPI", result["source_url"])
         self.assertEqual(result["stats"]["previous_close"], 6012.44)
+
+    def test_kospi_polling_outage_uses_same_index_minute_during_session(self):
+        now = datetime(2026, 10, 29, 5, 3, 12, tzinfo=timezone.utc)
+        with patch("quant_news_monitor.index_monitor.utc_now", return_value=now), \
+                patch("quant_news_monitor.index_monitor._request_json", side_effect=ChartDataUnavailable("offline")), \
+                patch("quant_news_monitor.portfolio_chart._request_json", return_value=naver_minutes()), \
+                patch("urllib.request.urlopen", side_effect=AssertionError("unexpected daily request")):
+            result = _fetch_index_quote(INDEX_DEFINITIONS[1], 3)
+        self.assertEqual(result["quote_time"], "2026-10-29T05:03:00+00:00")
+        self.assertEqual(result["price"], 5930.52)
+        self.assertEqual(result["previous_close"], 6012.44)
+        self.assertEqual(result["delay_status"], "delayed")
+        self.assertIsNone(result["delay_seconds"])
+        self.assertIn("分时", result["source_note"])
+
+    def test_kospi_daily_fallback_skips_unfinished_day_and_rejects_wrong_minute_identity(self):
+        now = datetime(2026, 10, 29, 5, 3, 12, tzinfo=timezone.utc)
+        rows = [{"localDate": "20261028", "closePrice": 6012.44},
+                {"localDate": "20261029", "closePrice": 5930.52}]
+        with patch("quant_news_monitor.index_monitor.utc_now", return_value=now), \
+                patch("quant_news_monitor.index_monitor._request_json", side_effect=OSError("offline")), \
+                patch("quant_news_monitor.portfolio_chart._request_json", return_value=dict(naver_minutes(), code="KOSDAQ")), \
+                patch("urllib.request.urlopen", side_effect=lambda *a, **kw: io.BytesIO(json.dumps(rows).encode())):
+            result = _fetch_index_quote(INDEX_DEFINITIONS[1], 3)
+            self.assertEqual(result["quote_time"], "2026-10-28T06:30:00+00:00")
+            self.assertEqual(result["price"], 6012.44)
+            self.assertIsNone(result["previous_close"])
+            rows.pop(0)
+            with self.assertRaises(ValueError):
+                _fetch_index_quote(INDEX_DEFINITIONS[1], 3)
+
+    def test_cnbc_date_only_index_uses_early_close_and_never_becomes_live(self):
+        quote = {"symbol": ".IXIC", "type": "INDEX", "currencyCode": "USD",
+                 "last_time": "2026-12-24", "last": "25,187.151", "previous_day_closing": "25,187.151"}
+        with patch("quant_news_monitor.index_monitor._request_json", side_effect=OSError("offline")), \
+                patch("quant_news_monitor.public_quotes.cnbc_quote", return_value=quote):
+            for now in [datetime(2026, 12, 24, 18, 0, 30, tzinfo=timezone.utc),
+                        datetime(2026, 12, 25, 16, 0, tzinfo=timezone.utc),
+                        datetime(2026, 12, 28, 5, 0, tzinfo=timezone.utc)]:
+                with self.subTest(now=now), patch("quant_news_monitor.index_monitor.utc_now", return_value=now):
+                    row = _fetch_index_quote(INDEX_DEFINITIONS[4], 3)
+                    self.assertEqual(row["quote_time"], "2026-12-24T18:00:00+00:00")
+                    self.assertEqual(row["delay_status"], "delayed")
+                    self.assertIsNone(row["delay_seconds"])
+                    self.assertIsNone(row["change_pct"])
+                    self.assertEqual(row["price"], 25187.151)
+                    self.assertIn("XNYS", row["source_note"])
+
+    def test_cnbc_date_only_index_rejects_unconfirmed_or_old_close(self):
+        quote = {"symbol": ".IXIC", "type": "INDEX", "currencyCode": "USD", "last": "25,187.151"}
+        with patch("quant_news_monitor.index_monitor._request_json", side_effect=OSError("offline")), \
+                patch("quant_news_monitor.public_quotes.cnbc_quote", return_value=quote):
+            for day, hour in [("2026-12-25", 5), ("2026-12-23", 5), ("2026-12-28", 5),
+                              ("2026-12-24T12:34:56", 5), ("2026-12-24", 16)]:
+                now = datetime(2026, 12, 28, hour, tzinfo=timezone.utc)
+                quote["last_time"] = day
+                with self.subTest(day=day), patch("quant_news_monitor.index_monitor.utc_now", return_value=now), \
+                        self.assertRaises(ValueError):
+                    _fetch_index_quote(INDEX_DEFINITIONS[4], 3)
 
     def test_kospi_primary_route_never_substitutes_delayed_yahoo(self):
         with patch("quant_news_monitor.portfolio_chart._request_json", side_effect=ChartDataUnavailable("offline")) as request:

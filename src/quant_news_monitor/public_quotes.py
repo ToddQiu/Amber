@@ -26,13 +26,29 @@ def cnbc_quote(symbol, timeout):
     return rows[0]
 
 
-def cnbc_us_price(symbol, timeout, *, allow_stale=False):
+def cnbc_us_price(symbol, timeout, *, allow_stale=False, now=None):
     from .us_sessions import us_quote_fields
     code = CNBC_INDICES.get(symbol, symbol)
     row = cnbc_quote(code, timeout)
     kind = "INDEX" if symbol in CNBC_INDICES else "STOCK"
-    if row.get("type") != kind or row.get("currencyCode") != "USD":
+    if row.get("symbol") != code or row.get("type") != kind or row.get("currencyCode") != "USD":
         raise ValueError("CNBC 行情类别或币种不符")
+    source = {"symbol": symbol, "currency": "USD", "source": "CNBC", "source_url": "https://www.cnbc.com/quotes/" + code}
+    if kind == "INDEX" and allow_stale and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(row.get("last_time"))):
+        # A date-only record has no tick time. Only the most recent completed
+        # session may supply a labelled close, including shortened sessions.
+        now = now or datetime.now(timezone.utc)
+        today = _CALENDAR.session("US", now.astimezone(ZoneInfo("America/New_York")).date())
+        if today and today.open <= now < today.close:
+            raise ValueError("盘中不可用日期代替实时指数报价")
+        session = _CALENDAR.last_completed("US", now)
+        price = float(str(row["last"]).replace(",", ""))
+        if session.date.isoformat() != row["last_time"] or not math.isfinite(price) or price <= 0:
+            raise ValueError("CNBC 未提供最近已收盘交易日的指数值")
+        # previous_day_closing can already refer to this close after rollover.
+        return dict(source, price=price, quote_time=session.close.isoformat(), quote_time_basis="scheduled_close",
+                    source_note="CNBC 仅提供日期，时间取 XNYS 交易日历收盘时刻",
+                    previous_close=None, change=None, change_pct=None)
     def tick(data):
         stamp = datetime.fromisoformat(data["last_time"])
         price = float(str(data["last"]).replace(",", ""))
@@ -41,7 +57,6 @@ def cnbc_us_price(symbol, timeout, *, allow_stale=False):
         return stamp, price
     stamp, regular = tick(row)
     previous = float(str(row.get("previous_day_closing") or 0).replace(",", ""))
-    source = {"symbol": symbol, "currency": "USD", "source": "CNBC", "source_url": "https://www.cnbc.com/quotes/" + code}
     if kind == "INDEX":
         # Outside regular hours there is no quote younger than 120s; callers
         # that accept a marked-delayed close pass allow_stale=True.

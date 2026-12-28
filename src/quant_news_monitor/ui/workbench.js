@@ -272,15 +272,15 @@ function renderFreshnessStatus() {
   quotes.setAttribute("role", "region"); quotes.setAttribute("aria-label", "资产报价");
   const quoteRows = el("div", "freshness-quotes");
   for (const [key, name] of Object.entries(ASSET_NAMES)) {
-    const direct = recentAssetQuote(state.assets?.current_quotes?.[key]);
-    const reference = !direct && key === "OIL" ? recentAssetQuote(state.assets?.oil_reference) : null;
-    const asset = direct || reference || assetReferenceQuote((state.assets?.assets || []).find(item => item.key === key));
-    const status = direct || reference ? "实时" : asset?.quote_status === "closed" ? "休市参考" : asset ? "延迟参考" : "实时源缺失";
+    const history = state.assets?.assets?.find(item => item.key === key);
+    const {quote:asset, status, reference} = displayAssetQuote(key, history,
+      state.assets?.current_quotes, state.assets?.oil_reference, state.assets?.treasury_reference);
     const rawChange = key === "US5Y" ? asset?.change_bps : asset?.change_pct ?? asset?.change_24h;
     const change = (typeof rawChange === "number" || typeof rawChange === "string" && rawChange.trim() !== "") && Number.isFinite(Number(rawChange)) ? Number(rawChange) : null;
     const changeText = change == null ? "--" : key === "US5Y" ? `${change >= 0 ? "+" : ""}${change.toFixed(2)} bp` : signedPercent(change);
     const row = el("div", "freshness-quote"), label = el("button", "text-button", key === "OIL" ? reference ? `WTI · ${reference.symbol}` : "WTI 近月期货" : name);
     if (key === "OIL") label.title = reference ? `${reference.name} · ${reference.unit} · ${reference.source}` : "NYMEX WTI 近月期货 · USD/桶";
+    if (key === "US5Y" && asset?.source) label.title = asset.source;
     row.dataset.asset=key; label.type="button"; label.addEventListener("click",()=>setView("assets"));
     const changeNode = el("strong", `freshness-change ${change == null || change === 0 ? "neutral" : change > 0 ? "positive" : "negative"}`, changeText);
     changeNode.title=key === "US5Y" ? "较前收的收益率变化；1 bp = 0.01 个百分点" : asset?.change_pct != null ? "较前收涨跌幅" : "近24小时报价涨跌幅";

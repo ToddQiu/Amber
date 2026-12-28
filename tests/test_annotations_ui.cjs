@@ -343,7 +343,11 @@ test('directory updates preserve outside/reference focus and hide exhausted pagi
   const group = page.locator('.stock-source-group');
   await group.locator('summary').click();
   const more = group.locator('.stock-source-more');
+  // The details toggle event mounts the first page after the summary click.
+  await more.waitFor({state:'visible'});
+  assert.equal(await group.locator('a').count(), 10);
   await more.focus();
+  assert.equal(await more.evaluate(node => node === document.activeElement), true);
   await page.keyboard.press('Enter');
   assert.equal(await group.locator('a').count(), 30);
   await page.keyboard.press('Enter');

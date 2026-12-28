@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from quant_news_monitor.asset_monitor import (
     CrossAssetMonitor, _build_probabilities, _fetch_treasury_market_data,
@@ -34,6 +34,118 @@ class TreasuryMonitorTests(unittest.TestCase):
     def fetch(self, raw=None):
         with patch("quant_news_monitor.asset_monitor._read_json", return_value=raw or yield_payload()):
             return _fetch_treasury_market_data(1)
+
+    def test_independent_yield_reference_survives_chart_failure_without_becoming_live(self):
+        monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
+        stamp = int(TRADING_TIME.timestamp()) - 35
+        raw = {"rc":0, "data":{"f57":"US5Y", "f58":"美国5年期国债收益率", "f107":171,
+                              "f59":4, "f43":48460, "f60":48660, "f86":stamp}}
+        with patch("quant_news_monitor.asset_monitor._cnbc_live_asset", side_effect=TimeoutError), \
+                patch("quant_news_monitor.asset_monitor._read_json", return_value=raw):
+            monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError("chart")))
+        result = monitor.snapshot()
+        self.assertNotIn("US5Y", result["current_quotes"])
+        self.assertFalse(result["assets"])
+        ref = result["treasury_reference"]
+        self.assertEqual(ref["quote_status"], "reference")
+        self.assertEqual(ref["price"], 4.846)
+        self.assertAlmostEqual(ref["change_bps"], -2)
+        self.assertEqual(datetime.fromisoformat(ref["price_time"]).timestamp(), stamp)
+        self.assertIn("chart", result["runtime"]["slow_errors"]["US5Y"][0])
+        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME+timedelta(minutes=31)):
+            self.assertIsNone(monitor.snapshot()["treasury_reference"])
+
+    def test_invalid_secondary_quotes_cannot_replace_the_yield(self):
+        data = {"f57":"US5Y", "f58":"美国5年期国债收益率", "f107":171, "f59":4,
+                "f43":48460, "f60":48660, "f86":int(TRADING_TIME.timestamp())}
+        for override in ({"f57":"US10Y"},{"f107":1},{"f59":0},{"f43":float("nan")},
+                         {"f86":data["f86"]+1},{"f86":data["f86"]-1801}):
+            monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
+            with self.subTest(override), patch("quant_news_monitor.asset_monitor._cnbc_live_asset", return_value=None), \
+                    patch("quant_news_monitor.asset_monitor._read_json", return_value={"rc":0,"data":dict(data,**override)}):
+                monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError))
+                self.assertIsNone(monitor.snapshot()["treasury_reference"])
+
+    def test_streaming_reference_uses_bar_update_time_and_its_own_basis(self):
+        now = int(TRADING_TIME.timestamp())
+        data = {"exchange":"TVC", "name":"US05Y", "type":"bond", "country_code":"US",
+                "close":4.848, "change_abs":-0.014, "update_mode":"streaming",
+                "last_bar_update_time":now-15}
+        for override in ({}, {"exchange":"OTHER"}, {"name":"US10Y"}, {"last_bar_update_time":now+5},
+                         {"close":float("inf")}, {"update_mode":"delayed"}, {"last_bar_update_time":now-1801}):
+            monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
+            with self.subTest(override), patch("quant_news_monitor.asset_monitor._cnbc_live_asset", return_value=None), \
+                    patch("quant_news_monitor.asset_monitor._read_json", side_effect=[OSError(),dict(data,**override)]):
+                monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError))
+                result=monitor.snapshot()
+                ref=result["treasury_reference"]
+                self.assertNotIn("US5Y",result["current_quotes"])
+                if override:
+                    self.assertIsNone(ref)
+                else:
+                    self.assertEqual(ref["price"],4.848)
+                    self.assertEqual(ref["change_bps"],-1.4)
+                    self.assertEqual(ref["quote_status"],"streaming_reference")
+                    self.assertEqual(datetime.fromisoformat(ref["price_time"]).timestamp(),now-15)
+
+    def test_quiet_session_keeps_tradeweb_time_without_claiming_live_or_resurrecting_yesterday(self):
+        monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
+        row = {"symbol":"US5Y", "type":"BOND", "exchange":"Tradeweb", "realTime":"true",
+               "curmktstatus":"REG_MKT", "last_time":(TRADING_TIME-timedelta(minutes=35)).isoformat(),
+               "last":"4.850%", "previous_day_closing":"4.866%"}
+        with patch("quant_news_monitor.public_quotes.cnbc_quote", return_value=row), \
+                patch("quant_news_monitor.asset_monitor._read_json", side_effect=TimeoutError):
+            monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError))
+        snap = monitor.snapshot()
+        self.assertNotIn("US5Y", snap["current_quotes"])
+        self.assertEqual(snap["treasury_reference"]["quote_status"],"last")
+        self.assertEqual(snap["treasury_reference"]["price_time"],row["last_time"])
+        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME+timedelta(days=1)):
+            self.assertIsNone(monitor.snapshot()["treasury_reference"])
+
+    def test_tick_rechecked_before_expiry_and_recovers_without_refetching_history(self):
+        monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
+        monitor._next_slow_at["OIL"] = float("inf")
+        data = self.fetch()
+        row = {"symbol":"US5Y", "type":"BOND", "exchange":"Tradeweb", "realTime":"true",
+               "curmktstatus":"REG_MKT", "last_time":(TRADING_TIME-timedelta(seconds=95)).isoformat(),
+               "last":"4.846%", "previous_day_closing":"4.866%"}
+        with patch("quant_news_monitor.public_quotes.cnbc_quote", return_value=row), \
+                patch("quant_news_monitor.asset_monitor._read_json", side_effect=TimeoutError), \
+                patch("quant_news_monitor.asset_monitor._fetch_treasury_market_data", return_value=data) as chart, \
+                patch("quant_news_monitor.asset_monitor.time.monotonic", return_value=1000) as clock:
+            monitor._start_slow_refreshes_if_due()
+            monitor._slow_threads["US5Y"].join(2)
+            self.assertLess(monitor._next_slow_at["US5Y"],1025)
+            self.assertIn("US5Y",monitor.snapshot()["current_quotes"])
+            with patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME+timedelta(seconds=30)):
+                clock.return_value = 1030
+                monitor._start_slow_refreshes_if_due()
+                monitor._slow_threads["US5Y"].join(2)
+                stale = monitor.snapshot()
+                self.assertNotIn("US5Y",stale["current_quotes"])
+                self.assertEqual(stale["treasury_reference"]["quote_status"],"last")
+                self.assertEqual(stale["treasury_reference"]["price_time"],row["last_time"])
+                row["last_time"] = TRADING_TIME.isoformat()
+                clock.return_value = 1055
+                monitor._start_slow_refreshes_if_due()
+                monitor._slow_threads["US5Y"].join(2)
+                self.assertEqual(monitor.snapshot()["current_quotes"]["US5Y"]["price_time"],row["last_time"])
+                self.assertEqual(chart.call_count,1)
+
+    def test_primary_is_visible_before_backup_returns_and_older_ticks_never_replace_it(self):
+        monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
+        quote = {"key":"US5Y","price":4.84,"quote_status":"live",
+                 "price_time":(TRADING_TIME-timedelta(seconds=80)).isoformat()}
+        older = dict(quote,price=4.81,price_time=(TRADING_TIME-timedelta(seconds=98)).isoformat())
+        observed = []
+        def on_backup(_timeout):
+            observed.append(monitor.snapshot()["current_quotes"]["US5Y"]["price"])
+        with patch("quant_news_monitor.asset_monitor._cnbc_live_asset",side_effect=[quote,older]), \
+                patch("quant_news_monitor.asset_monitor._treasury_reference",side_effect=on_backup):
+            monitor._refresh_slow_background("US5Y",None)
+            monitor._refresh_slow_background("US5Y",None)
+            self.assertEqual(observed,[4.84,4.84])
 
     def test_yield_is_percentage_and_change_is_basis_points(self):
         data = self.fetch()

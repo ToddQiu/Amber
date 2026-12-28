@@ -308,14 +308,16 @@ test('overview quotes merge percent moves and yield basis points without inventi
   run('state.assets.assets=[{key:"GOLD",change_24h:-2.32},{key:"BTC",change_24h:0},{key:"OIL",change_24h:1.85},{key:"US5Y",change_24h:99,change_bps:-20.4}]');
   assert.deepEqual(changes().map(n=>n.textContent),['--','--','--','--']);
   run('state.assets.current_quotes=Object.fromEntries(state.assets.assets.map(q=>[q.key,{...q,price_time:new Date().toISOString()}]))');
+  assert.deepEqual(changes().map(n=>n.textContent),['--','--','--','--']);
+  run('for(const q of Object.values(state.assets.current_quotes)) q.price=4.25');
   assert.deepEqual(changes().map(n=>n.textContent),['-2.32%','+0.00%','+1.85%','-20.40 bp']);
   assert.match(changes()[1].className,/neutral/);
   assert.match(changes()[3]['aria-label'],/收益率变化/);
   for(const value of [undefined,null,'',' ',true,NaN,Infinity,'invalid']){
-    context.invalid=value;run('state.assets.current_quotes={US5Y:{change_bps:invalid,price_time:new Date().toISOString()}}');
+    context.invalid=value;run('state.assets.current_quotes={US5Y:{price:4.25,change_bps:invalid,price_time:new Date().toISOString()}}');
     assert.equal(changes()[3].textContent,'--');
   }
-  run('state.assets.current_quotes={US5Y:{change_bps:"4.2",price_time:new Date().toISOString()}}');
+  run('state.assets.current_quotes={US5Y:{price:4.25,change_bps:"4.2",price_time:new Date().toISOString()}}');
   assert.equal(changes()[3].textContent,'+4.20 bp');
 });
 

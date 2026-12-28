@@ -232,6 +232,7 @@ function startupPreview(path, record) {
   if (path === "/api/assets") {
     data.current_quotes={};
     data.oil_reference=null;
+    data.treasury_reference=null;
     (data.assets || []).forEach(asset => {asset.quote_status="stale";asset.quote_note="上次快照，等待新报价确认";asset.anomaly={triggered:false};});
     (data.probabilities || []).forEach(row => Object.assign(row, {available:false, up_probability:null, down_probability:null, confidence:null, probability_change:null, signal:"待确认", drivers:["上次快照，等待新报价确认"]}));
     (data.outlooks || []).forEach(item => {item.forecast={available:false, tone:"待确认", text:"上次快照，等待新报价确认"};});

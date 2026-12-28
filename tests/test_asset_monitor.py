@@ -45,7 +45,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
                 monitor._market_data = {key: live}
                 monitor._probabilities = _build_probabilities({key: live}, [], {})
                 self.assertTrue(all(row["available"] for row in monitor._probabilities))
-                with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now + timedelta(seconds=181)):
+                with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now + timedelta(seconds=121)):
                     snapshot = monitor.snapshot()
                     self.assertEqual(snapshot["assets"][0]["quote_status"], "stale")
                     self.assertFalse(snapshot["assets"][0]["anomaly"]["triggered"])
@@ -61,7 +61,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
 
     def test_btc_rejects_nonfinite_nonpositive_stale_and_future_tickers(self) -> None:
         now = datetime.now(timezone.utc)
-        for price, offset in (("nan", 0), ("inf", 0), ("0", 0), ("-1", 0), ("100", -181), ("100", 61)):
+        for price, offset in (("nan", 0), ("inf", 0), ("0", 0), ("-1", 0), ("100", -121), ("100", 1)):
             with self.subTest(price=price, offset=offset), patch("quant_news_monitor.asset_monitor.utc_now", return_value=now), patch(
                 "quant_news_monitor.asset_monitor._read_json",
                 return_value={"price": price, "time": (now + timedelta(seconds=offset)).isoformat()},
@@ -161,8 +161,9 @@ class CrossAssetProbabilityTests(unittest.TestCase):
                 bars=bars,
             )
 
-        gold = _asset_alert_candidate(market("GOLD", 100.1, 2), market("GOLD", 100.0, 0))
-        btc = _asset_alert_candidate(market("BTC", 100.1, 2), market("BTC", 100.0, 0))
+        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now + timedelta(seconds=2)):
+            gold = _asset_alert_candidate(market("GOLD", 100.1, 2), market("GOLD", 100.0, 0))
+            btc = _asset_alert_candidate(market("BTC", 100.1, 2), market("BTC", 100.0, 0))
 
         self.assertIsNotNone(gold)
         self.assertEqual(gold["label"], "秒级急涨")
@@ -209,8 +210,9 @@ class CrossAssetProbabilityTests(unittest.TestCase):
         previous = {"GOLD": market(100.0, 0)}
         refreshed = {"GOLD": market(100.1, 2)}
 
-        monitor._emit_system_alerts(previous, refreshed)
-        monitor._emit_system_alerts(previous, refreshed)
+        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now + timedelta(seconds=2)):
+            monitor._emit_system_alerts(previous, refreshed)
+            monitor._emit_system_alerts(previous, refreshed)
 
         self.assertEqual(len(notifier.calls), 1)
         self.assertIn("黄金秒级急涨", notifier.calls[0][0])

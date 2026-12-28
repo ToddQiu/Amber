@@ -44,7 +44,7 @@ from .asset_quotes import (
     ASSET_ANALYSIS_VERSION, ASSET_ALERT_COOLDOWN_SECONDS, ASSET_ANOMALY_RULES,
     ASSET_DEFINITIONS, ASSET_QUOTE_JUMP_RULES, AssetMarketData, DIRECT_NEWS_FEEDS,
     EVENT_PATTERNS, GENERAL_NEGATIVE, GENERAL_POSITIVE, HISTORY_INTERVAL_SECONDS,
-    MAX_LIVE_GOLD_AGE_SECONDS, MAX_NEWS_PER_ASSET, NEWS_INTERVAL_SECONDS,
+    MAX_LIVE_QUOTE_AGE_SECONDS, MAX_NEWS_PER_ASSET, NEWS_INTERVAL_SECONDS,
     NEWS_LOOKBACK_HOURS, OIL_PRICE_INTERVAL_SECONDS, POLICY_NEWS_LOOKBACK_HOURS,
     PRICE_INTERVAL_SECONDS, PriceBar, SLOW_ASSET_INTERVALS, _NextDataParser, _bar_at_or_before,
     _clamp, _delayed_analysis_unavailable, _delayed_quote_status, _parse_iso_datetime,
@@ -611,10 +611,10 @@ def _parse_nation_gold_policy_page(page: str) -> list[dict[str, Any]]:
 
 def _live_analysis_unavailable(data: AssetMarketData) -> str:
     age = (_am("utc_now", utc_now)() - data.price_time).total_seconds()
-    if not math.isfinite(data.price) or data.price <= 0 or age < -60:
+    if not math.isfinite(data.price) or data.price <= 0 or age < 0:
         return "报价价格或时间异常，暂停预测与提醒"
-    if age > MAX_LIVE_GOLD_AGE_SECONDS:
-        return "报价超过3分钟未更新，暂停预测与提醒"
+    if age > MAX_LIVE_QUOTE_AGE_SECONDS:
+        return "报价超过2分钟未更新，暂停预测与提醒"
     return ""
 
 

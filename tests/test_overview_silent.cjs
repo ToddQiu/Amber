@@ -77,11 +77,25 @@ test('unchanged value with stale timestamp still becomes missing and recovers on
   run('state.assets.current_quotes.BTC.price_time=new Date().toISOString();renderFreshnessStatus()');assert.match(quote.textContent,/2.00%/);assert.doesNotMatch(quote.textContent,/实时源缺失/);
 });
 
+test('US5Y overview follows the same fallback, expiry and recovery as the asset card',()=>{
+  const {run,nodes}=setup();
+  run(`state.assets.treasury_reference={key:'US5Y',price:4.846,change_bps:-2,
+    price_time:new Date().toISOString(),source:'东方财富',quote_status:'reference'};renderFreshnessStatus()`);
+  const row=nodes.get('overview-freshness').querySelector('[data-asset="US5Y"]');
+  assert.match(row.textContent,/-2\.00 bp/);assert.match(row.textContent,/参考/);
+  assert.doesNotMatch(row.textContent,/实时/);
+  run('state.assets.treasury_reference.price_time=new Date(Date.now()-1801000).toISOString();renderFreshnessStatus()');
+  assert.match(row.textContent,/实时源缺失/);
+  run("state.assets.current_quotes.US5Y={price:4.87,price_time:new Date().toISOString(),quote_status:'live',change_bps:1};renderFreshnessStatus()");
+  assert.match(row.textContent,/\+1\.00 bp/);assert.match(row.textContent,/实时/);
+});
+
 test('WTI overview links the reference quote but only displays its percentage change',()=>{
   const {run,nodes}=setup();
   run(`state.assets.oil_reference={symbol:'xyz:CL',name:'xyz:CL 原油永续',price:83.76,
     price_time:new Date().toISOString(),unit:'USD/桶',quote_status:'live'};renderFreshnessStatus()`);
   const row=nodes.get('overview-freshness').querySelector('[data-asset="OIL"]');
+  assert.match(row.textContent,/实时参考/);
   const change=row.querySelector('.freshness-change');
   assert.equal(change.textContent,'--');
   assert.equal(change.title,'涨跌幅暂无数据');
