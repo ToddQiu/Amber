@@ -342,6 +342,13 @@ test('directory updates preserve outside/reference focus and hide exhausted pagi
   });
   const group = page.locator('.stock-source-group');
   await group.locator('summary').click();
+  // The <details> toggle event is dispatched as a queued task, so the first
+  // 10-link batch (and the "load more" button) only mount after it runs.
+  // Wait for that render before focusing the button: Playwright's focus()
+  // performs no visibility wait, so focusing the still-hidden button is a
+  // silent no-op, focus stays on the summary, and Enter then closes the
+  // group instead of loading more. The 2000-source test already waits this way.
+  await page.waitForFunction(() => document.querySelector('.stock-source-group ul').children.length === 10);
   const more = group.locator('.stock-source-more');
   // The details toggle event mounts the first page after the summary click.
   await more.waitFor({state:'visible'});

@@ -47,7 +47,14 @@
 .st-series-smart { color: var(--info); }
 .st-series-dumb { color: var(--negative); }
 .st-series-cnn { color: var(--ink); }
-.st-daily-chart { width: 100%; height: auto; max-height: 300px; display: block; overflow: visible; }
+.st-daily-chart-wrap { position: relative; }
+.st-daily-chart { width: 100%; height: auto; max-height: 300px; display: block; overflow: visible; touch-action: pan-y; cursor: crosshair; }
+.st-daily-chart .st-crosshair { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.st-daily-chart .st-hover-dot { fill: currentColor; stroke: var(--surface, #fff); stroke-width: 1.5; }
+.st-chart-tip { position: absolute; display: none; z-index: 2; min-width: 160px; padding: 8px 10px; background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.12); font-size: 12px; line-height: 1.7; pointer-events: none; }
+.st-chart-tip .st-tip-date { font-weight: 700; }
+.st-chart-tip .st-tip-row { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; }
+.st-chart-tip .st-tip-row span:last-child { font-variant-numeric: tabular-nums; }
 .st-daily-chart text { fill: var(--muted); font-family: var(--font-ui); font-size: 12px; }
 .st-daily-chart .st-grid { stroke: var(--line); stroke-width: 1; }
 .st-daily-chart .st-series { fill: none; stroke: currentColor; stroke-width: 2; vector-effect: non-scaling-stroke; }
