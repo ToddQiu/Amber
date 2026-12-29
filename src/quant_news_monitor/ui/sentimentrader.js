@@ -94,12 +94,38 @@
   let dailyData = null, dailyPending = false, dailyTimer = null;
   const dateTime = value => value ? new Date(value).toLocaleString('zh-CN', {timeZone:'Asia/Shanghai',hour12:false}) + ' 北京时间' : '—';
 
-  function dailyChart(rows, series, bounded=true) {
+  // 纯函数：取离目标时间最近的一期（悬停/拖动定位用，可单测）。
+  function nearestDailyRow(rows, targetMs) {
+    let best = 0, bestDiff = Infinity;
+    rows.forEach((row, i) => { const diff = Math.abs(Date.parse(row.date) - targetMs); if (diff < bestDiff) { bestDiff = diff; best = i; } });
+    return best;
+  }
+
+  // 悬停提示内容：Smart/Dumb 图与标普 500 图共用，含日期、两条线、价差与点数。
+  function dailyTipLines(row) {
+    return [
+      ['日期', row.date],
+      ['Smart Money', Number.isFinite(row.smart) ? `${number(row.smart)}%` : '—'],
+      ['Dumb Money', Number.isFinite(row.dumb) ? `${number(row.dumb)}%` : '—'],
+      ['Smart − Dumb', Number.isFinite(row.spread) ? `${number(row.spread)} 个百分点` : '—'],
+      ['标普 500', Number.isFinite(row.spx) ? number(row.spx) : '—'],
+    ];
+  }
+
+  function cnnTipLines(row) {
+    return [
+      ['日期', row.date],
+      ['CNN 恐惧与贪婪', Number.isFinite(row.score) ? `${number(row.score)} / 100` : '—'],
+    ];
+  }
+
+  function dailyChart(rows, series, bounded=true, tipLines=dailyTipLines) {
     if (!rows.length) return node('p', '所选范围暂无日频记录。', 'st-daily-empty');
     const width = Math.max(280, el('st-daily-results').clientWidth - 42), height = 220;
+    const wrap = node('div', '', 'st-daily-chart-wrap');
     const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
     svg.setAttribute('viewBox',`0 0 ${width} ${height}`); svg.setAttribute('role','img'); svg.classList.add('st-daily-chart');
-    svg.setAttribute('aria-label',`${series.map(s=>s.name).join('、')}日频曲线，${rows[0].date}至${rows.at(-1).date}；精确读数见下方明细。`);
+    svg.setAttribute('aria-label',`${series.map(s=>s.name).join('、')}日频曲线，${rows[0].date}至${rows.at(-1).date}；悬停或拖动可查看某日读数，精确读数见下方明细。`);
     const add = (tag,attrs,text) => { const child=document.createElementNS(svg.namespaceURI,tag); for (const [k,v] of Object.entries(attrs)) child.setAttribute(k,v); if(text!=null)child.textContent=text;svg.append(child);return child; };
     const values=rows.flatMap(row=>series.map(s=>row[s.key])).filter(Number.isFinite);
     if(!values.length)return node('p','暂无有效曲线。','st-daily-empty');
@@ -123,7 +149,43 @@
     }
     add('text',{x:52,y:211,'text-anchor':'start'},rows[0].date);
     if(rows.length>1)add('text',{x:width-18,y:211,'text-anchor':'end'},rows.at(-1).date);
-    return svg;
+    // 悬停/拖动查看：竖线 + 各线高亮点 + 浮动提示（鼠标与触摸共用 pointer 事件）。
+    const crosshair = add('line', {x1:0, x2:0, y1:18, y2:186, class:'st-crosshair'});
+    crosshair.style.display = 'none';
+    const hoverDots = series.map(s => { const dot = add('circle', {r:4, class:`st-hover-dot ${s.css}`}); dot.style.display = 'none'; return dot; });
+    const tip = node('div', '', 'st-chart-tip');
+    wrap.append(svg, tip);
+    const hide = () => { crosshair.style.display = 'none'; hoverDots.forEach(dot => { dot.style.display = 'none'; }); tip.style.display = 'none'; };
+    const show = event => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const px = (event.clientX - rect.left) / rect.width * width;
+      const targetMs = end === start ? start : start + (px - 52) / (width - 70) * (end - start);
+      const row = rows[nearestDailyRow(rows, targetMs)], cx = x(row.date);
+      crosshair.setAttribute('x1', cx); crosshair.setAttribute('x2', cx); crosshair.style.display = '';
+      series.forEach((s, i) => {
+        if (Number.isFinite(row[s.key])) { hoverDots[i].setAttribute('cx', cx); hoverDots[i].setAttribute('cy', y(row[s.key])); hoverDots[i].style.display = ''; }
+        else hoverDots[i].style.display = 'none';
+      });
+      tip.replaceChildren(...tipLines(row).map(([label, value], i) => {
+        const line = node('div', '', i === 0 ? 'st-tip-date' : 'st-tip-row');
+        if (i === 0) line.append(node('span', value));
+        else line.append(node('span', label), node('span', value));
+        return line;
+      }));
+      tip.style.display = 'block';
+      const wrapRect = wrap.getBoundingClientRect();
+      const tipWidth = tip.offsetWidth || 170;
+      let left = event.clientX - wrapRect.left + 14;
+      if (left + tipWidth > wrapRect.width - 4) left = event.clientX - wrapRect.left - tipWidth - 14;
+      tip.style.left = `${Math.max(4, left)}px`;
+      tip.style.top = '8px';
+    };
+    svg.addEventListener('pointermove', show);
+    svg.addEventListener('pointerdown', show);
+    svg.addEventListener('pointerleave', hide);
+    svg.addEventListener('pointercancel', hide);
+    return wrap;
   }
 
   function dailyTable(rows, columns) {
@@ -157,7 +219,7 @@
     const cnnPanel=node('section','','st-daily-panel');cnnPanel.append(node('h3','CNN 恐惧与贪婪指数'));
     const cnnMeta=node('div','','st-daily-meta'),cnnLink=node('a','CNN 原始页面');cnnLink.href='https://edition.cnn.com/markets/fear-and-greed';cnnLink.target='_blank';cnnLink.rel='noopener noreferrer';
     cnnMeta.append(node('span',cnn?`${number(cnn.score)} / 100 · ${cnn.rating}${cnn.stale?' · 已过期':''} · 数据时间 ${dateTime(cnn.source_time)}`:'暂无日频读数','st-note'),cnnLink);cnnPanel.append(cnnMeta);
-    if(cnn){const rows=filter(cnn.history);cnnPanel.append(dailyChart(rows,[{key:'score',name:'CNN 恐惧与贪婪',css:'st-series-cnn'}]),node('p',`采集时间：${dateTime(cnn.captured_at)}；低分表示恐惧，高分表示贪婪。`,'st-note'),dailyTable(rows,[{key:'score',name:'指数（0–100）'}]));}
+    if(cnn){const rows=filter(cnn.history);cnnPanel.append(dailyChart(rows,[{key:'score',name:'CNN 恐惧与贪婪',css:'st-series-cnn'}],true,cnnTipLines),node('p',`采集时间：${dateTime(cnn.captured_at)}；低分表示恐惧，高分表示贪婪。`,'st-note'),dailyTable(rows,[{key:'score',name:'指数（0–100）'}]));}
     root.append(cnnPanel);
   }
 
@@ -170,7 +232,7 @@
     }catch(error){el('st-daily-status').textContent=`读取失败，保留上次曲线：${error.message}`;}
     finally{dailyPending=false;el('st-daily-refresh').disabled=false;}
   }
-  window.SentimenTrader={refreshDaily};
+  window.SentimenTrader={refreshDaily, nearestDailyRow, dailyTipLines, cnnTipLines};
 
   document.addEventListener('DOMContentLoaded', () => {
     el('st-daily-refresh').addEventListener('click',refreshDaily);
