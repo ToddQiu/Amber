@@ -94,9 +94,10 @@
     if(digest.assets?.length){right.append(node('h4','briefing-digest-section-title','跨资产'),quotes(digest.assets));}
     right.append(metricRows(digest.metrics));market.append(left,right);
     page(digest.market_title || (digest.kind==='morning'?'隔夜行情':'今日行情'),market);
-    const hasReasoning=Boolean(digest.reasoning?.length);
+    const reasoningCards=(digest.reasoning || []).filter(item=>!(String(item?.title || '').startsWith('异动反推验证') && /现有信息不足以解释本次行情|缺少采样前可判断方向的同标的新闻|无法反推基准/.test(`${item?.inference || ''} ${item?.validation || ''}`)));
+    const hasReasoning=Boolean(reasoningCards.length);
     const focusCount=(digest.watchpoints?.length || 0)+(digest.portfolios?.length || 0)+(digest.sectors?.length || 0)+(digest.reviews?.length || 0);
-    const inlineSectors=hasReasoning&&digest.reasoning.length<=2&&Boolean(digest.sectors?.length)&&focusCount-digest.sectors.length<=2;
+    const inlineSectors=hasReasoning&&reasoningCards.length<=2&&Boolean(digest.sectors?.length)&&focusCount-digest.sectors.length<=2;
     const separateFocus=focusCount>(hasReasoning?2:6)&&!inlineSectors,focusTitle=digest.kind==='morning'?'今日关注':'下一交易日关注';
     const events=items(hasReasoning?'关键事件':focusCount&&!separateFocus?'关键驱动':'',digest.events,'briefing-digest-events',!hasReasoning);
     if(!digest.events?.length)events.append(node('p','quiet-note','本期没有已核实的重要新事件。'));
@@ -108,7 +109,7 @@
     };
     if(hasReasoning){
       const combined=node('div','briefing-digest-combined briefing-digest-with-reasoning'),related=node('aside','briefing-digest-sidebar'),analysis=node('section');
-      analysis.append(reasoning(digest.reasoning));
+      analysis.append(reasoning(reasoningCards));
       if(inlineSectors)analysis.append(items('行业强弱',digest.sectors,'briefing-digest-inline-sectors'));
       related.append(events);if(focusCount&&!separateFocus)appendFocus(related);
       combined.append(analysis,related);page('行情反推与关键事件',combined);

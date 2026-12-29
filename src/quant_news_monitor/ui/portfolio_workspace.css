@@ -13,7 +13,7 @@
 @media (max-width: 600px) { .portfolio-records-inline .form-grid { grid-template-columns: 1fr; } }
 .portfolio-position-list { overflow-x: auto; }
 .portfolio-position-row.portfolio-position-compact {
-  height: auto; min-height: 126px; min-width: 976px; padding: 10px 16px;
+  height: auto; min-height: 126px; min-width: 1026px; padding: 10px 16px;
   display: grid; grid-template-columns: 190px minmax(0, 1fr) 110px;
   grid-template-rows: auto; grid-template-areas: "asset core actions";
   align-items: center; gap: 6px 16px;
@@ -40,12 +40,14 @@
 .portfolio-position-compact .portfolio-actions .pw-position-export:disabled { color: var(--muted); cursor: default; }
 .pw-content { grid-area: core; min-width: 0; min-height: 0; }
 .pw-panel { min-width: 0; min-height: 0; }
-.pw-metrics { display: grid; grid-template-columns: minmax(76px, .9fr) minmax(74px, .75fr) minmax(100px, 1fr) minmax(132px, 1.5fr) minmax(142px, 1.65fr) minmax(48px, .65fr); align-items: start; gap: 8px; }
+.pw-metrics { display: grid; grid-template-columns: minmax(66px, .78fr) minmax(68px, .76fr) minmax(94px, 1.02fr) minmax(114px, 1.3fr) minmax(108px, 1.24fr) minmax(116px, 1.34fr) minmax(48px, .62fr); align-items: start; gap: 8px; }
 .pw-metrics > .portfolio-stat, .pw-compact-signal { grid-area: auto; min-width: 0; min-height: 0; }
 .pw-metrics .portfolio-cell-label { margin: 0; font-size: 12px; line-height: 16px; font-weight: 400; }
+.pw-metrics .portfolio-extended-pnl .portfolio-cell-label { display: flex; align-items: center; gap: 4px; max-width: 100%; height: 16px; white-space: nowrap; }
+.pw-metrics .portfolio-extended-session { display: inline-flex; align-items: center; padding: 0 4px; border-radius: 3px; background: var(--surface-muted); color: var(--muted); font-size: 10px; line-height: 14px; font-weight: 400; white-space: nowrap; flex-shrink: 0; }
 .pw-metrics .portfolio-stat strong { font-size: 15px; line-height: 22px; font-weight: 400; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .pw-metrics .portfolio-stat small { margin: 0; font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pw-metrics .portfolio-stat > small:empty { display: none; }
+.pw-metrics .portfolio-stat > small:empty, .pw-metrics .pw-inline-result > small:empty { display: none; }
 .pw-inline-result { display: flex; flex-direction: column; align-items: flex-start; gap: 0; white-space: nowrap; }
 .pw-inline-result > strong, .pw-inline-result > small { flex: 0 0 auto; text-align: left; }
 .pw-metrics .pw-inline-result strong, .pw-metrics .pw-inline-result small { white-space: nowrap; overflow: visible; text-overflow: clip; }

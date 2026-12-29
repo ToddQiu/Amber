@@ -70,6 +70,81 @@ def test_complete_data_with_rules_is_ready(monitor, monkeypatch):
     assert row['report']['data_gaps'] == []
 
 
+def test_report_does_not_attribute_a_move_to_an_undated_analysis_or_future_link():
+    from quant_news_monitor.briefing import verified_events
+    move = dict(market="CN", symbol="600000", detected_at="2026-11-08T21:00:00Z",
+                price=110, change_pct=10, evidence_title="晚于截稿",
+                evidence_source="公告", evidence_url="https://example.test/future",
+                evidence_published_at="2026-11-09T01:00:00Z",
+                reason_summary="事后归因", reason_details={"status": "linked", "relation": "aligned"})
+    events, checks = verified_events(
+        {"events": [move], "news": [news(analyzed_at=None)]}, ("CN",),
+        instant("2026-11-08T00:00:00Z"), instant("2026-11-09T00:00:00Z"))
+    assert not events[0].get("evidence_url")
+    assert not events[0].get("reason_summary")
+    assert move["reason_summary"] == "事后归因"
+    assert checks[0]["status"] == "insufficient"
+    assert [row["kind"] for row in checks[0]["evidence"]] == ["neutral"]
+
+
+@pytest.mark.parametrize("market", ["GLOBAL", "CN"])
+@pytest.mark.parametrize("kind", ["morning", "close"])
+def test_report_freezes_movement_evidence_by_market_and_cutoff(monitor, market, kind):
+    m, clock = monitor
+    if kind == "close":
+        clock[0] = instant("2026-11-09T10:01:00+00:00")
+    future = (clock[0] + timedelta(minutes=1)).isoformat()
+    movement = dict(market="CN", symbol="600000", name="样本公司", detected_at="2026-11-08T21:00:00Z",
+                    price=110, change_pct=10)
+    events = [movement, dict(movement, market="US", symbol="AAPL"),
+              dict(movement, symbol="600001", detected_at=future),
+              dict(movement, symbol="600002", detected_at="2026-11-01T00:00:00Z")]
+    def story(key, **kwargs):
+        return news(title=key, event_key=key, fingerprint=key, url=f"https://example.test/{key}", **kwargs)
+    rows = [story("contract"), story("lawsuit", score=-.6),
+            story("later", published_at="2026-11-08T22:00:00Z", discovered_at="2026-11-08T22:01:00Z",
+                  analyzed_at="2026-11-08T22:02:00Z"),
+            story("future", published_at=future), story("undiscovered", discovered_at=future),
+            story("unanalyzed", analyzed_at=future)]
+    m.context_provider = lambda: {"news": rows, "events": events, "news_last_scan_at": clock[0].isoformat()}
+    record = done(m, m.trigger(market, kind))
+    checks = record["report"]["reverse_verifications"]
+    assert [check["market"] for check in checks] == (["CN", "US"] if market == "GLOBAL" else ["CN"])
+    check = checks[0]
+    assert check["reference_price"] == 100
+    assert check["status"] == "mixed"
+    assert {e["fingerprint"]: e["kind"] for e in check["evidence"]} == {
+        "contract": "supporting", "lawsuit": "contrary", "later": "followup"}
+    assert "本期所选组合" in record["report"]["analysis_skill"]
+    assert "异动反推验证" in record["digest"]["reasoning"][0]["title"]
+    rows.clear()
+    movement.update(price=95)
+    assert m.get(record["id"])["report"]["reverse_verifications"] == checks
+
+
+def test_legacy_report_uses_only_archived_evidence_without_mutating_payload(monitor):
+    m, _ = monitor
+    m.context_provider = lambda: {"news": [news()], "events": [
+        dict(market="CN", symbol="600000", name="样本公司", detected_at="2026-11-08T21:00:00Z",
+             price=110, change_pct=10)]}
+    record = done(m, m.trigger("GLOBAL", "morning"))
+    report = record["report"]
+    report.pop("reverse_verifications")
+    # Old reports did not store raw analysis metadata, only the frozen signal.
+    assert "analysis_metadata" not in report["news"][0]
+    payload = json.dumps(report, ensure_ascii=False)
+    with m._db() as db:
+        db.execute("UPDATE briefing_reports SET payload=? WHERE id=?", (payload, record["id"]))
+    m.context_provider = Mock(side_effect=AssertionError("live context must not be loaded"))
+    derived = m.get(record["id"])
+    m.context_provider.assert_not_called()
+    assert derived["report"]["reverse_verifications_derived"] is True
+    assert derived["report"]["reverse_verifications"][0]["status"] == "supporting"
+    assert "存档补算" in derived["digest"]["reasoning"][0]["title"]
+    with m._db() as db:
+        assert db.execute("SELECT payload FROM briefing_reports WHERE id=?", (record["id"],)).fetchone()[0] == payload
+
+
 def test_market_news_uses_bing_after_google_failure(monkeypatch):
     from quant_news_monitor import briefing_global, sources
     cutoff = instant('2026-11-09T00:31:00+00:00')

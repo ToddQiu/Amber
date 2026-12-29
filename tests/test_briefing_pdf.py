@@ -67,6 +67,32 @@ def narrative_record():
 
 
 class PdfRenderTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "PDF extraction check requires pypdf")
+    def test_frozen_movement_verification_keeps_baseline_and_linked_counterevidence(self):
+        from quant_news_monitor.movement_assessment import reverse_verifications
+        record = self.market_record()
+        target = dict(market="US", symbol="NVDA")
+        movement = dict(target, name="英伟达", detected_at="2026-11-09T05:10:00Z", price=110, change_pct=10)
+        news = [dict(target, source="公司公告", title=title, url="https://example.test/"+key,
+                     published_at=f"2026-11-09T{hour}:00:00Z", evidence_status="supported",
+                     score=score, analysis_summary="本期公告") for title, key, hour, score in (
+                         ("新增订单", "orders", "03", .8), ("订单延期", "delay", "04", -.5),
+                         ("后续说明", "follow", "06", .6))]
+        report = record["report"]
+        report["reverse_verifications"] = reverse_verifications([movement], news, cutoff=report["window"]["end"])
+        untouched = copy.deepcopy(record)
+        reader = self.read_pdf(record)
+        text = "".join("".join(page.extract_text().split()) for page in reader.pages)
+        for expected in ("异动反推验证", "隐含基准100.0000", "-9.09%", "新增订单", "反证", "订单延期",
+                         "后发消息不能解释此前异动", "后续说明"):
+            self.assertIn(expected, text)
+        links = {str(annotation.get_object()["/A"]["/URI"]) for page in reader.pages
+                 for annotation in page.get("/Annots", []) if "/A" in annotation.get_object()
+                 and "/URI" in annotation.get_object()["/A"]}
+        self.assertTrue({row["url"] for row in news} <= links)
+        self.assertLessEqual(len(reader.pages), 3)
+        self.assertEqual(record, untouched)
+
     def market_record(self, kind="close"):
         record = narrative_record()
         record.update(market="GLOBAL", kind=kind, revision=2)
@@ -343,6 +369,17 @@ class PdfMonitorTests(unittest.TestCase):
             time.sleep(.01)
         self.fail("PDF task did not finish")
 
+    def assert_frozen_report(self, report):
+        expected = frozen_record()["report"]
+        self.assertTrue(report["reverse_verifications_derived"])
+        check, = report["reverse_verifications"]
+        self.assertEqual(check["symbol"], expected["events"][0]["symbol"])
+        self.assertEqual(check["evidence"][0]["url"], expected["news"][0]["url"])
+        self.assertIsNone(check["reference_price"])  # No intraday price in this archive.
+        self.assertEqual(check["status"], "insufficient")
+        original = {k: v for k, v in report.items() if k not in {"reverse_verifications", "reverse_verifications_derived"}}
+        self.assertEqual(original, {**expected, "data_gaps": data_gaps(expected)})
+
     def test_previous_layout_is_reexported_from_saved_data_without_removing_old_pdf(self):
         report_id = self.insert()
         saved = self.monitor.get(report_id)["report"]
@@ -369,7 +406,7 @@ class PdfMonitorTests(unittest.TestCase):
         self.assertTrue(self.monitor.export_pdf(report_id)["accepted"])
         record = self.done(report_id)
         self.assertEqual(record["pdf"]["status"], "ready")
-        self.assertEqual(self.writes[0]["report"], {**frozen_record()["report"], "data_gaps": data_gaps(frozen_record()["report"])})
+        self.assert_frozen_report(self.writes[0]["report"])
         self.assertFalse(self.monitor.export_pdf(report_id)["accepted"])
         self.assertEqual(self.monitor.pdf_file(report_id).parent, self.monitor.path.parent / "reports/2026/11")
         self.assertEqual(self.monitor.snapshot()["reports"][0]["pdf"], record["pdf"])
@@ -402,7 +439,7 @@ class PdfMonitorTests(unittest.TestCase):
         self.monitor.export_pdf(report_id)
         record = self.done(report_id)
         self.assertEqual(record["status"], "partial")
-        self.assertEqual(record["report"], {**frozen_record()["report"], "data_gaps": data_gaps(frozen_record()["report"])})
+        self.assert_frozen_report(record["report"])
         self.assertEqual(record["pdf"]["status"], "failed")
         self.assertIn("磁盘", record["pdf"]["error"])
         with self.assertRaises(FileNotFoundError):

@@ -37,7 +37,7 @@ from .startup_cache import SnapshotStore
 
 from .asset_quotes import *  # noqa: F401,F403
 from .asset_quotes import _treasury_reference
-from .asset_quotes import _NextDataParser, _bar_at_or_before, _clamp, _cnbc_live_asset, _delayed_analysis_unavailable, _delayed_quote_status, _fetch_btc_market_data, _fetch_delayed_market_data, _fetch_gold_market_data, _fetch_oil_market_data, _fetch_treasury_market_data, _market_data_from_bars, _merge_live_price, _oil_perpetual_reference, _parse_iso_datetime, _percent_change, _read_json, _return_for_minutes, _uso_reference
+from .asset_quotes import _NextDataParser, _bar_at_or_before, _clamp, _cnbc_live_asset, _delayed_analysis_unavailable, _delayed_quote_status, _fetch_btc_market_data, _fetch_delayed_market_data, _fetch_gold_market_data, _fetch_oil_market_data, _fetch_treasury_market_data, _market_data_from_bars, _merge_live_price, _oil_perpetual_reference, _parse_iso_datetime, _percent_change, _read_json, _return_for_minutes, _uso_reference, _wti_streaming_quote
 from .asset_signals import *  # noqa: F401,F403
 from .asset_signals import _aggregate_news, _analysis_unavailable, _article_quality, _asset_alert_candidate, _asset_anomaly_metrics, _asset_event_category, _asset_event_label, _build_probabilities, _canonical_url_key, _clean_article_url, _collect_and_analyze_news, _contains_asset_term, _contains_pattern, _deduplicate_asset_articles, _ema, _fetch_asset_news, _fetch_bing_asset_news, _fetch_direct_feed_news, _fetch_nation_gold_policy_news, _headline_actions, _live_analysis_unavailable, _looks_like_gold_company_news, _momentum_scale, _news_direction, _normalized_story_title, _oil_inventory_text, _oil_news_direction, _oil_news_reason, _oil_rule_evidence, _parse_nation_gold_policy_page, _probability_drivers, _publisher_weight, _realized_volatility, _rsi, _same_news_story, _select_asset_articles, _sensitive_macro_event, _serialize_market_data, _strip_html, _treasury_news_direction, _trend_signal
 
@@ -211,7 +211,7 @@ class CrossAssetMonitor:
                 "restored_assets": sorted(self._restored_keys),
                 "news_updated_at": self._news_updated_at,
                 "price_interval_seconds": self.price_interval_seconds,
-                "oil_price_interval_seconds": OIL_PRICE_INTERVAL_SECONDS,
+                "oil_price_interval_seconds": OIL_PRICE_INTERVAL_SECONDS, "oil_tick_interval_seconds": 15,
                 "treasury_price_interval_seconds": SLOW_ASSET_INTERVALS["US5Y"],
                 "slow_refresh_in_progress": sorted(self._slow_refreshing),
                 "news_interval_seconds": self.news_interval_seconds,
@@ -262,7 +262,7 @@ class CrossAssetMonitor:
                 "oil_reference": current_quotes.pop("oil_reference", None),
                 "treasury_reference": treasury_reference if "US5Y" not in current_quotes else None,
                 "current_quotes": {k:{f:v.get(f) for f in ("key","name","price","currency","price_time","change_bps",
-                        "change_24h","change_pct","source","source_url","unit","quote_status")} for k,v in current_quotes.items()},
+                        "change_24h","change_pct","source","source_url","unit","quote_status","symbol")} for k,v in current_quotes.items()},
                 "probabilities": copy.deepcopy(self._probabilities),
                 "news": copy.deepcopy(self._news),
                 "runtime": {
@@ -272,7 +272,7 @@ class CrossAssetMonitor:
                     "restored_assets": sorted(self._restored_keys),
                     "news_updated_at": self._news_updated_at,
                     "price_interval_seconds": self.price_interval_seconds,
-                    "oil_price_interval_seconds": OIL_PRICE_INTERVAL_SECONDS,
+                    "oil_price_interval_seconds": OIL_PRICE_INTERVAL_SECONDS, "oil_tick_interval_seconds": 15,
                     "treasury_price_interval_seconds": SLOW_ASSET_INTERVALS["US5Y"],
                     "slow_refresh_in_progress": sorted(self._slow_refreshing),
                     "news_interval_seconds": self.news_interval_seconds,
@@ -429,6 +429,8 @@ class CrossAssetMonitor:
                     self.timeout_seconds,
                     cached_news,
                 )
+                if any(item.get("fallback_for") for item in news):
+                    analyzer_message = "远程模型暂不可用，已使用本地规则分析"
                 news_errors.extend(f"关联新闻: {message}" for message in collected_errors)
             except Exception as exc:
                 news_errors.append(f"关联新闻: {type(exc).__name__}: {exc}")
@@ -512,7 +514,10 @@ class CrossAssetMonitor:
         ref_key = "oil_reference" if key == "OIL" else "treasury_reference"
         try:
             try:
-                tick = _cnbc_live_asset(key, min(self.timeout_seconds, 5), allow_previous=key == "US5Y")
+                if key == "OIL":
+                    tick = _wti_streaming_quote(min(self.timeout_seconds, 4))
+                if not tick:
+                    tick = _cnbc_live_asset(key, min(self.timeout_seconds, 5), allow_previous=key == "US5Y")
             except (OSError, ValueError, TypeError, KeyError, IndexError):
                 pass
             if tick:
@@ -556,7 +561,7 @@ class CrossAssetMonitor:
                 latest = max((datetime.fromisoformat(self._current_ticks[slot]["price_time"])
                               for slot in (key, ref_key) if slot in self._current_ticks), default=None)
                 age = (utc_now() - latest).total_seconds() if latest else float("inf")
-                wait = SLOW_ASSET_INTERVALS[key]
+                wait = 15 if key == "OIL" and tick else SLOW_ASSET_INTERVALS[key]
                 if age < MAX_LIVE_QUOTE_AGE_SECONDS + 60:
                     wait = max(15, min(wait, MAX_LIVE_QUOTE_AGE_SECONDS - 25 - age))
                 self._next_slow_at[key] = min(time.monotonic() + wait, self._next_slow_history_at[key])
@@ -624,6 +629,8 @@ class CrossAssetMonitor:
                 self.timeout_seconds,
                 cached_news,
             )
+            if any(item.get("fallback_for") for item in news):
+                analyzer_message = "远程模型暂不可用，已使用本地规则分析"
             errors.extend(f"关联新闻: {message}" for message in collected_errors)
         except Exception as exc:
             errors.append(f"关联新闻: {type(exc).__name__}: {exc}")

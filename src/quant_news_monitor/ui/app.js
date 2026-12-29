@@ -1,9 +1,9 @@
 "use strict";
 
-const ASSET_UI_POLL_MS = 5_000;
-const NEWS_UI_POLL_MS = 5_000;
+const ASSET_UI_POLL_MS = 10_000;
+const NEWS_UI_POLL_MS = 15_000;
 const ASSET_NAMES = { GOLD: "黄金", BTC: "BTC", OIL: "WTI 原油", US5Y: "美债（五年期）" };
-const KOREA_STOCK_UI_POLL_MS = 1_000;
+const KOREA_STOCK_UI_POLL_MS = 5_000;
 const PORTFOLIO_SORT_KEY_STORAGE = "quantify.portfolio.sortKey";
 const PORTFOLIO_SORT_DIRECTION_STORAGE = "quantify.portfolio.sortDirection";
 const PULSE_SORT_STORAGE_KEY = "quantify.overview.sentimentSort";
@@ -423,7 +423,7 @@ async function api(path, options = {}) {
         error.retryAfterSeconds = Number(payload.retry_after_seconds) || 0;
         throw error;
       }
-      if (isRead && generation !== apiReadGeneration) throw new Error("数据已变更，等待下一次刷新");
+      if (isRead && generation !== apiReadGeneration) throw new StaleReadError();
       if (!isRead && !analysisCheck) {
         apiReadGeneration += 1;
         pendingGetRequests.clear();
@@ -442,6 +442,14 @@ async function api(path, options = {}) {
   if (isRead) pendingGetRequests.set(path, operation);
   try { return await operation; } finally {
     if (pendingGetRequests.get(path) === operation) pendingGetRequests.delete(path);
+  }
+}
+
+class StaleReadError extends Error {
+  constructor() {
+    super("数据已变更，等待下一次刷新");
+    this.name = "StaleReadError";
+    this.stale = true;
   }
 }
 
@@ -481,13 +489,13 @@ function formatScore(score) {
   return `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;
 }
 
-function formatDate(value, compact = false) {
+function formatDate(value, compact = false, timeZone = "Asia/Shanghai") {
   if (!value) return "--";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "--";
   const options = compact
-    ? { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }
-    : { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" };
+    ? { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone }
+    : { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone };
   return new Intl.DateTimeFormat("zh-CN", options).format(date);
 }
 
@@ -553,8 +561,14 @@ function trumpBadge(factor) {
 
 function emptyState(title, copy = "等待新的数据进入监测器") {
   const box = el("div", "empty-state");
-  const inner = el("div");
+  const inner = el("div", "empty-state-card");
   inner.append(el("strong", "", title), el("span", "", copy));
+  if (typeof document.createElementNS === "function") {
+    const iconWrap = el("span", "empty-state-icon");
+    iconWrap.setAttribute("aria-hidden", "true");
+    iconWrap.append(uiIcon("activity"));
+    inner.append(iconWrap);
+  }
   box.append(inner);
   return box;
 }
@@ -591,7 +605,101 @@ function newsDisplayKey(item) {
   return `${item.market || ""}:${item.symbol || ""}:${item.fingerprint || item.url || item.title || ""}`;
 }
 
+const evidenceKinds = {supporting:"同向线索", contrary:"反向证据", followup:"事后跟进", neutral:"方向待定"};
+
+let verificationCache = {};
+function latestVerifications() {
+  const dashboard = state.dashboard, feed = state.liveNews;
+  const base = dashboard?.reverse_verifications || [];
+  if (!feed?.reverse_verifications || feed._startup_cache || (base.length &&
+      Date.parse(feed.generated_at) < Date.parse(dashboard.generated_at))) return base;
+  // The feed lacks the extended-hours rows in the full dashboard.
+  if (verificationCache.base !== base || verificationCache.news !== feed.reverse_verifications) {
+    const updates = feed.reverse_verifications;
+    const key = row => [positionWhitelistKey(row.market,row.symbol),Date.parse(row.detected_at)].join("|");
+    const seen = new Set(updates.map(key));
+    verificationCache = {base,news:updates,rows:[...updates,...base.filter(row=>!seen.has(key(row)))]};
+  }
+  return verificationCache.rows;
+}
+
+function verificationFor(item) {
+  const key = positionWhitelistKey(item.market,item.symbol);
+  if (!key) return;
+  return latestVerifications().find(row => key === positionWhitelistKey(row.market,row.symbol) &&
+    (!item.detected_at || item.detected_at === row.detected_at || Date.parse(item.detected_at) === Date.parse(row.detected_at)));
+}
+
+function newsVerificationLabel(item) {
+  const evidence = verificationFor(item)?.evidence?.find(source =>
+    (item.fingerprint && source.fingerprint === item.fingerprint) || (item.url && source.url === item.url));
+  return evidenceKinds[evidence?.kind] || "";
+}
+
+function verificationBody(row, zone = "Asia/Shanghai") {
+  const body = el("div","verification-body");
+  if (Number.isFinite(row.reference_price) && Number.isFinite(row.price)) {
+    const recovery = Number.isFinite(row.recovery_pct) ? `，回到基准需变动 ${signedPercent(row.recovery_pct)}` : "";
+    body.append(el("p","",`反推基准价 ${row.reference_price.toFixed(4)} → 采样价 ${row.price.toFixed(4)}${recovery}`));
+  }
+  body.append(el("p","",row.conclusion));
+  for (const entry of row.evidence || []) {
+    const line = el("div","verification-evidence");
+    const label = [evidenceKinds[entry.kind],entry.source,entry.published_at && formatDate(entry.published_at,true,zone)].filter(Boolean).join(" · ");
+    line.append(el("small","",label));
+    const link = el(/^https?:\/\//i.test(entry.url || "") ? "a" : "span","",entry.title || "新闻来源");
+    if (link.tagName === "A") {
+      link.href=entry.url; link.target="_blank"; link.rel="noopener noreferrer";
+    }
+    line.append(link);
+    if (entry.reason) line.append(el("small","",entry.reason));
+    body.append(line);
+  }
+  if(row.missing?.length) body.append(el("small","quiet-note",row.missing.join(" · ")));
+  return body;
+}
+
+function canReverseVerify(row) {
+  if (!row || row.status === "insufficient" || row.reference_price === null) return false;
+  if (["supporting", "contrary", "mixed"].includes(row.status)) return true;
+  if (Number(row.support_count || 0) > 0 || Number(row.contrary_count || 0) > 0) return true;
+  return Boolean((row.evidence || []).some(item => item && (item.kind === "supporting" || item.kind === "contrary")));
+}
+
+function appendVerification(container, item, {news=false, open=false}={}) {
+  const row = verificationFor(item);
+  if (!canReverseVerify(row)) return;
+  const details = el("details","reverse-check");
+  const match = news && newsVerificationLabel(item);
+  const label = match ? "本条为" + match : news ? "同标的异动" : "反推验证";
+  const summary = el("summary","",`${label} · 同向 ${row.support_count} / 反向 ${row.contrary_count} / 事后 ${row.followup_count}`);
+  details.open = open;
+  details.append(summary,el("small","quiet-note",`${row.symbol} · ${formatDate(row.detected_at,true)} 采样`),verificationBody(row));
+  const action = el("button","text-button", news ? "查看对应异动" : "查看该标的新闻流");
+  action.type = "button";
+  const move = news && state.dashboard?.movements?.find(m => verificationFor(m) === row);
+  if (!news || move) {
+    action.addEventListener("click",()=>{
+      action.closest("dialog")?.close();
+      if (move) return openMovementDetail(move);
+      document.getElementById("news-search").value = `${row.market}:${row.symbol}`;
+      document.getElementById("market-filter").value = "all";
+      state.sentimentFilter = "all";
+      document.querySelectorAll("#sentiment-filter button").forEach(btn=>btn.classList.toggle("active",btn.dataset.value==="all"));
+      setView("feed");
+      applyNewsFilters();
+    });
+    details.append(action);
+  }
+  container.append(details);
+}
+
 function renderNewsDetailText(item) {
+  const checks = document.getElementById("detail-verification");
+  if (checks) {
+    checks.replaceChildren();
+    appendVerification(checks,item,{news:true,open:true});
+  }
   const dialog = document.getElementById("detail-dialog");
   dialog.newsItem = item;
   document.getElementById("detail-title").textContent = newsTitle(item);
@@ -669,7 +777,7 @@ function renderNews(container, items, { expanded = false, limit = null, emptyTit
     if (fresh) renderNewsDetailText(fresh);
   }
   const visible = limit ? items.slice(0, limit) : items;
-  const signature = JSON.stringify([expanded, state.newsLanguage, visible, emptyTitle, emptyCopy]);
+  const signature = JSON.stringify([expanded, state.newsLanguage, visible, emptyTitle, emptyCopy, expanded && latestVerifications()]);
   if (container.newsRenderSignature === signature) return;
   container.newsRenderSignature = signature;
   const focusedKey = container.contains?.(document.activeElement)
@@ -703,6 +811,8 @@ function renderNews(container, items, { expanded = false, limit = null, emptyTit
     }
     const judgment = newsJudgment(item);
     if (!judgment.eligible) top.append(el("small", "news-source", judgment.label));
+    const match = expanded && newsVerificationLabel(item);
+    if (match) top.append(el("small","verification-label","反推 · " + match));
     const headline = el("h3", "news-title", newsTitle(item));
     appendNewsTranslation(headline, item);
     headline.title = item.title || "";
@@ -911,6 +1021,8 @@ function sortedPortfolioPositions(positions) {
   if (state.portfolioSortKey === "default") return [...positions];
   const fields = {
     market_value: "market_value_base",
+    extended_pnl: "extended_pnl_base",
+    extended_pct: "extended_pnl_pct",
     daily_pnl: "daily_pnl_base",
     total_pnl: "pnl_base",
     daily_pct: "change_pct",
@@ -925,9 +1037,11 @@ function sortedPortfolioPositions(positions) {
     const leftValue = Number(leftRaw);
     const rightValue = Number(rightRaw);
     const leftMissing = leftRaw === null || leftRaw === undefined || !Number.isFinite(leftValue)
-      || state.portfolioSortKey === 'daily_pct' && left.daily_pnl_base == null;
+      || (state.portfolioSortKey === 'daily_pct' && left.daily_pnl_base == null)
+      || (state.portfolioSortKey === 'extended_pct' && left.extended_pnl_base == null);
     const rightMissing = rightRaw === null || rightRaw === undefined || !Number.isFinite(rightValue)
-      || state.portfolioSortKey === 'daily_pct' && right.daily_pnl_base == null;
+      || (state.portfolioSortKey === 'daily_pct' && right.daily_pnl_base == null)
+      || (state.portfolioSortKey === 'extended_pct' && right.extended_pnl_base == null);
     if (leftMissing !== rightMissing) return leftMissing ? 1 : -1;
     if (leftMissing && rightMissing) return String(left.name || left.symbol).localeCompare(String(right.name || right.symbol), 'zh-CN');
     if (leftValue !== rightValue) return (leftValue - rightValue) * direction;
@@ -962,6 +1076,104 @@ function setPortfolioMetric(id, value, tone = "neutral") {
   node.parentElement.classList.remove("positive", "negative");
   if (tone !== "neutral") node.classList.add(tone);
   if (tone !== "neutral") node.parentElement.classList.add(tone);
+}
+
+const EXTENDED_SESSION_LABELS = { pre: "盘前", post: "盘后", overnight: "夜盘", closed: "休市", regular: "常规盘中" };
+
+function portfolioExtendedPositionStat(item, summary = {}, baseCurrency = "CNY") {
+  const isUS = item.market === "US";
+  const backendReady = summary?.extended_pnl_us_count != null || item.extended_pnl_base != null || item.extended_pnl_note != null;
+  const sessionCode = summary?.extended_pnl_session || item.market_session || "";
+  const inRegular = sessionCode === "regular";
+  let primary = "--";
+  let secondary = "";
+  let tone = "";
+  let chip = "";
+  let detail = "";
+
+  if (!isUS) {
+    detail = "非美股持仓，不计算美股盘前盈亏";
+  } else if (!backendReady) {
+    secondary = "需重启加载";
+    detail = "当前后台服务尚未重载新版盘前计算模块，请彻底关闭并重新打开 STock 桌面端";
+  } else if (inRegular) {
+    secondary = "常规盘中";
+    detail = "美股当前处于常规开盘时段，整体盈亏请查看右侧「今日盈亏」";
+  } else if (item.extended_pnl_base != null) {
+    const value = Number(item.extended_pnl_base);
+    const traded = Boolean(item.extended_pnl_traded);
+    primary = (traded && value > 0 ? "+" : "") + formatPortfolioMoney(value, baseCurrency, true);
+    secondary = traded ? pnlPercent(item.extended_pnl_pct) : "（0.00%）";
+    tone = traded ? (value > 0 ? "positive" : value < 0 ? "negative" : "") : "";
+    chip = traded
+      ? (EXTENDED_SESSION_LABELS[item.quote_session] || EXTENDED_SESSION_LABELS[sessionCode] || "盘外")
+      : "无盘外成交";
+    detail = [
+      traded ? `盘前盈亏（${chip}）：${primary} ${secondary}` : "尚无盘外成交，按最近常规收盘基准计 0",
+      item.extended_pnl_note,
+      "口径：持仓数量 ×（最新盘外价 − 最近常规收盘价）",
+    ].filter(Boolean).join(" · ");
+  } else {
+    secondary = /待更新/.test(item.extended_pnl_note || "") ? "待更新" : "待确认";
+    detail = item.extended_pnl_note || "等待有效盘外报价或常规收盘基准";
+  }
+
+  const node = portfolioStat("portfolio-extended-pnl", "盘前盈亏", primary, secondary, tone);
+  if (chip) {
+    const label = node.querySelector(".portfolio-cell-label");
+    if (label) label.append(el("span", "portfolio-extended-session", chip));
+  }
+  node.title = detail;
+  return node;
+}
+
+function renderPortfolioExtendedPnl(summary, baseCurrency, positions = []) {
+  const valueNode = document.getElementById("portfolio-extended-pnl");
+  const pctNode = document.getElementById("portfolio-extended-pnl-pct");
+  const metaNode = document.getElementById("portfolio-extended-meta");
+  if (!valueNode || !pctNode || !metaNode) return;
+  const sessionLabels = EXTENDED_SESSION_LABELS;
+  const extPnl = summary.extended_pnl_base;
+  const extPct = summary.extended_pnl_pct;
+  const active = Boolean(summary.extended_pnl_active);
+  const backendReady = summary.extended_pnl_us_count != null;
+  const usCount = backendReady ? summary.extended_pnl_us_count : (positions || []).filter(row => row.market === "US").length;
+  const extCount = summary.extended_pnl_count ?? 0;
+  const tradedCount = summary.extended_pnl_traded_count ?? 0;
+  const sessionCode = summary.extended_pnl_session || "";
+  const sessionText = sessionLabels[sessionCode] || "盘外";
+  const usedSessions = (summary.extended_pnl_sessions || []).map(code => sessionLabels[code] || code);
+  setPortfolioMetric(
+    "portfolio-extended-pnl",
+    extPnl == null ? "--" : (extPnl > 0 ? "+" : "") + formatPortfolioMoney(extPnl, baseCurrency, true),
+    extPnl > 0 ? "positive" : extPnl < 0 ? "negative" : "neutral",
+  );
+  if (extPnl != null) {
+    pctNode.textContent = pnlPercent(extPct);
+    pctNode.className = extPct > 0 ? "positive" : extPct < 0 ? "negative" : "";
+    metaNode.hidden = false;
+    metaNode.textContent = `${sessionText} · ${extCount}/${usCount}${summary.extended_pnl_complete === false ? " 部分" : ""}`;
+  } else {
+    pctNode.className = "";
+    pctNode.textContent = !usCount ? "无美股持仓"
+      : !backendReady ? "需重启加载"
+      : sessionCode === "regular" ? "美股常规盘中"
+      : active && extCount && !tradedCount ? "暂无盘外成交"
+      : "等待盘外报价";
+    metaNode.hidden = true;
+    metaNode.textContent = "";
+  }
+  const detailParts = [
+    !usCount ? "当前组合无美股持仓"
+      : !backendReady ? "当前后台服务尚未重载新版盘前计算模块，请彻底关闭并重新打开 STock 桌面端"
+      : sessionCode === "regular" ? "美股当前处于常规开盘时段，整体盈亏请查看右侧「当日盈亏估算」"
+      : `美股盘外（当前${sessionText}${usedSessions.length ? "；含" + usedSessions.join("/") + "成交" : ""}）`,
+    backendReady && usCount && sessionCode !== "regular" ? `可计 ${extCount}/${usCount} 只美股（${tradedCount} 只有盘外成交）` : "",
+    summary.extended_pnl_quote_time ? `最新 ${formatDate(summary.extended_pnl_quote_time, true)}` : "",
+    summary.extended_pnl_fx_reference_count ? "按最近有效参考汇率折算" : "",
+    "口径：当前美股持仓 ×（最新盘外价 − 最近常规收盘价）÷ 最近常规收盘市值；常规开盘外所有时段（盘后/夜盘/盘前/休市）均计入，不含汇兑损益。",
+  ].filter(Boolean).join(" · ");
+  valueNode.title = pctNode.title = metaNode.title = detailParts;
 }
 
 function portfolioDailyQuoteNotes(summary) {
@@ -1069,6 +1281,8 @@ function renderPortfolioRecordedAsset(item) {
   const core = el('section', 'pw-content');
   const metrics = el('div', 'pw-metrics');
   const cost = Number.isFinite(item.average_cost) ? `¥${item.average_cost.toFixed(4)}` : '--';
+  const extended = portfolioStat('portfolio-extended-pnl', '盘前盈亏', '--', '');
+  extended.title = '登记记录不计算美股盘前盈亏';
   const daily = portfolioStat('portfolio-daily-pnl', '今日盈亏', '--', '');
   daily.title = '登记记录没有当日可比行情，不计算当日盈亏';
   const pnl = portfolioStat('portfolio-pnl pw-inline-result', '浮动盈亏 · 参考',
@@ -1081,7 +1295,7 @@ function renderPortfolioRecordedAsset(item) {
     portfolioStat('portfolio-quantity', '持仓数量', `${formatPositionQuantity(item.quantity)} 份`, ''),
     portfolioStat('portfolio-unit-cost', '成本价 · 人民币', cost, ''),
     portfolioStat('portfolio-value', '折合市值', formatPortfolioMoney(item.market_value_base, baseCurrency, true), ''),
-    daily, pnl, weight,
+    extended, daily, pnl, weight,
   );
   const note = el('small', 'portfolio-recorded-note', [
     item.as_of ? `${item.as_of} 券商截图` : '券商截图 · 日期待补',
@@ -1173,6 +1387,7 @@ function renderPortfolio(data) {
   setPortfolioMetric("portfolio-cost-value", formatPortfolioMoney(summary.total_cost_base, baseCurrency, true));
   const pnl = summary.total_pnl_base;
   const dailyPnl = summary.daily_pnl_base;
+  renderPortfolioExtendedPnl(summary, baseCurrency, positions);
   setPortfolioMetric("portfolio-total-pnl", formatPortfolioMoney(pnl, baseCurrency, true), pnl > 0 ? "positive" : pnl < 0 ? "negative" : "neutral");
   setPortfolioMetric("portfolio-daily-pnl", formatPortfolioMoney(dailyPnl, baseCurrency, true), dailyPnl > 0 ? "positive" : dailyPnl < 0 ? "negative" : "neutral");
   const dailyCoverage = document.getElementById("portfolio-daily-coverage");
@@ -1313,9 +1528,8 @@ function renderPortfolioPosition(item) {
   if (isRepo) asset.append(el("small", "portfolio-session-note", `本金计价 · 利息以实际结算为准${item.quote_time ? ' · ' + formatDate(item.quote_time, true) : ''}`));
   if(item.market === "US") {
     const sessionLine=el("small","portfolio-session-note",`${item.price_label || "最新价"} · ${item.quote_time ? formatDate(item.quote_time,true) : "等待报价"}`);
-    sessionLine.title=[item.source_note,item.quote_error].filter(Boolean).join(" · ");
+    sessionLine.title=[item.source_note,item.quote_error,item.extended_pnl_note].filter(Boolean).join(" · ");
     if(item.quote_status !== "live")sessionLine.append(el("span","",item.quote_status === "closed" ? " · 休市" : item.quote_status === "delayed" ? " · 延迟" : item.market_session === "overnight" ? " · 夜盘待更新" : " · 待更新"));
-    if(hasQuote && item.extended_change_pct != null)sessionLine.append(el("span",scoreClass(item.extended_change_pct),` · 时段 ${signedPercent(item.extended_change_pct)}`));
     asset.append(sessionLine);
   }
 
@@ -1340,6 +1554,7 @@ function renderPortfolioPosition(item) {
     formatPortfolioMoney(item.market_value_base, baseCurrency, true),
     item.currency === baseCurrency ? '' : formatPortfolioMoney(item.market_value, item.currency, true),
   );
+  const extended = portfolioExtendedPositionStat(item, state.dashboard?.portfolio?.summary || {}, baseCurrency);
   const dailyValue = Number(item.daily_pnl_base || 0);
   const dailyTone = dailyValue > 0 ? "positive" : dailyValue < 0 ? "negative" : "";
   const daily = portfolioStat(
@@ -1424,7 +1639,7 @@ function renderPortfolioPosition(item) {
   [buy, sell, clear, research, riskButton].forEach(button => button.disabled = state.portfolioDeletePending);
   actions.append(buy, sell, clear, research, riskButton);
   if (window.PortfolioWorkspace) {
-    for (const metric of isFund ? [pnl] : [daily, pnl]) {
+    for (const metric of isFund ? [extended, pnl] : [extended, daily, pnl]) {
       const amount = metric.querySelector('strong'), percent = metric.querySelector('small');
       if (amount && percent) {
         const result = el('div', 'pw-inline-result');
@@ -1466,8 +1681,8 @@ function renderPortfolioPosition(item) {
     );
     assetTop.append(assetMeta);
     if (!isRepo) asset.append(signalSummary, signal);
-    row.append(asset, window.PortfolioWorkspace.render(item, {quantity, cost, value, daily, pnl, weight}), actions);
-  } else row.append(asset, quantity, value, daily, pnl, weight, actions, signal);
+    row.append(asset, window.PortfolioWorkspace.render(item, {quantity, cost, value, extended, daily, pnl, weight}), actions);
+  } else row.append(asset, quantity, value, extended, daily, pnl, weight, actions, signal);
   return row;
 }
 
@@ -1568,6 +1783,9 @@ function renderHeaderStatus() {
   if (headerStatus.error) {
     sideDot.className += " warning";
     status = `数据未同步，保留上次数据 · ${headerStatus.error.message} · 点击重试`;
+  } else if (headerStatus.newsError) {
+    sideDot.className += " warning";
+    status = `新闻同步失败，保留上次数据 · ${headerStatus.newsError.message} · 点击重试`;
   } else if (headerStatus.cached || headerStatus.resuming) {
     sideDot.className += " warning";
     status = "数据未同步，等待本次同步 · 点击重试";
@@ -1584,6 +1802,23 @@ function renderHeaderStatus() {
   }
   sideDot.title = status;
   sideDot.setAttribute("aria-label", status);
+  const mobileStatus = document.getElementById("mobile-status-bar");
+  if (mobileStatus) {
+    const issue = headerStatus.error || headerStatus.newsError;
+    if (issue) {
+      mobileStatus.hidden = false;
+      mobileStatus.className = "mobile-status-bar warning";
+      mobileStatus.textContent = `${headerStatus.error ? "数据未同步" : "新闻同步失败"}：${issue.message} · 点击重试`;
+    } else if (errors.length) {
+      mobileStatus.hidden = false;
+      mobileStatus.className = "mobile-status-bar error";
+      mobileStatus.textContent = `数据源异常（${errors.length} 项）· 点击重试`;
+    } else {
+      mobileStatus.hidden = true;
+      mobileStatus.className = "mobile-status-bar";
+      mobileStatus.textContent = "";
+    }
+  }
 }
 
 function renderRuntime(data) {
@@ -1754,14 +1989,14 @@ function renderDashboardView(data = state.dashboard, {force = false} = {}) {
   const view = state.currentView;
   const combinedAlerts = () => [...(data.alerts || []), ...(data.portfolio_risk_events || data.portfolio?.risk?.events || []).map(item => ({...item, is_portfolio_risk:true}))]
     .sort((a, b) => (Date.parse(b.created_at || b.alert_created_at) || 0) - (Date.parse(a.created_at || a.alert_created_at) || 0));
-  const movement = [data.movements, data.movement_stats, data.movement_scope, data.extended_monitor, data.runtime?.last_movement_run];
+  const movement = [latestVerifications(), data.movements, data.movement_stats, data.movement_scope, data.extended_monitor, data.runtime?.last_movement_run];
   const news = ["overview", "signals", "feed"].includes(view) ? currentNews() : null;
   const inputs = {
     overview: [data.stats, data.portfolio, data.portfolios, data.shared_portfolios, news, data.alerts, data.portfolio_risk_events, data.sentiment_by_symbol, data.watchlist, state.newsLanguage, Boolean(state.liveNews?._startup_cache)],
     portfolio: [data.portfolio, data.portfolios, data.shared_portfolios, data.watchlist, data.settings],
     settings: [data.settings, data.runtime?.auto_enabled, data.translation, data.trump?.runtime],
     watchlist: [data.watchlist, data.stock_whitelist, data.sentiment_by_symbol, data.portfolio],
-    feed: [news, data.watchlist],
+    feed: [news, data.watchlist, latestVerifications()],
     alerts: [data.alerts, data.portfolio_risk_events, data.portfolio?.risk?.events],
     movements: movement,
     signals: [news, data.alerts, data.portfolio_risk_events, data.portfolio, data.sentiment_by_symbol, data.watchlist, data.trump, ...movement],
@@ -1778,7 +2013,12 @@ function renderDashboardView(data = state.dashboard, {force = false} = {}) {
     return;
   }
   if (view === "overview") {
-    const overviewAlerts = combinedAlerts().filter(item => !item.is_portfolio_risk || overviewPortfolioVisible({name:item.portfolio_name}));
+    const overviewAlerts = overviewAlertsForBook(combinedAlerts(), data.portfolio);
+    const focusName = isToddPortfolio(data.portfolio) && overviewPortfolioVisible(data.portfolio) ? " · " + data.portfolio.name : "";
+    for (const [id, label] of [["holdings-events-title","持仓重点变化"], ["overview-alerts-title","重点告警"]]) {
+      const title = document.getElementById(id);
+      if (title) title.textContent = label + focusName;
+    }
     renderOverview(); renderAlerts(document.getElementById("overview-alerts"), overviewAlerts, {limit:4});
     renderPulse(data);
   } else if (view === "portfolio") {
@@ -1802,6 +2042,7 @@ function renderDashboard(data) {
   if ((data.portfolio?.id || "default") !== portfolioContext.id) return;
   if (state.dashboard === data) return;
   state.dashboard = data;
+  if (state.currentView === "overlay") window.MarketOverlay?.sync?.();
   state.dashboardGeneration = apiReadGeneration;
   const stats = data.stats;
   document.getElementById("threshold-label").textContent = `${stats.window_hours || 72}H 加权`;
@@ -1847,6 +2088,7 @@ async function refreshDashboard({silent = false, full = false} = {}) {
       if (obsolete()) return;
       if (snapshot && error.status === 404) return refreshDashboard({silent, full:true});
       headerStatus.resuming = false;
+      if (error?.stale) return;
       if (error.status === 400 && window.PortfolioBooks) return window.PortfolioBooks.recoverMissing();
       renderConnection(error);
       if (!silent) showToast(error.message, "error");
@@ -1868,13 +2110,32 @@ function currentNews() {
     ? state.liveNews.news : (state.dashboard?.news || []).filter(matchesLanguage);
 }
 
+function isToddPortfolio(book) {
+  return /^todd(?:\s*持仓)?$/i.test(String(book?.name || "").trim());
+}
+
 function overviewPortfolioVisible(book) {
-  return !/^todd(?:\s*持仓)?$/i.test(String(book?.name || "").trim());
+  const local = !document.documentElement?.dataset?.hostedUser && !book?.role && !book?.owner_workspace;
+  return local || !isToddPortfolio(book);
+}
+
+function holdingMatcher(positions) {
+  const key = item => `${item.market}:${normalizeStockSymbol(item.symbol)}`;
+  const keys = new Set(positions.map(key));
+  return item => keys.has(key(item));
+}
+
+function overviewAlertsForBook(alerts, book) {
+  if (!isToddPortfolio(book) || !overviewPortfolioVisible(book)) {
+    return alerts.filter(item => !item.is_portfolio_risk || overviewPortfolioVisible({name:item.portfolio_name}));
+  }
+  const held = holdingMatcher(book.positions || []);
+  return alerts.filter(item => held(item) && (!item.is_portfolio_risk ||
+    (item.portfolio_id ? item.portfolio_id === book.id : !item.portfolio_name || item.portfolio_name === book.name)));
 }
 
 function overviewEvents(items, positions) {
-  const keys=new Set(positions.map(item=>`${item.market}:${normalizeStockSymbol(item.symbol)}`));
-  const held=item=>keys.has(`${item.market}:${normalizeStockSymbol(item.symbol)}`);
+  const held = holdingMatcher(positions);
   const priority=[...items].sort((a,b)=>Number(held(b))-Number(held(a)) || Math.abs(Number(b.score) || 0)-Math.abs(Number(a.score) || 0) || (Date.parse(b.published_at) || 0)-(Date.parse(a.published_at) || 0));
   return {priority,holdings:priority.filter(held)};
 }
@@ -1891,8 +2152,9 @@ function renderOverview() {
   renderCompass();
 }
 
-async function refreshNews() {
+async function refreshNews({ silent = false } = {}) {
   if (state.newsPending) return;
+  if (silent && state.newsBackoffUntil && Date.now() < state.newsBackoffUntil) return;
   state.newsPending = true;
   try {
     const language = state.newsLanguage;
@@ -1901,18 +2163,36 @@ async function refreshNews() {
     if (state.liveNews && data.generated_at < state.liveNews.generated_at) return;
     state.liveNews = data;
     state.newsFetchedAt = Date.now();
+    state.newsBackoffUntil = 0;
+    state.newsErrorNotified = "";
+    if (headerStatus.newsError) {
+      headerStatus.newsError = null;
+      renderHeaderStatus();
+    }
     const caption = document.getElementById("auto-caption");
-    caption.textContent = data.runtime.auto_enabled ? `${data.runtime.scan_in_progress ? "采集中" : "等待下一轮"} · 间隔 ${data.runtime.poll_interval_seconds} 秒` : "已关闭";
-    caption.title = data.runtime.source_note;
-    const signature = JSON.stringify([state.newsLanguage, currentNews(), Boolean(data._startup_cache)]);
+    const runtime = data.runtime || {};
+    caption.textContent = runtime.auto_enabled ? `${runtime.scan_in_progress ? "采集中" : "等待下一轮"} · 间隔 ${runtime.poll_interval_seconds} 秒` : "已关闭";
+    caption.title = runtime.source_note || "";
+    const signature = JSON.stringify([state.newsLanguage, currentNews(), latestVerifications(), Boolean(data._startup_cache)]);
     if (signature !== state.newsSignature) {
       state.newsSignature = signature;
-      if (["overview", "signals", "feed"].includes(state.currentView)) renderDashboardView();
+      if (["overview", "signals", "feed", "movements"].includes(state.currentView)) renderDashboardView();
     }
   } catch (error) {
+    if (error?.stale) return;
     const caption = document.getElementById("auto-caption");
-    caption.textContent = "新闻同步失败";
-    caption.title = error.message;
+    if (caption) {
+      caption.textContent = "新闻同步失败";
+      caption.title = error.message;
+    }
+    headerStatus.newsError = error;
+    renderHeaderStatus();
+    const waitSeconds = Math.max(Number(error.retryAfterSeconds) || 5, 3);
+    state.newsBackoffUntil = Date.now() + waitSeconds * 1000;
+    if (!silent || state.newsErrorNotified !== error.message) {
+      state.newsErrorNotified = error.message;
+      showToast(error.message, "error");
+    }
   } finally {
     state.newsPending = false;
   }
@@ -1922,12 +2202,15 @@ function applyNewsFilters() {
   if (!state.dashboard) return;
   const query = document.getElementById("news-search").value.trim().toLocaleLowerCase();
   const market = document.getElementById("market-filter").value;
+  const target = query.match(/^(cn|hk|us|kr|fund):(.+)$/i);
+  const targetKey = target && positionWhitelistKey(target[1],target[2]);
   const items = currentNews().filter((item) => {
     const judgment = newsJudgment(item);
     const sentimentMatch = state.sentimentFilter === "all" || judgment.polarity === state.sentimentFilter;
     const marketMatch = market === "all" || item.market === market;
     const text = `${instrumentLabel(item)} ${item.title} ${item.title_zh || ""} ${item.source || ""} ${item.analysis_summary} ${eventLabels[item.event_type] || ""}`.toLocaleLowerCase();
-    return sentimentMatch && marketMatch && (!query || text.includes(query));
+    const matches = target ? targetKey && targetKey === positionWhitelistKey(item.market,item.symbol) : !query || text.includes(query);
+    return sentimentMatch && marketMatch && matches;
   });
   items.sort((a, b) => {
     const strength = state.newsSort === "strength" ? Math.abs(Number(b.score) || 0) - Math.abs(Number(a.score) || 0) : 0;
@@ -2024,6 +2307,7 @@ function appendMovementExplanation(container, item) {
       el("p","movement-interpretation",`影响解读：${note.interpretation}`),
       el("p","movement-validation",note.relation));
   }
+  appendVerification(container,item);
   window.MovementInvestigation?.append(container, item);
   return note;
 }
@@ -2049,6 +2333,7 @@ function openMovementDetail(item) {
   const investigation = document.getElementById("movement-detail-investigation");
   if (investigation) {
     investigation.replaceChildren();
+    appendVerification(investigation,item,{open:true});
     window.MovementInvestigation?.append(investigation, item);
   }
 
@@ -2481,7 +2766,7 @@ function loadPortfolioSortPreferences() {
   try {
     const key = window.localStorage.getItem(PORTFOLIO_SORT_KEY_STORAGE);
     const direction = window.localStorage.getItem(PORTFOLIO_SORT_DIRECTION_STORAGE);
-    if (["default", "market_value", "daily_pnl", "total_pnl", "daily_pct", "total_pct"].includes(key)) state.portfolioSortKey = key;
+    if (["default", "market_value", "extended_pnl", "extended_pct", "daily_pnl", "total_pnl", "daily_pct", "total_pct"].includes(key)) state.portfolioSortKey = key;
     if (["asc", "desc"].includes(direction)) state.portfolioSortDirection = direction;
   } catch (_) {
     // The in-memory defaults remain available when browser storage is blocked.
@@ -2680,6 +2965,7 @@ function setView(view, { refresh = true } = {}) {
     "korea-stocks": ["韩国核心股", "三星 / 海力士"],
     indices: ["自选指数 · 全球市场", "指数监测"],
     overlay: ["市场监测", "走势对比"],
+    briefings: ["市场监测", "早报晚报"],
     sentimentrader: ["日频资金情绪", "SentimenTrader"],
     portfolio: ["组合列表", "持仓组合"],
     trump: ["政策事件雷达", "Trump X 动态"],
@@ -2705,6 +2991,7 @@ function setView(view, { refresh = true } = {}) {
   }
   if (view === "sentimentrader") window.SentimenTrader?.refreshDaily();
   if (view === "overlay") window.MarketOverlay?.open();
+  if (view === "briefings") window.Briefings?.openReader?.();
   if (!refresh) return;
   if (view !== "portfolio" && (previousView === "portfolio" ||
       (state.fullDashboardAt && Date.now() - state.fullDashboardAt >= 10000))) {
@@ -2733,6 +3020,30 @@ function showToast(message, type = "info") {
 }
 
 function bindDialogs() {
+  if (typeof HTMLDialogElement !== "undefined" && HTMLDialogElement.prototype?.showModal && !HTMLDialogElement.prototype._stockFocusPatched) {
+    const originalShowModal = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype._stockFocusPatched = true;
+    HTMLDialogElement.prototype.showModal = function () {
+      const opener = document.activeElement;
+      if (opener && opener !== document.body && opener !== document.documentElement && opener !== this) {
+        this._stockReturnFocus = opener;
+      }
+      if (!this._stockReturnFocusBound) {
+        this._stockReturnFocusBound = true;
+        this.addEventListener("close", () => {
+          const target = this._stockReturnFocus;
+          this._stockReturnFocus = null;
+          if (target && target.isConnected && typeof target.focus === "function") {
+            const active = document.activeElement;
+            if (!active || active === document.body || active === document.documentElement || this.contains(active)) {
+              target.focus({ preventScroll: true });
+            }
+          }
+        });
+      }
+      return originalShowModal.apply(this, arguments);
+    };
+  }
   document.querySelectorAll(".close-dialog").forEach((button) => {
     button.addEventListener("click", () => button.closest("dialog").close());
   });
@@ -2870,9 +3181,12 @@ function bindForms() {
   document.getElementById("portfolio-base-currency").addEventListener("change", savePortfolioCurrency);
   document.querySelectorAll("#settings-form input, #settings-form select, #analysis-mode-control button, #settings-save, #x-token-save-button, #x-token-clear-button, #analysis-key-save, #analysis-key-clear").forEach(control=>{control.disabled=true;});
   const principalField = document.getElementById("portfolio-principal-input");
+  const principalErrorMessage = "请输入 0 至 1,000,000,000,000 之间的金额，最多两位小数。";
   const validatePrincipal = () => {
     const value = portfolioPrincipalValue(principalField.value);
-    principalField.setCustomValidity(value === null ? '请输入 0 至 1,000,000,000,000 之间的金额，最多两位小数。' : '');
+    const invalid = value === null;
+    principalField.setCustomValidity(invalid ? principalErrorMessage : "");
+    principalField.setAttribute("aria-invalid", invalid ? "true" : "false");
     return value;
   };
   principalField.addEventListener('focus', () => {
@@ -2897,7 +3211,11 @@ function bindForms() {
     const input = document.getElementById("portfolio-principal-input");
     const button = document.getElementById("portfolio-principal-save");
     const principal = validatePrincipal();
-    if (principal === null) { input.reportValidity(); return; }
+    if (principal === null) {
+      document.getElementById("portfolio-principal-error").textContent = principalErrorMessage;
+      input.reportValidity?.();
+      return;
+    }
     const savedPrincipal = state.dashboard?.portfolio?.account?.principal;
     if (savedPrincipal != null && Number(savedPrincipal) > 0 && Number(savedPrincipal) !== principal
         && typeof window.confirm === "function"
@@ -3238,14 +3556,22 @@ function bindControls() {
     state.newsSort = event.target.value;
     applyNewsFilters();
   });
+  document.querySelectorAll("button[title]:not([aria-label])").forEach(button => {
+    if (!button.textContent.trim()) button.setAttribute("aria-label", button.title);
+  });
   const statusDot = document.getElementById("sidebar-status-dot");
-  statusDot.addEventListener("click", () => refreshDashboard({ silent: true }));
+  const retrySync = () => {
+    refreshDashboard({ silent: false });
+    if (headerStatus.newsError) refreshNews({ silent: false });
+  };
+  statusDot.addEventListener("click", retrySync);
   statusDot.addEventListener("keydown", event => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      refreshDashboard({ silent: true });
+      retrySync();
     }
   });
+  document.getElementById("mobile-status-bar")?.addEventListener("click", retrySync);
   document.getElementById("refresh-version-button").addEventListener("click", () => window.location.reload());
   document.getElementById("news-language").addEventListener("change", event => {
     state.newsLanguage = event.target.value;
@@ -3282,18 +3608,28 @@ const clockFormatter = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
 });
 
+let lastClockHm = "", lastClockSec = "";
 function updateClock() {
+  if (document.visibilityState === "hidden") return;
+  if (window.matchMedia?.("(max-width: 760px)")?.matches) return;
   const now = new Date();
   const time = clockFormatter.format(now);
+  const hm = time.slice(0, 5), sec = time.slice(5);
+  if (hm === lastClockHm && sec === lastClockSec) return;
   const [hour, minute, second] = time.split(":").map(Number);
   const headerClock = document.getElementById("header-clock");
-  document.getElementById("clock-hm").textContent = time.slice(0, 5);
-  document.getElementById("clock-seconds").textContent = time.slice(5);
-  document.getElementById("clock-hour-hand").setAttribute("transform", `rotate(${(hour % 12) * 30 + minute / 2 + second / 120})`);
-  document.getElementById("clock-minute-hand").setAttribute("transform", `rotate(${minute * 6 + second / 10})`);
+  if (!headerClock) return;
+  if (hm !== lastClockHm) {
+    lastClockHm = hm;
+    document.getElementById("clock-hm").textContent = hm;
+    document.getElementById("clock-hour-hand").setAttribute("transform", `rotate(${(hour % 12) * 30 + minute / 2 + second / 120})`);
+    document.getElementById("clock-minute-hand").setAttribute("transform", `rotate(${minute * 6 + second / 10})`);
+    headerClock.dateTime = now.toISOString();
+  }
+  lastClockSec = sec;
+  document.getElementById("clock-seconds").textContent = sec;
   document.getElementById("clock-second-hand").setAttribute("transform", `rotate(${second * 6})`);
   headerClock.setAttribute("aria-label", `北京时间 ${time} UTC+8`);
-  headerClock.dateTime = now.toISOString();
 }
 
 async function init() {
@@ -3340,20 +3676,20 @@ async function init() {
     headerStatus.resuming = true;
     renderHeaderStatus();
     refreshDashboard({silent:true});
-    if (["overview", "signals", "feed"].includes(state.currentView)) refreshNews();
+    if (["overview", "signals", "feed", "movements"].includes(state.currentView)) refreshNews();
     if (["overview", "assets"].includes(state.currentView)) refreshAssets({silent:true});
     if (["overview", "indices"].includes(state.currentView)) refreshIndices({silent:true});
     if (state.currentView === "research") refreshResearch({silent:true});
     if (state.currentView === "social") refreshSocial({silent:true});
   });
   window.setInterval(() => {
-    if (document.visibilityState === "visible" && ["overview", "signals", "feed", "movements", "alerts"].includes(state.currentView)) refreshNews();
+    if (document.visibilityState === "visible" && ["overview", "signals", "feed", "movements", "alerts"].includes(state.currentView)) refreshNews({ silent: true });
   }, NEWS_UI_POLL_MS);
   window.setInterval(() => {
     if (document.visibilityState === "visible" && !state.scanPoller) refreshDashboard({ silent: true });
     if (document.visibilityState === "visible") refreshMarketMood();
     if (document.visibilityState === "visible" && ["overview", "indices"].includes(state.currentView) && typeof refreshIndices === "function") refreshIndices({silent: true});
-  }, 10000);
+  }, 15_000);
   window.setInterval(() => {
     if (document.visibilityState === "visible" && ["overview", "assets"].includes(state.currentView) && !state.assetPoller) refreshAssets({ silent: true });
   }, ASSET_UI_POLL_MS);

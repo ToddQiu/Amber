@@ -1,3 +1,22 @@
+#briefing-full { flex: none; white-space: nowrap; font-size: 13px; }
+.briefing-reader .reader-controls, .reader-paper, #reader-status { max-width: 1100px; margin-inline: auto; }
+.reader-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-bottom: 14px; }
+.reader-controls h2 { font-size: 21px; margin: 0 auto 0 0; }
+.reader-controls select { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px; min-height: 36px; padding: 5px 10px; max-width: 100%; }
+#reader-status:empty { display: none; }
+.reader-paper { border-top: 2px solid var(--info); background: var(--surface); padding: clamp(16px, 3vw, 42px); font-size: 16px; line-height: 1.75; overflow-wrap: anywhere; }
+.reader-paper h2 { margin: 0; font-size: 24px; }
+.reader-paper h3 { color: var(--info); font-size: 18px; margin: 26px 0 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+.reader-paper p { margin: 8px 0; }
+.reader-paper .briefing-report-table, .reader-paper .reverse-check { font-size: 14px; }
+.reader-paper .reverse-check { padding-block: 6px; border-bottom: 1px solid var(--line); }
+.reader-paper summary { cursor: pointer; }
+@media (max-width: 760px) {
+  #reader-history { order: 1; flex: 1 0 100%; min-width: 0; }
+  .reader-controls { gap: 6px; }
+  .reader-controls h2 { font-size: 17px; }
+  .reader-controls select { padding-inline: 5px; }
+}
 .briefing-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; margin: 0; padding: 10px 14px; overflow: hidden; }
 .briefing-panel .quiet-note { white-space: normal; overflow-wrap: anywhere; }
 [data-view="overview"] .briefing-header { flex: 0 0 auto; min-height: 30px; padding: 0 0 4px; flex-wrap: wrap; gap: 6px; }

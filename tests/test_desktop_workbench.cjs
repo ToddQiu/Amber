@@ -360,19 +360,60 @@ test('holding interpretation renders outside the compass and retains empty-state
   assert.match(nodes.get('holdings-events').children[0].children[0].textContent,/暂无匹配/);
 });
 
-test('overview hides Todd locally and in shared books without changing portfolio data',()=>{
+test('overview shows the local Todd portfolio without lifting shared book restrictions',()=>{
   const {run,context,nodes}=setup();
   context.data={portfolios:[{id:'cd',name:'成都持仓'},{id:'wz',name:'温州持仓'},{id:'t',name:'Todd'}],
     shared_portfolios:[{id:'shared-t',name:'Todd持仓',role:'read'}],
     portfolio:{id:'t',name:'Todd',positions:[{market:'US',symbol:'GS'}]}};
   const before=JSON.stringify(context.data);
-  assert.deepEqual(Array.from(run('overviewPortfolioBooks(data).map(b=>b.id)')),['cd','wz']);
-  assert.equal(run('overviewPortfolioBooks({portfolio:data.portfolio}).length'),0);
-  assert.equal(run('overviewPortfolioVisible({name:" todd "})'),false);
+  assert.deepEqual(Array.from(run('overviewPortfolioBooks(data).map(b=>b.id)')),['cd','wz','t']);
+  assert.equal(run('overviewPortfolioBooks({portfolio:data.portfolio}).length'),1);
+  assert.equal(run('overviewPortfolioVisible({name:" todd "})'),true);
   assert.equal(run('overviewPortfolioVisible({name:"Todd Growth"})'),true);
   run('state.dashboard=data;renderHoldingFocus([{market:"US",symbol:"GS"}])');
-  assert.equal(nodes.get('holdings-events').children[0].children[0].textContent,'当前组合未在总览展示');
+  assert.match(nodes.get('holdings-events').children[0].children[0].textContent,/Todd.*1 条关联记录/);
   assert.equal(JSON.stringify(context.data),before);
+});
+
+test('home alerts for the local focus book require a held symbol in its own market and book',()=>{
+  const {run,context}=setup();
+  context.book={id:'t',name:'Todd',positions:[{market:'US',symbol:'GS'}]};
+  context.items=[{market:'US',symbol:'GS'},{market:'US',symbol:'MS'},{market:'HK',symbol:'GS'},
+    {is_portfolio_risk:true,portfolio_id:'w',market:'US',symbol:'GS'},
+    {is_portfolio_risk:true,portfolio_id:'t',market:'US',symbol:'GS'}];
+  assert.deepEqual(Array.from(run('overviewAlertsForBook(items,book)')),[context.items[0],context.items[4]]);
+  assert.equal(run('overviewAlertsForBook(items,{...book,positions:[]}).length'),0);
+});
+
+test('reverse check follows the latest news, never another market or an older movement',()=>{
+  const {run,context}=setup();
+  context.check={market:'US',symbol:'GS',detected_at:'2026-01-05T15:00:00Z',support_count:1,contrary_count:0,followup_count:0,
+    reference_price:100,price:120,change_pct:20,recovery_pct:-16.66667,conclusion:'支持线索',evidence:[{fingerprint:'report-1',kind:'supporting',title:'公开披露',url:'javascript:bad()'}]};
+  run('state.dashboard={generated_at:"2026-01-05T15:00:01Z",reverse_verifications:[check]}');
+  assert.equal(run('verificationFor({market:"US",symbol:"gs"})'),context.check);
+  assert.equal(run('verificationFor({...check,market:"HK"})'),undefined);
+  assert.equal(run('verificationFor({...check,detected_at:"2026-01-05T14:00:00Z"})'),undefined);
+  assert.equal(run('newsVerificationLabel({...check,fingerprint:"report-1"})'),'同向线索');
+  assert.equal(run('newsVerificationLabel({...check,fingerprint:"other"})'),'');
+  run('state.liveNews={generated_at:"2026-01-05T15:01:00Z",reverse_verifications:[{...check,conclusion:"出现反证"}]}');
+  assert.equal(run('verificationFor(check).conclusion'),'出现反证');
+  const lines=run('verificationBody(check).children');
+  assert.match(lines[0].textContent,/100.*120.*-16.67%/);
+  assert.equal(run('canReverseVerify(check)'),true);
+  assert.equal(run('canReverseVerify({...check,status:"insufficient",support_count:0,contrary_count:0,evidence:[]})'),false);
+  assert.equal(run('canReverseVerify({...check,reference_price:null})'),false);
+});
+
+test('feed verification matches exchange-qualified symbols without crossing markets or venues',()=>{
+  const {run}=setup();
+  for(const [market,raw,canonical] of [['CN','000001','000001.SZ'],['HK','00700','0700.HK'],['KR','5930','005930.KS'],['CN','600001','600001.SS']]){
+    assert.equal(run(`positionWhitelistKey('${market}','${raw}')===positionWhitelistKey('${market}','${canonical}')`),true);
+  }
+  run('state.dashboard={reverse_verifications:[{market:"HK",symbol:"0700.HK",conclusion:"匹配"}]}');
+  assert.equal(run('verificationFor({market:"HK",symbol:"700"}).conclusion'),'匹配');
+  assert.equal(run("positionWhitelistKey('KR','000001.KQ')===positionWhitelistKey('KR','000001.KS')"),false);
+  assert.equal(run("positionWhitelistKey('CN','000001.SS')===positionWhitelistKey('CN','000001.SZ')"),false);
+  assert.equal(run("positionWhitelistKey('US','ABC.HK')===positionWhitelistKey('HK','ABC.HK')"),false);
 });
 
 test('holding explanations retain supported directions but guard missing, conflicting and legacy evidence',()=>{

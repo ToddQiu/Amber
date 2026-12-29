@@ -195,7 +195,37 @@ def apply_account(result, snapshot, account, *, now=None):
         return conversion_current(snapshot, currency, base, now, reference_since=fx_reference_since)
 
     delayed_count = prior_session_count = 0
+    from .us_sessions import EXTENDED_SESSIONS, overnight_period, session_at, us_scheduled_periods
+    us_rows = [r for r in result["positions"] if r.get("market") == "US"]
+    us_market_session = us_last_session = None
+    # A cold portfolio has no closing basis yet. Do not block its first
+    # snapshot on loading the exchange calendar for an empty estimate.
+    if source_current and any(r.get("quote_time") or r.get("regular_quote_time") for r in us_rows):
+        us_day = now.astimezone(ZoneInfo("America/New_York")).date()
+        sessions["US"] = _latest_quote_session("US", us_day, now)
+        session = sessions["US"]
+        if session and session.open <= now < session.close:
+            us_market_session = "regular"
+        else:
+            us_periods = us_scheduled_periods(now)
+            night_window = overnight_period(now.timestamp())
+            if night_window:
+                us_periods["overnight"] = night_window
+            us_market_session = session_at(us_periods, now.timestamp())
+            if us_market_session != "regular":
+                us_last_session = session
+    in_us_regular = us_market_session == "regular"
+    ext_times = []
+    ext_fx_reference_count = 0
+
     for row in result["positions"]:
+        row["extended_pnl"] = None
+        row["extended_pnl_base"] = None
+        row["extended_pnl_cny"] = None
+        row["extended_pnl_pct"] = None
+        row["extended_previous_value_base"] = None
+        row["extended_pnl_traded"] = False
+        row["extended_pnl_note"] = None
         currency = row.get("currency") or "CNY"
         for key in ("market_value", "cost_value", "pnl", "daily_pnl"):
             row[key + "_base"] = convert(row.get(key), currency)
@@ -209,6 +239,59 @@ def apply_account(result, snapshot, account, *, now=None):
             and fx_current)
         if row.get("price_kind") == "repo_principal":
             row["valuation_current"] = fx_current
+        if market == "US" and us_market_session is not None and not in_us_regular:
+            ext_qty = amount(row.get("quantity"))
+            ext_price = amount(row.get("price"))
+            ext_reg_price = amount(row.get("regular_price"))
+            ext_reg_stamp = quote_time_utc(row.get("regular_quote_time"))
+            ext_quote_stamp = quote_time_utc(row.get("quote_time"))
+            ext_quote_session = row.get("quote_session")
+            ext_fx = daily_fx_usable(currency, fx_current)
+            ext_reg_valid = bool(
+                us_last_session
+                and ext_reg_price and ext_reg_price > 0
+                and ext_reg_stamp
+                and max(us_last_session.open, us_last_session.close - _REFERENCE_AGE)
+                <= ext_reg_stamp <= us_last_session.close + timedelta(minutes=5)
+            )
+            if not source_current:
+                row["extended_pnl_note"] = "行情源未更新，盘前盈亏待确认"
+            elif not ext_fx:
+                row["extended_pnl_note"] = "汇率未更新，盘前盈亏待确认"
+            elif row.get("quote_fetch_error") or row.get("quote_status") in {"error", "waiting"}:
+                row["extended_pnl_note"] = "行情源异常，盘前盈亏待更新"
+            elif not ext_reg_valid:
+                row["extended_pnl_note"] = "缺最近常规收盘基准，盘前盈亏待确认"
+            elif not (ext_qty and ext_qty > 0 and ext_price and ext_price > 0
+                      and ext_quote_stamp and ext_quote_stamp <= now + timedelta(minutes=1)):
+                row["extended_pnl_note"] = "缺有效盘外报价，盘前盈亏待更新"
+            elif (ext_quote_session in EXTENDED_SESSIONS
+                  and ext_quote_stamp >= ext_reg_stamp
+                  and ext_quote_stamp >= us_last_session.close - timedelta(minutes=1)):
+                ext_amount = ext_qty * (ext_price - ext_reg_price)
+                ext_basis = ext_qty * ext_reg_price
+                rate = amount(rates.get(currency))
+                row["extended_pnl"] = ext_amount
+                row["extended_pnl_cny"] = ext_amount * rate if rate and rate > 0 else None
+                row["extended_pnl_base"] = convert(ext_amount, currency)
+                row["extended_pnl_pct"] = (ext_price / ext_reg_price - 1) * 100
+                row["extended_previous_value_base"] = convert(ext_basis, currency)
+                row["extended_pnl_traded"] = True
+                ext_times.append(ext_quote_stamp)
+                ext_fx_reference_count += not fx_current
+            elif (ext_quote_session == "regular"
+                  and ext_quote_stamp == ext_reg_stamp
+                  and abs(ext_price - ext_reg_price) < 1e-9):
+                ext_basis = ext_qty * ext_reg_price
+                row["extended_pnl"] = 0.0
+                row["extended_pnl_cny"] = 0.0
+                row["extended_pnl_base"] = 0.0
+                row["extended_pnl_pct"] = 0.0
+                row["extended_previous_value_base"] = convert(ext_basis, currency)
+                row["extended_pnl_note"] = "尚无盘外成交，按收盘基准计 0"
+                ext_fx_reference_count += not fx_current
+            else:
+                row["extended_pnl_note"] = "盘外报价时间异常，盘前盈亏待确认"
         daily_quote = quote
         row["daily_change_pct"] = row.get("change_pct")
         row["daily_previous_value_base"] = convert((amount(row.get("quantity")) or 0) * (amount(row.get("previous_close")) or 0), currency)
@@ -453,6 +536,29 @@ def apply_account(result, snapshot, account, *, now=None):
     summary["daily_pnl_quote_time"] = min(daily_times).isoformat() if daily_times else None
     summary["daily_pnl_periods"] = list(daily_periods.values())
     summary["daily_pnl_fx_reference_count"] = fx_reference_count
+    ext_rows = [r for r in us_rows if r.get("extended_pnl_base") is not None]
+    ext_traded_rows = [r for r in ext_rows if r.get("extended_pnl_traded")]
+    ext_active = us_market_session is not None and not in_us_regular
+    ext_pnl_base = sum(r["extended_pnl_base"] for r in ext_rows) if ext_active and ext_traded_rows else None
+    ext_cny_values = [r["extended_pnl_cny"] for r in ext_rows if r.get("extended_pnl_cny") is not None]
+    ext_pnl_cny = (sum(ext_cny_values) if ext_active and ext_traded_rows and len(ext_cny_values) == len(ext_rows) else None)
+    ext_basis_values = [r["extended_previous_value_base"] for r in ext_rows if r.get("extended_previous_value_base") is not None]
+    ext_basis_total = sum(ext_basis_values) if len(ext_basis_values) == len(ext_rows) and all(v > 0 for v in ext_basis_values) else 0
+    summary["extended_pnl_active"] = ext_active
+    summary["extended_pnl_session"] = us_market_session
+    summary["extended_pnl_us_count"] = len(us_rows)
+    summary["extended_pnl_count"] = len(ext_rows)
+    summary["extended_pnl_traded_count"] = len(ext_traded_rows)
+    summary["extended_pnl_complete"] = bool(us_rows) and len(ext_rows) == len(us_rows)
+    summary["extended_pnl_base"] = ext_pnl_base
+    summary["extended_pnl_cny"] = ext_pnl_cny
+    summary["extended_pnl_pct"] = (ext_pnl_base / ext_basis_total * 100
+                                   if ext_pnl_base is not None and ext_basis_total > 0 else None)
+    summary["extended_pnl_sessions"] = sorted({r.get("quote_session") for r in ext_traded_rows
+                                               if r.get("quote_session") in EXTENDED_SESSIONS})
+    summary["extended_pnl_quote_time"] = max(ext_times).isoformat() if ext_times else None
+    summary["extended_pnl_regular_close"] = us_last_session.close.isoformat() if us_last_session else None
+    summary["extended_pnl_fx_reference_count"] = ext_fx_reference_count
     priced_cost = sum(r["cost_value_base"] for r in result["positions"] if r["pnl_base"] is not None and r["cost_value_base"] is not None)
     priced_cost += sum(r["cost_value_base"] for r in included if r["pnl_base"] is not None and r["cost_value_base"] is not None)
     summary["total_pnl_pct"] = summary["total_pnl_base"] / priced_cost * 100 if priced_cost > 0 and summary["total_pnl_base"] is not None else None

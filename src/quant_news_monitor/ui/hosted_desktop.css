@@ -12,7 +12,7 @@
   font: inherit;
   text-decoration: none;
 }
-.desktop-download a:hover { background: #edf3ff; }
+.desktop-download a:hover { background: var(--info-soft); }
 .desktop-download a:focus-visible { outline: 2px solid #285ab2; outline-offset: 3px; }
 .desktop-download a:active { background: #dfeaff; }
 .desktop-download svg { flex: none; }

@@ -300,7 +300,7 @@ def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, p
     for row in trades["records"]:
         fee, gross = _number(row.get("fee")), _number(row.get("gross_amount"))
         action = row.get("action")
-        net = _number(row.get("net_pnl")) if action == "sell" and row.get("fee_complete") else None
+        net = _number(row.get("net_pnl")) if action == "sell" and row.get("fee_complete") and not row.get("exclude_from_realized") else None
         when = row.get("trade_date")
         trade_rows.append(dict(zip(TRADE_HEADERS, [
             row.get("id"), name, row.get('account_name'), _date(when), time.fromisoformat(row['trade_time']) if row.get('trade_time') else _time(when) if len(str(when or "")) > 10 else None,

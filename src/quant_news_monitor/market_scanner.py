@@ -15,7 +15,7 @@ from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from typing import Callable
 
-from .analyzers import Analyzer
+from .analyzers import Analyzer, NewsAnalysisBatch
 from .models import MarketMovement, NewsItem, iso_utc, utc_now
 from .news_transport import retry_delay
 from .movement_reason import company_search_name, movement_reason
@@ -220,10 +220,11 @@ class MarketMovementScanner:
                         break
 
         movements: list[MarketMovement] = []
+        batch = NewsAnalysisBatch(self.analyzer)
         worker_count = min(4, max(1, len(candidates)))
         with ThreadPoolExecutor(max_workers=worker_count) as executor:
             futures = {
-                executor.submit(self._explain_candidate, candidate, scan_id, started_at): candidate
+                executor.submit(self._explain_candidate, candidate, scan_id, started_at, batch): candidate
                 for candidate in candidates
             }
             for future in as_completed(futures):
@@ -234,6 +235,8 @@ class MarketMovementScanner:
                     errors.append(f"{candidate.market}:{candidate.symbol} 归因: {type(exc).__name__}: {exc}")
                     movements.append(self._without_evidence(candidate, scan_id, started_at))
 
+        if batch.unavailable:
+            errors.append(batch.warning)
         movements.sort(key=lambda item: item.intensity_score, reverse=True)
         market_counts = {
             rule.market: sum(1 for item in movements if item.market == rule.market)
@@ -362,6 +365,7 @@ class MarketMovementScanner:
         candidate: MovementCandidate,
         scan_id: str,
         detected_at: datetime,
+        batch: NewsAnalysisBatch | None = None,
     ) -> MarketMovement:
         rule = next(rule for rule in MARKET_RULES if rule.market == candidate.market)
         articles = _fetch_bing_articles(candidate, rule.language, self.timeout_seconds, self.now())
@@ -383,7 +387,7 @@ class MarketMovementScanner:
                 target_name=candidate.name,
                 target_aliases=(company_search_name(candidate.name),),
             )
-            analysis = self.analyzer.analyze(item)
+            analysis = (batch or self.analyzer).analyze(item)
             details = movement_reason(item, analysis, candidate.change_pct, detected_at)
             if fallback is None:
                 fallback = evidence, analysis, details

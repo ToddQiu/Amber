@@ -452,22 +452,95 @@ window.Briefings = (() => {
     const href='/api/briefings/pdf?'+new URLSearchParams({id:record.id});
     if(anchor.getAttribute('href')!==href)anchor.setAttribute('href',href);
   }
-  function renderReport(record) {
-    const body = q('briefing-report-body');
-    renderReportPdf(record);
+  function isExplainableVerification(row) {
+    if (!row || row.status === 'insufficient' || row.reference_price === null) return false;
+    if (row.status === 'supporting' || row.status === 'contrary' || row.status === 'mixed') return true;
+    if (Number(row.support_count || 0) > 0 || Number(row.contrary_count || 0) > 0) return true;
+    return Boolean((row.evidence || []).some(item => item && (item.kind === 'supporting' || item.kind === 'contrary')));
+  }
+  function renderReaderControls(record) {
+    const gapToggle = q('reader-gap-toggle'), gapPanel = q('reader-data-gaps');
+    const pdfBtn = q('reader-pdf-export'), pdfView = q('reader-pdf-view');
+    if (gapToggle && gapPanel) {
+      const partial = record?.status === 'partial';
+      const gaps = record?.report?.data_gaps || [];
+      gapToggle.hidden = !partial;
+      if (!partial) {
+        gapPanel.hidden = true;
+        gapToggle.setAttribute('aria-expanded', 'false');
+      } else {
+        gapToggle.textContent = gaps.length ? `部分数据缺失 (${gaps.length})` : '部分数据缺失';
+        const gapKey = JSON.stringify([record.id, gaps]);
+        if (gapPanel.dataset.key !== gapKey) {
+          gapPanel.dataset.key = gapKey;
+          gapPanel.replaceChildren();
+          if (gaps.length) {
+            const list = node('ul', '');
+            for (const gap of gaps) {
+              const item = node('li', '');
+              item.append(node('strong', '', gap.item || ''), node('p', '', gap.reason || ''));
+              list.append(item);
+            }
+            gapPanel.append(list);
+          } else {
+            gapPanel.append(node('p', '', '本版未记录具体数据缺项。'));
+          }
+        }
+      }
+    }
+    if (pdfBtn && pdfView) {
+      const pdf = record?.pdf || {status:'not_exported'};
+      const status = pdfRequests.has(record?.id) ? 'queued' : pdfErrors.has(record?.id) ? 'failed' : pdf.status;
+      const busy = ['queued','running'].includes(status), ready = status === 'ready', completed = ['ready','partial'].includes(record?.status);
+      pdfBtn.hidden = !record || !completed || ready;
+      pdfBtn.disabled = !record || !completed || busy;
+      pdfBtn.textContent = busy ? '导出中…' : status === 'failed' ? '重试PDF' : '生成精简PDF';
+      pdfView.hidden = !record || !ready;
+      if (ready) {
+        pdfView.href = '/api/briefings/pdf?' + new URLSearchParams({id: record.id});
+      } else {
+        pdfView.removeAttribute('href');
+      }
+    }
+  }
+  function renderReport(record, {reader=false}={}) {
+    const body = q(reader ? 'reader-body' : 'briefing-report-body');
+    if (reader) renderReaderControls(record);
+    else renderReportPdf(record);
     const detailError=detailErrors.get(record?.id);
     const key=JSON.stringify([record?.id,record?.market,record?.kind,record?.status,record?.error,record?.report,record?.digest,detailError]);
     if(body.dataset.reportKey===key)return;
     body.dataset.reportKey=key;body.replaceChildren();
     const report = record?.report;
     if(detailError)body.append(node('p','briefing-error',`${detailError}${report?'；保留上次已加载的本期内容':''}`));
-    q('briefing-report-title').textContent = report?.title || `${names[record?.market] || ''} ${record?.kind === 'morning' ? '盘前早报' : '盘后晚报'}`;
+    q(reader ? 'reader-title' : 'briefing-report-title').textContent = report?.title || `${names[record?.market] || ''} ${record?.kind === 'morning' ? '盘前早报' : '盘后晚报'}`;
     if (!report) { body.append(node('p',record?.status === 'failed' ? 'briefing-error' : 'quiet-note', record?.error || statuses[record?.status] || '报告尚未生成')); return; }
+    if (reader && window.BriefingReader?.render) {
+      window.BriefingReader.render(body, record, {
+        names, signals, sourceStatuses, checkpoints, checkpointLabels,
+        text, number, pct, direction, stamp, link, reference, cited, annotated,
+        evidenceById, sourceStamp, table, sourceCell, amount,
+        renderNarrativeReview, narrativeRefs, narrativeMode, isExplainableVerification,
+      });
+      return;
+    }
     const zone = report.window?.timezone || 'Asia/Shanghai';
     body.append(node('p','briefing-report-meta', `${report.session_date} · ${zone} · 窗口 ${stamp(report.window?.start,zone)} — ${stamp(report.window?.end,zone)} · 生成 ${stamp(report.generated_at,zone)}`));
     if (report.late) body.append(node('p','briefing-quality',report.editorial_version===2?'本期按数据窗口截稿，验证从报告发布后开始。':'补生成记录：未在原定时段发布；盘后补写的早报不计入预测验证。'));
     const refs = evidenceById(report.narrative);
     renderFrontPage(body,report.front_page,zone,refs);
+    const verifications = (report.reverse_verifications || []).filter(isExplainableVerification);
+    if (verifications.length) {
+      body.append(node('h3','','异动反推验证'));
+      if (report.reverse_verifications_derived) body.append(node('p','briefing-report-meta','依据本期截稿时已保存的行情与新闻补算，原报告未改动。'));
+      for (const row of verifications) {
+        const check = node('details','reverse-check');
+        const label = [row.name !== row.symbol && row.name,row.market+' · '+row.symbol,pct(row.change_pct),
+          stamp(row.detected_at,zone),`同向 ${row.support_count || 0} / 反向 ${row.contrary_count || 0} / 事后 ${row.followup_count || 0}`].filter(Boolean);
+        check.append(node('summary','',label.join(' · ')),verificationBody(row, zone));
+        body.append(check);
+      }
+    }
     if (report.us_update) renderSections(body,report.us_update,refs,zone);
     if (report.market_detail) renderMarketDetail(body,report.market_detail,zone,refs);
     if (report.narrative_review) renderNarrativeReview(body,report.narrative_review,zone);
@@ -520,7 +593,101 @@ window.Briefings = (() => {
       body.append(table(['来源','状态','数据截至 / 说明'],rows.map(row=>[row.name,sourceStatuses[row.status] || row.status,`${row.as_of ? stamp(row.as_of,zone)+' · ' : ''}${row.note || ''}`])));
     });
     if (report.limitations?.length) { const list=node('ul','briefing-report-list briefing-quality');report.limitations.forEach(value=>list.append(node('li','',String(value))));body.append(list); }
-    window.BriefingDeck?.mount(body,record);
+    if (!reader) window.BriefingDeck?.mount(body,record);
+  }
+  // Home keeps its own period, history selection and scroll position.
+  let readerKind = '', readerId = '', readerRequest = 0, readerRequestedId = '', readerPollTimer = null;
+  const shanghaiToday = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
+  function scheduleReaderPoll(active) {
+    if (readerPollTimer) { window.clearTimeout(readerPollTimer); readerPollTimer = null; }
+    if (!active) return;
+    readerPollTimer = window.setTimeout(() => {
+      readerPollTimer = null;
+      if (state.currentView === 'briefings') refresh({force: true});
+    }, 3000);
+  }
+  async function renderReader() {
+    if (state.currentView !== 'briefings' || !snapshot) return;
+    const request = ++readerRequest;
+    const reports = snapshot.reports || [];
+    const complete = row => ['partial','ready'].includes(row.status);
+    if (!readerKind) readerKind = (reports.find(complete) || reports[0])?.kind || 'morning';
+    const rows = reports.filter(row=>row.kind===readerKind);
+    const history = q('reader-history'), body = q('reader-body'), status = q('reader-status'), runButton = q('reader-run');
+    const runningRow = rows.find(row => row.market === 'GLOBAL' && ['queued', 'running'].includes(row.status));
+    if (runButton) {
+      runButton.disabled = Boolean(runningRow) || saving;
+      runButton.textContent = runningRow || saving ? '生成中…' : '生成最新';
+    }
+    if (readerRequestedId) {
+      const requested = rows.find(row => row.id === readerRequestedId);
+      if (requested && complete(requested)) {
+        readerId = requested.id;
+        readerRequestedId = '';
+      } else if (requested && requested.status === 'failed') {
+        readerRequestedId = '';
+        status.textContent = requested.error || '本期生成失败，请重试。';
+      }
+    }
+    scheduleReaderPoll(Boolean(runningRow));
+    const chosen = rows.find(row=>row.id===readerId) || rows.find(complete) || rows[0];
+    readerId = chosen?.id || '';
+    q('reader-kind').value = readerKind;
+    const options = JSON.stringify(rows.map(r=>[r.id,r.revision,r.status]));
+    if (history.dataset.rows !== options) {
+      history.dataset.rows = options;
+      history.replaceChildren();
+      for(const row of rows) {
+        const option = node('option','',`${row.session_date} · ${names[row.market] || row.market} · 第${row.revision || 1}版 · ${statuses[row.status] || row.status}`);
+        option.value = row.id;
+        history.append(option);
+      }
+      if (!rows.length) history.append(node('option','','暂无记录'));
+      history.disabled = !rows.length;
+    }
+    history.value = readerId;
+    if (body.dataset.edition !== readerId) {
+      body.dataset.edition = readerId;
+      delete body.dataset.reportKey;
+      body.replaceChildren();
+      q('reader-title').textContent = '';
+      if (q('reader-data-gaps')) q('reader-data-gaps').hidden = true;
+      if (q('reader-gap-toggle')) q('reader-gap-toggle').setAttribute('aria-expanded', 'false');
+      window.BriefingReader?.closeDrawer?.();
+      body.scrollTop = 0;
+      body.closest?.('.briefing-reader')?.scrollTo?.(0, 0);
+    }
+    if (!chosen) {
+      renderReaderControls(null);
+      status.textContent = runningRow ? '正在采集四地最新收盘与新闻并生成本期报告，完成后自动切换…' : '暂无该时段的报告，可点右上角「生成最新」立即生成。';
+      return;
+    }
+    renderReaderControls(currentRecord(chosen.id) || chosen);
+    if (['queued', 'running'].includes(chosen.status)) {
+      status.textContent = '正在采集四地最新收盘与新闻并生成本期报告，完成后自动切换…';
+      return;
+    }
+    if (!body.dataset.reportKey) status.textContent = '正在读取全文…';
+    const record = await readReport(chosen.id);
+    if (request !== readerRequest || readerId !== chosen.id || state.currentView !== 'briefings') return;
+    if (!record) {
+      status.textContent = detailErrors.get(readerId) || '本期读取失败，请刷新重试。';
+      return;
+    }
+    const today = shanghaiToday();
+    if (runningRow) {
+      status.textContent = '正在生成今日最新版报告，完成后将自动切换…';
+    } else if (chosen.session_date && chosen.session_date < today) {
+      status.textContent = `当前为 ${chosen.session_date} 历史归档；点右上角「生成最新」可立即采集今日收盘与隔夜美股数据。`;
+    } else {
+      status.textContent = '';
+    }
+    renderReport(record, {reader:true});
+  }
+  function openReader() {
+    if (snapshot) renderReader();
+    else q('reader-status').textContent = '正在读取报表记录…';
+    refresh({force:true});
   }
   async function openReport(id = selected, {show = true} = {}) {
     if (!id) return;
@@ -553,6 +720,7 @@ window.Briefings = (() => {
     const loading=Boolean(selected)&&detailKeys.get(selected)!==detailKey(chosen);
     renderSelected({loading});
     if(selected)readReport(selected);
+    if (state.currentView === 'briefings') renderReader();
   }
   async function refresh({force = false} = {}) {
     if(pending || !q('briefing-heading') || (!force&&Date.now()-lastChecked<15000))return;
@@ -562,7 +730,7 @@ window.Briefings = (() => {
       const changed=JSON.stringify([data.settings,data.markets,data.schedule,data.reports]);snapshot=data;
       if(changed!==signature){signature=changed;render();if(q('briefing-dialog')?.open&&dialogReportId)openReport(dialogReportId,{show:false});}
       else if(selected&&detailErrors.has(selected))readReport(selected,{force:true});
-    }catch(error){signature='';q('briefing-status').textContent=`报表更新失败：${error.message}；保留已加载记录`;}
+    }catch(error){signature='';if(state.currentView==='briefings')q('reader-status').textContent='报表更新失败，'+error.message;q('briefing-status').textContent=`报表更新失败：${error.message}；保留已加载记录`;}
     finally{pending=false;}
   }
   async function generate() {
@@ -571,10 +739,32 @@ window.Briefings = (() => {
     catch(error){showToast(error.message,'error');}
     finally{saving=false;render();}
   }
-  async function exportPdf() {
-    const id=selected, record=details.get(id) || chosenMeta(id);
+  async function generateFromReader() {
+    if (saving) return;
+    const targetKind = ['morning', 'close'].includes(readerKind) ? readerKind : (q('reader-kind')?.value || 'close');
+    readerKind = targetKind;
+    saving = true;
+    render();
+    try {
+      const value = await api('/api/briefings/run', {method: 'POST', body: {market: 'GLOBAL', kind: targetKind, refresh: true}});
+      if (value.report_id) readerRequestedId = value.report_id;
+      await refresh({force: true});
+      scheduleReaderPoll(true);
+      showToast(value.accepted ? '正在采集四地最新行情与新闻，完成后将自动切换到最新版' : '今日报告正在生成中，完成后将自动切换');
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      saving = false;
+      render();
+    }
+  }
+  async function exportPdf(targetId = '') {
+    const id = typeof targetId === 'string' && targetId ? targetId : selected;
+    const record = currentRecord(id) || details.get(id) || chosenMeta(id);
     if(!id||!['ready','partial'].includes(record?.status)||pdfRequests.has(id))return;
-    pdfErrors.delete(id);pdfRequests.add(id);renderPdf(record);
+    pdfErrors.delete(id);pdfRequests.add(id);
+    if(selected===id)renderPdf(record);
+    if(readerId===id)renderReaderControls(record);
     try{
       const value=await api('/api/briefings/export',{method:'POST',body:{id}});
       if(value.report_id && value.report_id!==id)throw Error('导出报告身份不匹配');
@@ -583,8 +773,8 @@ window.Briefings = (() => {
       pdfRequests.delete(id);
       await readReport(id,{force:true});await refresh({force:true});
       showToast(value.status==='ready'?'PDF已就绪，可查看或另存':'PDF已开始导出，完成后可查看或另存');
-    }catch(error){pdfRequests.delete(id);pdfErrors.set(id,error.message);if(selected===id)renderSelected();showToast(error.message,'error');}
-    finally{pdfRequests.delete(id);if(selected===id)renderPdf(details.get(id) || chosenMeta(id));}
+    }catch(error){pdfRequests.delete(id);pdfErrors.set(id,error.message);if(selected===id)renderSelected();if(readerId===id)renderReaderControls(currentRecord(id));showToast(error.message,'error');}
+    finally{pdfRequests.delete(id);if(selected===id)renderPdf(currentRecord(id) || details.get(id) || chosenMeta(id));if(readerId===id)renderReaderControls(currentRecord(id) || details.get(id) || chosenMeta(id));}
   }
   async function saveSettings(event) {
     event.preventDefault();if(saving)return;const form=q('briefing-settings-form');if(!form.reportValidity())return;
@@ -600,6 +790,18 @@ window.Briefings = (() => {
     const body=node('div');body.id='briefing-report-body';dialog.append(heading,body);document.body.append(dialog);dialog.addEventListener('close',()=>{dialogReportId='';});
     q('briefing-history').addEventListener('change',event=>{choiceVersion++;requestedReport=null;readingHistory=true;selected=event.target.value;render();});
     q('briefing-kind').addEventListener('change',event=>{if(!['morning','close'].includes(event.target.value))return;choiceVersion++;requestedReport=null;readingHistory=false;kind=event.target.value;selected='';render();});
+    q('briefing-full')?.addEventListener('click',()=>{readerKind=kind;readerId=selected;setView('briefings');});
+    q('reader-kind')?.addEventListener('change',event=>{readerRequestedId='';readerKind=event.target.value;readerId='';renderReader();});
+    q('reader-history')?.addEventListener('change',event=>{readerRequestedId='';readerId=event.target.value;renderReader();});
+    q('reader-gap-toggle')?.addEventListener('click',()=>{
+      const panel=q('reader-data-gaps'), toggle=q('reader-gap-toggle');
+      if(!panel||!toggle)return;
+      panel.hidden=!panel.hidden;
+      toggle.setAttribute('aria-expanded',String(!panel.hidden));
+    });
+    q('reader-pdf-export')?.addEventListener('click',()=>exportPdf(readerId));
+    q('reader-run')?.addEventListener('click',generateFromReader);
+    q('reader-refresh')?.addEventListener('click',async()=>{await refresh({force:true});if(snapshot)renderReader();});
     q('briefing-run').addEventListener('click',generate);q('briefing-open').addEventListener('click',()=>openReport());
     let openSkillEditor;
     q('briefing-skills').addEventListener('click', event => {
@@ -613,7 +815,7 @@ window.Briefings = (() => {
     q('briefing-pdf-export').addEventListener('click',exportPdf);
     q('briefing-settings-form').addEventListener('input',()=>{dirty=true;});q('briefing-settings-form').addEventListener('submit',saveSettings);
     refresh({force:true});
-    window.setInterval(()=>{if(document.visibilityState==='visible'&&(state.currentView==='overview'||dialog.open))refresh({force:true});},15000);
+    window.setInterval(()=>{if(document.visibilityState==='visible'&&(state.currentView==='overview'||state.currentView==='briefings'||dialog.open))refresh({force:true});},15000);
   }
-  return {init,refresh,renderReport};
+  return {init,refresh,renderReport,openReader};
 })();

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from http.client import IncompleteRead
 import unittest
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,13 @@ from quant_news_monitor.asset_monitor import (
 )
 
 TRADING_TIME = datetime(2026, 11, 30, 16, tzinfo=timezone.utc)
+
+
+def eastmoney_yield():
+    return {"code": "US5Y", "market": 171, "name": "美国5年期国债收益率", "decimal": 4,
+            "status": 1, "preClose": 4.866, "time": int(TRADING_TIME.timestamp()) - 35,
+            "trends": ["2026-11-30 23:59,4.8400,4.8430,4.8440,4.8400,0,0,0",
+                       "2026-12-01 00:00,4.8430,4.8460,4.8490,4.8420,0,0,0"]}
 
 
 def yield_payload():
@@ -38,11 +46,11 @@ class TreasuryMonitorTests(unittest.TestCase):
     def test_independent_yield_reference_survives_chart_failure_without_becoming_live(self):
         monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
         stamp = int(TRADING_TIME.timestamp()) - 35
-        raw = {"rc":0, "data":{"f57":"US5Y", "f58":"美国5年期国债收益率", "f107":171,
-                              "f59":4, "f43":48460, "f60":48660, "f86":stamp}}
+        raw = {"rc": 0, "data": eastmoney_yield()}
         with patch("quant_news_monitor.asset_monitor._cnbc_live_asset", side_effect=TimeoutError), \
-                patch("quant_news_monitor.asset_monitor._read_json", return_value=raw):
+                patch("quant_news_monitor.asset_monitor._read_json", return_value=raw) as read:
             monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError("chart")))
+        self.assertIn("push2his.eastmoney.com/api/qt/stock/trends2/get?secid=171.US5Y", read.call_args.args[0])
         result = monitor.snapshot()
         self.assertNotIn("US5Y", result["current_quotes"])
         self.assertFalse(result["assets"])
@@ -56,10 +64,13 @@ class TreasuryMonitorTests(unittest.TestCase):
             self.assertIsNone(monitor.snapshot()["treasury_reference"])
 
     def test_invalid_secondary_quotes_cannot_replace_the_yield(self):
-        data = {"f57":"US5Y", "f58":"美国5年期国债收益率", "f107":171, "f59":4,
-                "f43":48460, "f60":48660, "f86":int(TRADING_TIME.timestamp())}
-        for override in ({"f57":"US10Y"},{"f107":1},{"f59":0},{"f43":float("nan")},
-                         {"f86":data["f86"]+1},{"f86":data["f86"]-1801}):
+        data = eastmoney_yield()
+        now = int(TRADING_TIME.timestamp())
+        for override in ({"code": "US10Y"}, {"market": 1}, {"decimal": 0}, {"status": 0},
+                         {"name": "美国10年期国债收益率"}, {"preClose": 0}, {"trends": []},
+                         {"trends": ["2026-12-01 00:00,4.846,nan"]}, {"trends": ["bad"]},
+                         {"trends": ["2026-11-30 23:15,4.846,4.846"]}, {"time": now + 1},
+                         {"time": now - 1801, "trends": ["2026-11-30 23:30,4.846,4.846"]}):
             monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
             with self.subTest(override), patch("quant_news_monitor.asset_monitor._cnbc_live_asset", return_value=None), \
                     patch("quant_news_monitor.asset_monitor._read_json", return_value={"rc":0,"data":dict(data,**override)}):
@@ -75,7 +86,7 @@ class TreasuryMonitorTests(unittest.TestCase):
                          {"close":float("inf")}, {"update_mode":"delayed"}, {"last_bar_update_time":now-1801}):
             monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
             with self.subTest(override), patch("quant_news_monitor.asset_monitor._cnbc_live_asset", return_value=None), \
-                    patch("quant_news_monitor.asset_monitor._read_json", side_effect=[OSError(),dict(data,**override)]):
+                    patch("quant_news_monitor.asset_monitor._read_json", side_effect=[IncompleteRead(b""), dict(data, **override)]):
                 monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError))
                 result=monitor.snapshot()
                 ref=result["treasury_reference"]

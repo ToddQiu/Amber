@@ -11,10 +11,24 @@ from quant_news_monitor.sources import (
     _with_url_publisher,
     _yahoo_symbol,
     BingNewsRssSource,
+    GoogleNewsRssSource,
 )
 
 
 class SourceTests(unittest.TestCase):
+    def test_google_batches_by_locale_and_filters_per_symbol(self):
+        watchlist = (WatchItem("US", "NVDA", "Nvidia", "Nvidia"),
+                     WatchItem("US", "MSFT", "Microsoft", "Microsoft"),
+                     WatchItem("CN", "000333.SZ", "美的集团", "美的集团"))
+        rows = [{"title": name+" announced earnings", "url":"https://example.com/"+name,
+                 "published_at":"2025-01-05T00:00:00Z"} for name in ("Nvidia", "Microsoft", "美的集团")]
+        with patch("quant_news_monitor.sources._fetch_rss", return_value=rows) as fetch:
+            items = GoogleNewsRssSource().collect(watchlist, 1)
+        self.assertEqual(fetch.call_count, 2)
+        query = parse_qs(urlsplit(fetch.call_args_list[0].args[0]).query)["q"][0]
+        self.assertNotIn("((", query)
+        self.assertEqual([item.symbol for item in items], ["NVDA", "MSFT", "000333.SZ"])
+
     def test_yahoo_symbols_match_each_market(self) -> None:
         cases = [
             (WatchItem("US", "BRK.B", "Berkshire", ""), "BRK-B"),

@@ -12,8 +12,9 @@ from urllib.parse import urlsplit
 from .config import load_config
 from .instrument_analysis import _error_message
 from .market_scanner import _classify_event, _looks_like_article
-from .models import WatchItem, iso_utc, utc_now
-from .movement_assessment import VERSION as AUTOMATIC_VERSION, automatic_assessment, collect_market_context
+from .models import WatchItem, canonical_news_url, iso_utc, news_event_key, utc_now
+from .movement_assessment import (VERSION as AUTOMATIC_VERSION, automatic_assessment,
+                                  collect_market_context, matching_feed, _feed_evidence)
 from .movement_reason import company_search_name
 from .portfolio_book import all_positions
 from .security_master import normalize
@@ -47,7 +48,7 @@ conclusion：最多100字，说明实质证据支持的条件性解释与关键�
 hypotheses：只写能用不同数据区分的候选解释，最多3个；证据只够1个就写1个，不凑数量。cause为具体条件假设，最多45字；mechanism最多140字，说明事件如何经盈利预期、风险溢价或交易流动性传导至价格；evidence为1至2条支持线索短句，每句就近引用已有[M1]、[N1]等编号。against最多90字，写现有反证或缺失的对照；verify最多110字，写能区分这些假设的具体公开数据和方向；invalidate最多90字，写什么结果出现会推翻该假设。每个字段写完整句子，避免“关注市场走势”等套话。
 严禁仅凭涨跌幅或相对量推断散户/机构/主力身份、主动买入、净流入、抢筹、逼空或操纵；若没有直接参与者与成交方向证据，不得将这些写为cause或最支持的结论。新闻/行情页面存在不代表报道受关注，不代表搜索量、媒体曝光或交易兴趣增加；不得构造“条目存在→注意力→散户买入”的故事。仅有Form 4登记标题不代表高管买入，须先核对买卖、授予、行权、数量、交易和披露时间。没有交易方向及规模就保持原因未核实。
 交易机制须准确：主动买单成交于卖方报价并可能消耗卖盘；不能写“买单吃买一”。盘口变化不能单凭成交量确证，也不能把短时买盘直接等同盈利提高或风险溢价下降。用户正文不出现timing=、before_detection、after_detection、scope等内部字段，用“发布早于/晚于采样”描述。
-所有解释均为假设，即使新闻与涨跌同向，也不构成因果验证；必须检查新闻发布时间与异动采样的先后关系。after_detection的报道不能作为此前行情的已知诱因；before_detection只说明发布在先，不证明事件发生在先。行情检测时间未必是成交时间。相对量是来源给出的10日均量对照，不是主力净流入，也不能凭此确认连续放量或机构买入。
+所有解释均为假设，即使新闻与涨跌同向，也不构成因果验证；必须检查新闻发布时间与异动采样的先后关系。same_time或after_detection的报道不能作为此前行情的已知诱因；before_detection只说明发布在先，不证明事件发生在先。行情检测时间未必是成交时间。相对量是来源给出的10日均量对照，不是主力净流入，也不能凭此确认连续放量或机构买入。
 scope=title_summary意味着仅有标题摘要，不能写成已核验公告全文；scope=title_only只能说明有此报道标题。没有直接新闻证据时，必须明确“未找到直接消息证据”，候选原因用“若…则…”条件句，不能替空白证据编故事。不能用未来预测或目标价替代验证。每条事实引用提供的编号，禁止自创来源或链接。"""
 
 
@@ -84,8 +85,9 @@ def _same_target(row, market, symbol):
 
 
 def current_movement(app, database, market, symbol):
-    rows = [row for row in NewsStore(database).latest_market_movements(200)
-            if _same_target(row, market, symbol)]
+    snapshot = app._news_inputs(database)['value'] if hasattr(app, '_news_inputs') else None
+    candidates = snapshot['movements'] if snapshot else NewsStore(database).latest_market_movements(200)
+    rows = [row for row in candidates if _same_target(row, market, symbol)]
     if market == 'US' and any(_same_target(row, market, symbol) for row in all_positions(app.config_store.read())):
         # The monitor snapshot is already collected. Never fetch quotes on a poll.
         quotes = []
@@ -106,6 +108,8 @@ def current_movement(app, database, market, symbol):
 
 def movement_signature(row):
     data = {'analysis_version': ANALYSIS_VERSION, **{key: row.get(key) for key in ('market', 'symbol', *SNAPSHOT_FIELDS)}}
+    if row.get('_feed'):
+        data['feed'] = row['_feed']
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
 
 
@@ -140,6 +144,47 @@ def _has_event_detail(row):
     return _classify_event(f"{row.get('title', '')} {excerpt}".casefold()) != 'other'
 
 
+def _timing(published, detected):
+    if published == detected:
+        return 'same_time'
+    return 'after_detection' if published > detected else 'before_detection'
+
+
+def _local_sources(app, movement):
+    # Reuse the feed's existing scope, symbol matching and cached read. Local
+    # notes must not be submitted to an external investigation model.
+    if not hasattr(app, 'instrument_news_snapshot'):
+        return []
+    try:
+        rows = app.instrument_news_snapshot(movement['market'], movement['symbol'])['news']
+    except (ValueError, OSError):
+        return []
+    detected = _time(movement['detected_at'])
+    sources = []
+    for row in reversed(matching_feed(movement, rows, utc_now())):
+        if row.get('source') in {'manual', 'local-inbox'} or not _url(row.get('url')):
+            continue
+        evidence = _feed_evidence(row, detected, movement['change_pct'])
+        excerpt = _excerpt(row.get('news_summary'), row['title'], row.get('source'))
+        sources.append({**evidence, 'id': f'N{len(sources)+1}', 'excerpt': excerpt,
+                        'scope': 'title_summary' if excerpt else 'title_only',
+                        'timing': _timing(_time(row['published_at']), detected)})
+        if len(sources) == 8:
+            break
+    return sources
+
+
+def _merge_sources(movement, sources):
+    seen, merged = set(), []
+    for row in [*movement.get('_feed', ()), *sources]:
+        keys = {canonical_news_url(row['url']), news_event_key(movement['market'], movement['symbol'],
+                row['title'], '', row['published_at'])} - {''}
+        if seen.isdisjoint(keys):
+            merged.append({**row, 'id': f'N{len(merged)+1}'})
+        seen.update(keys)
+    return merged[:12]
+
+
 def collect_evidence(config, movement, now, *, audit=None):
     market, symbol = normalize(movement['market'], movement['symbol'])
     name = _text(movement.get('name'), 160) or symbol
@@ -170,7 +215,7 @@ def collect_evidence(config, movement, now, *, audit=None):
                             'url': _url(item.url), 'source': _text(item.source, 120),
                             'published_at': iso_utc(item.published_at),
                             'scope': 'title_summary' if excerpt else 'title_only'})
-        if any(_has_event_detail(row) and _time(row['published_at']) <= detected for row in records):
+        if any(_has_event_detail(row) and _time(row['published_at']) < detected for row in records):
             break
     # A previously collected article remains attributable even when the feed is unavailable.
     published = _time(movement.get('evidence_published_at'))
@@ -189,7 +234,7 @@ def collect_evidence(config, movement, now, *, audit=None):
         seen.add(key)
         stamp = _time(row['published_at'])
         sources.append({**row, 'id': f'N{len(sources) + 1}',
-                        'timing': 'after_detection' if stamp > detected else 'before_detection'})
+                        'timing': _timing(stamp, detected)})
         if len(sources) == 8:
             break
     return sources
@@ -221,6 +266,7 @@ def validate_analysis(result, sources):
         if any(ref not in ids for ref in references(value)) or re.search(r'https?://', value, re.I):
             raise ValueError('Unknown investigation evidence')
         for token, label in (('before_detection', '发布早于采样'), ('after_detection', '发布晚于采样'),
+                             ('same_time', '发布与采样同时'),
                              ('title_summary', '仅标题与摘要'), ('title_only', '仅标题'),
                              ('scanner_snapshot', '行情采样')):
             value = value.replace(token, label)
@@ -288,7 +334,8 @@ def model_investigation(config, movement, sources):
     public = {'market': movement['market'], 'symbol': movement['symbol'], 'name': movement.get('name'),
               'movement': {key: movement.get(key) for key in SNAPSHOT_FIELDS},
               'evidence': [{'id': 'M1', 'scope': 'scanner_snapshot', 'facts': facts},
-                           *[{key: value for key, value in row.items() if key != 'url'} for row in sources]],
+                           *[{key: value for key, value in row.items()
+                              if key not in {'url', 'fingerprint', 'kind', 'reason'}} for row in sources]],
               'missing': ['完整公告与新闻全文', '板块/同行同期收益对照', '逐笔成交、买卖价差与资金流数据']}
     options = {'reasoning': {'effort': 'low'}} if config.model.startswith('gpt-5') else {}
     response = client.responses.create(model=config.model, store=False, max_output_tokens=4400,
@@ -314,6 +361,8 @@ class MovementInvestigation:
         if market not in {'CN', 'HK', 'US', 'KR'}:
             raise ValueError('该市场暂不支持异动核实。')
         movement = current_movement(self.app, self.database, market, symbol)
+        if feed := _local_sources(self.app, movement):
+            movement = {**movement, '_feed': feed}
         signature = movement_signature(movement)
         result = {'status': 'idle', 'market': market, 'symbol': symbol, 'movement_signature': signature,
                   'movement': {key: movement.get(key) for key in SNAPSHOT_FIELDS}, 'analysis': None, 'error': None}
@@ -373,7 +422,7 @@ class MovementInvestigation:
             cached = self.cache.get(signature)
             if cached and (cached['status'] == 'running' or not force):
                 return deepcopy(cached)
-            result.update(status='running', analysis=automatic_assessment(movement))
+            result.update(status='running', analysis=automatic_assessment(movement, news=movement.get('_feed', ())))
             if self.closing or len(self.pending) >= MAX_PENDING:
                 # Keep the useful calculations without pretending remote checks
                 # have finished; a later ensure can retry because this is uncached.
@@ -398,6 +447,9 @@ class MovementInvestigation:
         except Exception:
             # A failed provider must not erase calculations or disclose raw errors.
             audit.append({'source': '新闻检索', 'status': 'error'})
+        sources = _merge_sources(movement, sources)
+        if movement.get('_feed'):
+            audit.insert(0, {'source': '新闻流', 'status': 'ok'})
         try:
             context = collect_market_context(movement, now=now)
         except Exception:
@@ -416,7 +468,7 @@ class MovementInvestigation:
     def _run(self, signature, movement, config):
         try:
             as_of = utc_now()
-            sources = collect_evidence(config, movement, as_of)
+            sources = _merge_sources(movement, collect_evidence(config, movement, as_of))
             substantive = any(_has_event_detail(row) for row in sources)
             result = model_investigation(config.analysis, movement, sources) if substantive else evidence_check(movement, sources)
             result = {**result, 'facts': movement_facts(movement), 'as_of': iso_utc(as_of),

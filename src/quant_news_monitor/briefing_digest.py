@@ -280,6 +280,60 @@ def _reason_text(value, limit):
     return " ".join(selected)[:limit]
 
 
+def _is_explainable_verification(row):
+    if not isinstance(row, dict) or row.get("status") == "insufficient":
+        return False
+    if row.get("reference_price") is None:
+        return False
+    if row.get("status") in {"supporting", "contrary", "mixed"}:
+        return True
+    return bool((row.get("support_count") or 0) > 0 or (row.get("contrary_count") or 0) > 0)
+
+
+def _verification_cards(report, end):
+    """Prioritise holdings and competing evidence in the three-slot reading view."""
+    held = {(item.get("market"), item.get("symbol")) for item in report.get("focus") or []
+            if item.get("role") == "holding"}
+    rows = [row for row in report.get("reverse_verifications") or []
+            if _is_explainable_verification(row)
+            and (stamp := _time(row.get("detected_at"))) and end and stamp <= end]
+    rows.sort(key=lambda row: ((row.get("market"), row.get("symbol")) not in held,
+                               row.get("status") != "mixed"))
+    result = []
+    for row in rows[:3]:
+        evidence = {}
+        for item in row.get("evidence") or []:
+            if (published := _time(item.get("published_at"))) and published <= end:
+                evidence.setdefault(item.get("kind"), item)
+        support, contrary, followup = (evidence.get(kind) or {} for kind in ("supporting", "contrary", "followup"))
+        primary = support or contrary or followup or evidence.get("neutral") or {}
+        symbol = row.get("symbol") or ""
+        label = " · ".join(dict.fromkeys(filter(None, (symbol, row.get("name")))))
+        heading = "异动反推验证（存档补算）" if report.get("reverse_verifications_derived") else "异动反推验证"
+        title = f"{heading} · {label}{_percent(row.get('change_pct'))}"
+        reference = _number(row.get("reference_price"))
+        if reference is not None:
+            title += f" · 隐含基准 {reference:,.4f}"
+        inference = str(row.get("conclusion") or "")
+        if support:
+            inference += " 支持报道：" + str(support.get("title") or "")
+        alternative = "反证：" + str(contrary.get("title") or "") if contrary else ""
+        validation = []
+        if (recovery := _number(row.get("recovery_pct"))) is not None:
+            validation.append(f"回到基准需变动{_percent(recovery)}")
+        if followup:
+            validation.append("后发消息不能解释此前异动：" + str(followup.get("title") or ""))
+        elif row.get("missing"):
+            validation.append("、".join(row["missing"]))
+        source = " · ".join(filter(None, (primary.get("source"), _stamp(primary["published_at"]) if primary else "")))
+        result.append({"title": _reason_text(title, 100), "inference": _reason_text(inference, 170),
+                       "alternative": _reason_text(alternative, 90), "validation": _reason_text("。".join(validation), 100),
+                       "meta": _reason_text(f"监测 {_stamp(row['detected_at'])} · {source}".rstrip(" ·"), 100),
+                       "url": _url(primary.get("url")), "alternative_url": _url(contrary.get("url")),
+                       "validation_url": _url(followup.get("url"))})
+    return result
+
+
 def _reasoning(report, end):
     narrative = report.get("narrative") or {}
     evidence = {row.get("id"): row for row in narrative.get("evidence") or []}
@@ -338,7 +392,9 @@ def _reasoning(report, end):
         seen.add(title)
         if len(result) == 3:
             break
-    return result
+    checks = _verification_cards(report, end)
+    # Leave space for the lead market-wide explanation when checks exist.
+    return [*checks[:1], *result[:1], *checks[1:], *result[1:]][:3]
 
 
 def _reviews(report, end):

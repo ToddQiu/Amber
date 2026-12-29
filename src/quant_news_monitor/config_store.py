@@ -791,6 +791,22 @@ class ConfigStore:
                 trade.update(template_metadata(values, trade['trade_date']))
                 self.write(data)
                 return dict(trade)
+        if values.get("action") == "toggle_realized":
+            excluded = values.get("exclude_from_realized")
+            if not isinstance(excluded, bool):
+                raise ValueError("是否计入已实现盈亏须为布尔值")
+            with self._lock:
+                data = self.read()
+                account = get_portfolio(data, values.get("portfolio_id", "default"))
+                trade = next((row for row in account.get("trades", []) if row["id"] == values.get("id")), None)
+                if trade is None or trade.get("action") != "sell":
+                    raise ValueError("待调整的卖出成交不存在")
+                if excluded:
+                    trade["exclude_from_realized"] = True
+                else:
+                    trade.pop("exclude_from_realized", None)
+                self.write(data)
+                return dict(trade)
         if values.get("action") == "complete_fees":
             return self.complete_trade_fees(values)
         from .portfolio_trades import manual_record, previous_request
@@ -933,6 +949,13 @@ class ConfigStore:
                 data["portfolio"] = {"deleted": True}
             else:
                 data["portfolios"] = [r for r in data["portfolios"] if r["id"] != portfolio_id]
+            briefing_cfg = data.get("briefing")
+            if isinstance(briefing_cfg, dict) and isinstance(briefing_cfg.get("portfolio_ids"), list):
+                remaining = [key for key in briefing_cfg["portfolio_ids"] if key != portfolio_id]
+                if remaining:
+                    briefing_cfg["portfolio_ids"] = remaining
+                else:
+                    briefing_cfg.pop("portfolio_ids", None)
             self.write(data)
 
     @staticmethod

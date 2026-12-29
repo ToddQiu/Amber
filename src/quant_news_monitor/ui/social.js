@@ -62,6 +62,10 @@ async function refreshSocial({ silent = false } = {}) {
     return true;
   } catch (error) {
     if (request !== socialState.request) return;
+    if (error?.stale) {
+      window.setTimeout(() => { if (state.currentView === "social") refreshSocial({ silent: true }); }, 600);
+      return false;
+    }
     socialState.readFailed = true;
     document.getElementById("social-health").dataset.status = "error";
     document.getElementById("social-status-title").textContent = "后台状态读取失败";

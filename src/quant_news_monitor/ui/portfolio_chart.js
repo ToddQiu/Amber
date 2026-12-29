@@ -407,13 +407,13 @@ function portfolioChartDateLabel(entry, detailed = false) {
       ? { hour: "2-digit", minute: "2-digit", hour12: false }
       : { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false };
     if (detailed) Object.assign(options, { year: "numeric", month: "2-digit", day: "2-digit" });
-    const timezone = state.portfolioChartData.exchange_timezone;
-    if (timezone) options.timeZone = timezone;
+    const timezone = state.portfolioChartData.exchange_timezone || "Asia/Shanghai";
+    options.timeZone = timezone;
     try {
       const label=new Intl.DateTimeFormat("zh-CN", options).format(new Date(Number(entry.timestamp) * 1000));
       return detailed && entry.session ? `${label} · ${{pre:"盘前",regular:"常规",post:"盘后",reference:"公开参考",unknown:"时段未确认"}[entry.session] || ""}` : label;
     } catch (_) {
-      return new Intl.DateTimeFormat("zh-CN", { ...options, timeZone: undefined }).format(new Date(Number(entry.timestamp) * 1000));
+      return new Intl.DateTimeFormat("zh-CN", { ...options, timeZone: "Asia/Shanghai" }).format(new Date(Number(entry.timestamp) * 1000));
     }
   }
   if (detailed) return date;

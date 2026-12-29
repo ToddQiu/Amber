@@ -218,7 +218,8 @@ def cutoff_quote_section(cutoff, assets, indices, portfolio, positions):
         return row
     for key, name in (("GOLD","黄金"),("BTC","BTC"),("OIL","WTI 近月期货 · NYMEX · USD/桶"),("US5Y","五年期美债收益率")):
         q = (assets.get("current_quotes") or {}).get(key, {})
-        row = add(name,key,"",q,q.get("quote_status"),q.get("unit") or q.get("currency") or "",q.get("price_time"))
+        title = "WTI 原油 CFD · USD/桶" if key == "OIL" and str(q.get("symbol")).endswith(":USOIL") else name
+        row = add(title,key,"",q,q.get("quote_status"),q.get("unit") or q.get("currency") or "",q.get("price_time"))
         if key == "OIL" and row["price"] is None:
             ref = assets.get("oil_reference")
             if ref:
@@ -263,7 +264,9 @@ def selected_books(raw):
     ids = settings.get("portfolio_ids") if isinstance(settings, dict) else None
     if isinstance(ids, list):
         by_id = {book["id"]: book for book in books}
-        return [by_id[key] for key in dict.fromkeys(key for key in ids if isinstance(key, str)) if key in by_id][:2]
+        matched = [by_id[key] for key in dict.fromkeys(key for key in ids if isinstance(key, str)) if key in by_id][:2]
+        if matched:
+            return matched
     return sorted(books, key=lambda book: not bool(book.get("positions")))[:2]
 
 

@@ -46,7 +46,32 @@ class OilQuoteTests(unittest.TestCase):
         self.enterContext(patch("quant_news_monitor.asset_monitor.utc_now", return_value=current))
         self.enterContext(patch("quant_news_monitor.asset_monitor._cnbc_live_asset", return_value=None))
         self.enterContext(patch("quant_news_monitor.asset_monitor._uso_reference", return_value=None))
+        self.cfd = self.enterContext(patch("quant_news_monitor.asset_monitor._wti_streaming_quote", return_value=None))
         self.enterContext(patch("quant_news_monitor.asset_monitor._oil_perpetual_reference", return_value=None))
+
+    def test_wti_stream_requires_own_timestamp_usd_and_explicit_streaming(self):
+        from quant_news_monitor.asset_quotes import _wti_streaming_quote
+        now = datetime.now(timezone.utc)
+        data = dict(exchange="TVC", name="USOIL", type="commodity", currency="USD",
+                    update_mode="streaming", close=81, change_abs=1, last_bar_update_time=now.timestamp()-5)
+        with patch("quant_news_monitor.asset_monitor._read_json", return_value=data) as read:
+            tick = _wti_streaming_quote(1)
+            self.assertEqual(tick["symbol"], "TVC:USOIL")
+            self.assertAlmostEqual(tick["change_pct"], 1.25)
+            self.assertEqual(datetime.fromisoformat(tick["price_time"]), now-timedelta(seconds=5))
+            for bad in [dict(name="UKOIL"), dict(currency="CNY"), dict(update_mode="delayed_streaming_600"),
+                        dict(last_bar_update_time=now.timestamp()-121), dict(close=float("nan")),
+                        dict(last_bar_update_time=now.timestamp()+1)]:
+                read.return_value = dict(data, **bad)
+                self.assertIsNone(_wti_streaming_quote(1))
+        monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
+        self.addCleanup(monitor.shutdown)
+        self.cfd.return_value = tick
+        monitor._refresh_slow_background("OIL", None)
+        snapshot = monitor.snapshot()
+        self.assertEqual(snapshot["current_quotes"]["OIL"]["symbol"], "TVC:USOIL")
+        self.assertIsNone(snapshot["oil_reference"])
+        self.assertFalse(snapshot["assets"])
 
     def test_quote_retains_provider_time_contract_and_delayed_status(self):
         raw = payload()

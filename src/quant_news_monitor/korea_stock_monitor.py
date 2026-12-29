@@ -24,12 +24,13 @@ MARKET_CLOSE = time(20, 0)
 _CALENDAR = SessionCalendar()
 
 
-def is_korea_trading_session(value: datetime) -> bool:
+def is_korea_trading_session(value: datetime, *, allow_blocking: bool = True) -> bool:
     local = value.astimezone(KOREA_TIMEZONE)
     if not MARKET_OPEN <= local.time().replace(tzinfo=None) < MARKET_CLOSE:
         return False
     try:
-        return _CALENDAR.session("KR", local.date()) is not None
+        session = _CALENDAR.session("KR", local.date()) if allow_blocking else _CALENDAR.try_session("KR", local.date())
+        return session is not None
     except CalendarUnavailable:
         return local.weekday() < 5
 
@@ -84,7 +85,7 @@ class KoreaStockMonitor:
         with self._lock:
             snapshot = copy.deepcopy(self._snapshot)
         now = self.now()
-        snapshot["market_open"] = is_korea_trading_session(now)
+        snapshot["market_open"] = is_korea_trading_session(now, allow_blocking=False)
         if not snapshot["market_open"] and snapshot.get("quotes"):
             snapshot["status"] = "closed"
         elif snapshot["market_open"] and snapshot.get("quotes"):
@@ -174,7 +175,7 @@ class KoreaStockMonitor:
 def _empty_snapshot(interval_seconds: int) -> dict[str, Any]:
     return {
         "status": "waiting",
-        "market_open": is_korea_trading_session(utc_now()),
+        "market_open": is_korea_trading_session(utc_now(), allow_blocking=False),
         "updated_at": None,
         "interval_seconds": interval_seconds,
         "source": "Naver Finance",

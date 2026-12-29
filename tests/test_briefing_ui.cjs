@@ -24,6 +24,36 @@ function setup({api=async()=>({}),reportApi}={}){
   vm.runInContext(fs.readFileSync('src/quant_news_monitor/ui/briefing.js','utf8'),context);
   return {get,context,all,calls,render:record=>context.window.Briefings.renderReport(record),text:(id='briefing-report-body')=>all(get(id)).map(n=>n.textContent).join(' ')};
 }
+test('reader opens the selected edition and switches to the full evening report without PDF or changing the home selection',async()=>{
+  const reports=['morning','close'].map(kind=>({kind,id:kind,market:'GLOBAL',session_date:'2026-12-28',status:'ready'}));
+  const h=setup({api:async()=>({...oldSnapshot,reports}),reportApi:async id=>({id,status:'ready',report:{...report,kind:id,title:id,summary:id+' whole document',reverse_verifications:[
+    {symbol:'GS',market:'US',name:'GS',status:'supporting',support_count:1,contrary_count:0,followup_count:0,reference_price:100,price:110,conclusion:'同向业绩报道',evidence:[{kind:'supporting',title:'业绩超预期'}]},
+    {symbol:'SKYA',market:'US',name:'SkyAI, Inc.',status:'insufficient',support_count:0,contrary_count:0,followup_count:0,reference_price:2.17,price:4.13,conclusion:'采样前同向0条、反向0条，采样后0条。现有信息不足以解释本次行情。',evidence:[]},
+  ],reverse_verifications_derived:true}})});
+  h.context.verificationBody=row=>h.context.el('p','',row.conclusion);
+  h.context.setView=view=>{h.context.state.currentView=view;if(view==='briefings')h.context.window.Briefings.openReader()};
+  h.context.window.Briefings.init();await flush();
+  h.get('briefing-full').events.click();await flush();
+  assert.equal(h.context.state.currentView,'briefings');
+  assert.match(h.text('reader-body'),/morning whole document/);
+  assert.match(h.text('reader-body'),/反推验证.*补算.*同向业绩报道/);
+  assert.doesNotMatch(h.text('reader-body'),/SKYA|现有信息不足以解释本次行情/);
+  h.get('reader-kind').events.change({target:{value:'close'}});await flush();
+  assert.match(h.text('reader-body'),/close whole document/);
+  assert.equal(h.get('briefing-kind').value,'morning');
+  assert.equal(h.calls.some(x=>/pdf|export/.test(x.path)),false);
+});
+
+test('briefing omits reverse verification section when no anomaly can be reverse-verified',()=>{
+  const h=setup();
+  h.context.verificationBody=row=>h.context.el('p','',row.conclusion);
+  h.render({report:{...report,reverse_verifications_derived:true,reverse_verifications:[
+    {symbol:'SKYA',market:'US',name:'SkyAI, Inc.',status:'insufficient',support_count:0,contrary_count:0,followup_count:0,reference_price:2.17,price:4.13,conclusion:'现有信息不足以解释本次行情。',evidence:[]},
+    {symbol:'AZI',market:'US',name:'Autozi',status:'insufficient',support_count:0,contrary_count:0,followup_count:1,reference_price:0.73,price:1.04,conclusion:'现有信息不足以解释本次行情。',evidence:[{kind:'followup',title:'事后报道'}]},
+  ]}});
+  assert.doesNotMatch(h.text(),/异动反推验证|SKYA|AZI|现有信息不足以解释本次行情/);
+});
+
 const report={title:'港股盘后晚报',market:'HK',kind:'close',session_date:'2026-11-06',generated_at:'2026-11-06T08:20:00Z',window:{start:'2026-11-06T01:30:00Z',end:'2026-11-06T08:15:00Z',timezone:'Asia/Hong_Kong'},summary:'按已核验数据汇总',quotes:[],news:[],focus:[],events:[],earnings:[],sources:[],review:{note:'没有按时完成的早报'},limitations:[]};
 test('saved sentiment scores and input times appear in report without consulting live mood',()=>{
   const h=setup();h.context.window.marketMoodData={score:99};

@@ -622,6 +622,34 @@ def has_substantive_summary(item: NewsItem) -> bool:
     return len(summary) >= 8
 
 
+class ModelRequestError(RuntimeError):
+    """The configured model could not be reached. Do not expose provider details."""
+
+
+class NewsAnalysisBatch:
+    """Keep fetched evidence when a remote service fails, with a separate rules identity."""
+
+    warning = "远程模型调用失败，已改用本地规则分析；请检查密钥、网络及模型权限"
+
+    def __init__(self, analyzer: Analyzer, *, backing_off: bool = False):
+        from .research_ledger import RecordingAnalyzer
+
+        self.primary = analyzer
+        self.unavailable = backing_off
+        recorded = isinstance(analyzer, RecordingAnalyzer)
+        engine = analyzer.analyzer if recorded else analyzer
+        rules = RuleAnalyzer(getattr(engine, "watchlist", ()))
+        self.rules = RecordingAnalyzer(rules, analyzer.ledger) if recorded else rules
+
+    def analyze(self, item: NewsItem) -> Analysis:
+        if not self.unavailable:
+            try:
+                return self.primary.analyze(item)
+            except ModelRequestError:
+                self.unavailable = True
+        return self.rules.analyze(item)
+
+
 class OpenAIAnalyzer:
     name = "openai"
 
@@ -788,7 +816,7 @@ class OpenAIAnalyzer:
             return self.client.responses.create(**kwargs)
         except Exception:
             # Provider authentication errors can echo a credential fragment.
-            raise RuntimeError("远程模型调用失败，请检查本机密钥、网络和模型权限") from None
+            raise ModelRequestError("远程模型调用失败，请检查本机密钥、网络和模型权限") from None
 
 
 _UNSET_KEY = object()

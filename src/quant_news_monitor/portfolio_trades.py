@@ -317,7 +317,7 @@ def summarize(records, convert, *, dividends=()):
     from .portfolio_dividends import cost_reduction
     rows, by_currency = [], {}
     allocated_dividends = []
-    sell_count = complete_count = incomplete_count = 0
+    sell_count = complete_count = incomplete_count = excluded_sell_count = 0
     known_net, known_fees = [], []
     sold_costs = []
     sold_cost_complete = True
@@ -332,11 +332,13 @@ def summarize(records, convert, *, dividends=()):
             row["average_cost"] = row["cost_amount"] / row["quantity"]
             if row.get("net_pnl") is not None:
                 row["net_pnl"] += reduction
-                allocated_dividends.append(convert(reduction, row["currency"]))
+                if not row.get("exclude_from_realized"):
+                    allocated_dividends.append(convert(reduction, row["currency"]))
             row["dividend_cost_reduction"] = reduction
         currency = row["currency"]
         group = by_currency.setdefault(currency, {"currency": currency, "net_pnl": 0., "fees": 0.,
-                                                  "sell_count": 0, "complete_count": 0, "incomplete_count": 0})
+                                                  "sell_count": 0, "complete_count": 0, "incomplete_count": 0,
+                                                  "excluded_sell_count": 0})
         for key in ("gross_amount", "cost_amount", "fee", "extra_buy_fee", "net_pnl"):
             row[key + "_base"] = convert(row.get(key), currency)
         fee = row.get("fee")
@@ -350,22 +352,26 @@ def summarize(records, convert, *, dividends=()):
         else:
             known_fees.append(converted)
         if row["action"] == "sell":
-            sell_count += 1; group["sell_count"] += 1
-            cost, extra = row["cost_amount_base"], row["extra_buy_fee_base"]
-            if cost is None or extra is None:
-                sold_cost_complete = False
+            if row.get("exclude_from_realized") is True:
+                excluded_sell_count += 1
+                group["excluded_sell_count"] += 1
             else:
-                sold_costs.append(cost + extra)
-            net = row.get("net_pnl")
-            if net is None or not row.get("fee_complete"):
-                incomplete_count += 1; group["incomplete_count"] += 1
-            else:
-                complete_count += 1; group["complete_count"] += 1; group["net_pnl"] += net
-                converted = row["net_pnl_base"]
-                if converted is None:
-                    fx_complete = False
+                sell_count += 1; group["sell_count"] += 1
+                cost, extra = row["cost_amount_base"], row["extra_buy_fee_base"]
+                if cost is None or extra is None:
+                    sold_cost_complete = False
                 else:
-                    known_net.append(converted)
+                    sold_costs.append(cost + extra)
+                net = row.get("net_pnl")
+                if net is None or not row.get("fee_complete"):
+                    incomplete_count += 1; group["incomplete_count"] += 1
+                else:
+                    complete_count += 1; group["complete_count"] += 1; group["net_pnl"] += net
+                    converted = row["net_pnl_base"]
+                    if converted is None:
+                        fx_complete = False
+                    else:
+                        known_net.append(converted)
         rows.append(row)
     _mark_closed_returns(rows)
     net_total = round(sum(known_net), 8)
@@ -380,6 +386,7 @@ def summarize(records, convert, *, dividends=()):
     dividends = [_dividend_trade(row) for row in dividends]
     return {"records": rows + dividends, "summary": {
         "record_count": len(rows), "sell_count": sell_count, "complete_count": complete_count,
+        "excluded_sell_count": excluded_sell_count,
         "dividend_count": len(dividends),
         "dividend_cost_allocated_base": sum(allocated_dividends) if all(v is not None for v in allocated_dividends) else None,
         "incomplete_count": incomplete_count, "fx_complete": fx_complete, "fees_complete": fees_complete,

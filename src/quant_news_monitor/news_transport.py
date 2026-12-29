@@ -69,7 +69,7 @@ class NewsHttpClient:
                     # is still usable: serve it stale instead of failing the
                     # whole detection round. Article timestamps are kept, so
                     # readers still see dated news, not fresh-looking data.
-                    if entry["payload"] is not None:
+                    if self._rate_limited_cache(entry, host, ttl):
                         entry["stale_served"] = entry.get("stale_served", 0) + 1
                         return entry["payload"]
                     raise OSError(f"{host} 请求退避中，约 {int(blocked_until-now)+1} 秒后重试")
@@ -81,6 +81,14 @@ class NewsHttpClient:
                     wait = self._host_last_start.get(host, 0.0) + self.min_host_interval_seconds - self.clock()
                     if wait > 0:
                         time.sleep(wait)
+                    # A preceding request may have received Retry-After while
+                    # this worker was queued for the same host.
+                    with self._lock:
+                        remaining = self._hosts.get(host, 0) - self.clock()
+                    if remaining > 0:
+                        if self._rate_limited_cache(entry, host, ttl):
+                            return entry["payload"]
+                        raise OSError(f"{host} 请求退避中，约 {int(remaining)+1} 秒后重试")
                     self._host_last_start[host] = self.clock()
                 request_headers = {"User-Agent":"QuantNewsMonitor/0.1 (+local research tool)",**(headers or {})}
                 if entry["etag"]: request_headers["If-None-Match"] = entry["etag"]
@@ -105,12 +113,21 @@ class NewsHttpClient:
                             with self._lock: self._hosts[host] = max(self._hosts.get(host,0),self.clock()+delay)
                         elif exc.code in {401,403}: delay = 900
                     entry["next"] = self.clock()+delay
-                    if entry["payload"] is not None:
+                    if self._rate_limited_cache(entry, host, ttl):
                         entry["stale_served"] = entry.get("stale_served", 0) + 1
                         return entry["payload"]
-                    raise OSError(f"{host} 暂不可用（{type(exc).__name__}），{int(delay)} 秒后重试") from exc
+                    reason = f"HTTP {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+                    raise OSError(f"{host} 暂不可用（{reason}），{int(delay)} 秒后重试") from exc
         finally:
             with self._lock: entry["busy"] -= 1
+
+    def _rate_limited_cache(self, entry, host, ttl):
+        # Reuse a recently validated feed only for provider throttling. A
+        # disconnect, invalid payload or forbidden source must remain visible.
+        now = self.clock()
+        with self._lock:
+            return (entry["payload"] is not None and now < self._hosts.get(host, 0)
+                    and now - entry["checked"] <= ttl + 900)
 
 
 news_http = NewsHttpClient()

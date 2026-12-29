@@ -401,6 +401,34 @@ class PortfolioTradeTests(unittest.TestCase):
         self.assertAlmostEqual(sold["average_cost"], 172.0)
         self.assertEqual(self.account()["cash_balances"], {"USD": 2140.0, "CNY": 100.0})
 
+    def test_toggle_realized_excludes_rolled_cost_sell_from_realized_summary_while_keeping_record(self):
+        self.manual(symbol="MP", quantity=67, average_cost=61.75, execution_price=42.6, fee=1.2, extra_buy_fee=0, trade_date="2026-12-23")
+        self.manual(symbol="AAPL", quantity=2, average_cost=100, execution_price=120, fee=1, extra_buy_fee=0, trade_date="2026-12-24")
+        mp_trade = next(r for r in self.account()["trades"] if r["symbol"] == "MP")
+        before = build_portfolio_analysis([], {"fx_rates": {"USD": 7}}, [], [], account=self.account())
+        self.assertEqual(before["trades"]["summary"]["sell_count"], 2)
+        self.assertEqual(before["trades"]["summary"]["excluded_sell_count"], 0)
+        self.assertAlmostEqual(before["trades"]["summary"]["realized_net_base"], (-1284.25 + 39) * 7, places=2)
+
+        updated = self.store.add_historical_trade({
+            "action": "toggle_realized", "id": mp_trade["id"], "exclude_from_realized": True,
+        })
+        self.assertTrue(updated["exclude_from_realized"])
+        after = build_portfolio_analysis([], {"fx_rates": {"USD": 7}}, [], [], account=self.account())
+        self.assertEqual(after["trades"]["summary"]["sell_count"], 1)
+        self.assertEqual(after["trades"]["summary"]["excluded_sell_count"], 1)
+        self.assertEqual(after["trades"]["summary"]["realized_net_base"], 39 * 7)
+        self.assertEqual(len(after["trades"]["records"]), 2)
+        self.assertTrue(next(r for r in after["trades"]["records"] if r["id"] == mp_trade["id"])["exclude_from_realized"])
+
+        restored = self.store.add_historical_trade({
+            "action": "toggle_realized", "id": mp_trade["id"], "exclude_from_realized": False,
+        })
+        self.assertNotIn("exclude_from_realized", restored)
+        final = build_portfolio_analysis([], {"fx_rates": {"USD": 7}}, [], [], account=self.account())
+        self.assertEqual(final["trades"]["summary"]["sell_count"], 2)
+        self.assertEqual(final["trades"]["summary"]["excluded_sell_count"], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

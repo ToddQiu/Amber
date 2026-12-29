@@ -7,16 +7,16 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import math
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
-from .models import iso_utc, utc_now
+from .models import canonical_news_url, iso_utc, news_event_key, utc_now
 from .market_sessions import CalendarUnavailable, SessionCalendar
 from .movement_reason import legacy_movement_reason
 from .security_master import normalize
 
 
-VERSION = 1
+VERSION = 2
 ZONES = {'CN': 'Asia/Shanghai', 'HK': 'Asia/Hong_Kong', 'US': 'America/New_York', 'KR': 'Asia/Seoul'}
 BENCHMARKS = {'CN': ('000300.SS', '沪深300'), 'HK': ('^HSI', '恒生指数'),
               'US': ('^GSPC', '标普500'), 'KR': ('^KS11', '韩国综合指数')}
@@ -153,6 +153,140 @@ def calculations(movement, *, ordinary_equity=False):
     return rows
 
 
+def _target(row):
+    if not row.get('symbol'):
+        return None
+    try:
+        return normalize(row.get('market'), row['symbol'])
+    except ValueError:
+        return None
+
+
+def _public_url(row):
+    url = str(row.get('url') or '')
+    try:
+        parts = urlsplit(url)
+        if parts.scheme in {'http', 'https'} and parts.hostname and not parts.username and not parts.password:
+            return url
+    except ValueError:
+        pass
+    return ''
+
+
+def matching_feed(movement, rows, cutoff):
+    """Only material available by the cutoff, with the earliest copy of a story first."""
+    detected = stamp(movement.get('detected_at'))
+    target = _target(movement)
+    if not target or not detected or detected > cutoff:
+        return []
+    eligible = []
+    for row in rows:
+        published = stamp(row.get('published_at'))
+        if (not row.get('title') or not published or not detected - timedelta(hours=72) <= published <= cutoff
+                or _target(row) != target):
+            continue
+        if any(row.get(k) and (not (observed := stamp(row[k])) or observed > cutoff)
+               for k in ('discovered_at', 'analyzed_at')):
+            continue
+        eligible.append((published, row))
+    seen, result = set(), []
+    for published, row in sorted(eligible, key=lambda pair: pair[0]):
+        title_key = news_event_key(*target, row['title'], '', published.isoformat())
+        keys = {k for k in (title_key, row.get('event_key'), row.get('fingerprint'),
+                            canonical_news_url(_public_url(row))) if k}
+        if seen.isdisjoint(keys):
+            result.append(row)
+        seen.update(keys)
+    return result
+
+
+def _feed_evidence(row, detected, change):
+    published = stamp(row['published_at'])
+    metadata = row.get('analysis_metadata') or {}
+    status = row.get('evidence_status') or metadata.get('evidence_status')
+    score = number(row.get('score'))
+    detail = row.get('impact_reason') or row.get('analysis_summary')
+    # Archived briefings kept the validated signal instead of raw metadata.
+    # matching_feed has already rejected timestamps beyond the report cutoff.
+    if (not status and stamp(row.get('analyzed_at')) and score and row.get('analysis')
+            and row.get('signal') == ('bullish' if score > 0 else 'bearish')):
+        status, detail = 'supported', row['analysis']
+    kind, reason = 'neutral', '报道缺少可归属于该标的的明确方向证据。'
+    if published > detected:
+        kind, reason = 'followup', '报道晚于异动采样，只作后续跟进。'
+    elif published == detected:
+        reason = '发布时间与采样相同，无法判断先后。'
+    elif not change:
+        reason = '缺少有效的异动方向，暂不能比对。'
+    elif row.get('scanner_relation') in {'aligned', 'opposed'} and detail and _public_url(row):
+        kind = 'supporting' if row['scanner_relation'] == 'aligned' else 'contrary'
+        reason = str(detail)[:220]
+    elif (status == 'supported' and row.get('direction_eligible') is not False
+          and metadata.get('direction_eligible') is not False and score and abs(score) > .04 and detail):
+        kind = 'supporting' if change * score > 0 else 'contrary'
+        reason = ('与涨跌同向。' if kind == 'supporting' else '与涨跌反向。') + str(detail)[:220]
+    elif status == 'mixed':
+        reason = '同一报道含相反线索，无法确定净方向。'
+    elif status == 'price_only':
+        reason = '报道仅复述行情，不作成因证据。'
+    return dict(kind=kind, fingerprint=row.get('fingerprint') or '', title=row['title'],
+                url=_public_url(row), source=row.get('source') or '', published_at=row['published_at'], reason=reason)
+
+
+def reverse_verifications(movements, news, *, cutoff):
+    """Compare price moves with the same frozen news used by the feed and briefings. No I/O."""
+    cutoff = stamp(cutoff)
+    if not cutoff:
+        raise ValueError('反推验证需要带时区的截止时间')
+    latest, grouped = {}, {}
+    for move in movements:
+        target, detected = _target(move), stamp(move.get('detected_at'))
+        if not target or target[0] not in ZONES or not detected or detected > cutoff:
+            continue
+        if target not in latest or detected > latest[target][0]:
+            latest[target] = (detected, move)
+    if not latest:
+        return []
+    for row in news:
+        target = _target(row)
+        if target in latest:
+            grouped.setdefault(target, []).append(row)
+    results = []
+    for target, (detected, move) in latest.items():
+        market, symbol = target
+        values = {item['key']: item['value'] for item in calculations(move)}
+        change = number(move.get('change_pct'))
+        rows = list(grouped.get(target, ()))
+        # A scanner may have found a direct article before the main news feed.
+        details = move.get('reason_details') or {}
+        if move.get('evidence_title') and move.get('evidence_source') and move.get('evidence_published_at'):
+            relation = details.get('relation') if details.get('status') == 'linked' else None
+            rows.append(dict(market=market, symbol=symbol, title=move['evidence_title'],
+                             source=move['evidence_source'], url=move.get('evidence_url'),
+                             published_at=move['evidence_published_at'], analysis_summary=details.get('summary'),
+                             scanner_relation=relation))
+        articles = matching_feed(move, rows, cutoff)
+        evidence = [_feed_evidence(row, detected, change if values else None) for row in reversed(articles)]
+        support, contrary, follow = (sum(item['kind'] == kind for item in evidence)
+                                     for kind in ('supporting', 'contrary', 'followup'))
+        missing = []
+        if not values:
+            missing.append('无有效价格或涨跌幅，无法反推基准。')
+        if not support and not contrary:
+            missing.append('缺少采样前可判断方向的同标的新闻。')
+        status = 'mixed' if support and contrary else 'supporting' if support else 'contrary' if contrary else 'insufficient'
+        summary = {'mixed': '正反证据并存，单一消息不能解释全部变动。', 'contrary': '事前证据与行情相反，消息驱动解释受到质疑。',
+                   'supporting': '报道与行情方向一致，尚不能确认因果。', 'insufficient': '现有信息不足以解释本次行情。'}[status]
+        conclusion = f'采样前同向 {support} 条、反向 {contrary} 条，采样后 {follow} 条。{summary}'
+        results.append(dict(market=market, symbol=symbol, name=move.get('name') or symbol,
+                            detected_at=move['detected_at'], price=number(move.get('price')) if values else None,
+                            change_pct=change, reference_price=values.get('reference_price'),
+                            recovery_pct=values.get('reverse_move_pct'), conclusion=conclusion, status=status,
+                            evidence=evidence, support_count=support, contrary_count=contrary,
+                            followup_count=follow, missing=missing))
+    return results
+
+
 def _quote_valid(row, market, symbol, now):
     if not isinstance(row, dict):
         return False
@@ -200,12 +334,17 @@ def _news_checks(movement, news, context, now):
     detected = stamp(movement.get('detected_at'))
     valid = [row for row in news if stamp(row.get('published_at')) and row.get('id')
              and detected - timedelta(hours=72) <= stamp(row['published_at']) <= now]
-    before = [row for row in valid if stamp(row['published_at']) <= detected]
+    before = [row for row in valid if stamp(row['published_at']) < detected]
     after = [row for row in valid if stamp(row['published_at']) > detected]
     business = [row for row in before if _business_headline(row.get('title', ''))]
     linked = []
     checks = []
     for row in before:
+        if row.get('kind'):
+            if row['kind'] in {'supporting', 'contrary'}:
+                linked.append((row, {'summary': row['reason'],
+                                     'relation': 'opposed' if row['kind'] == 'contrary' else 'aligned'}))
+            continue
         reason = legacy_movement_reason(movement['market'], movement['symbol'], movement.get('name') or '',
             row.get('title') or '', row.get('url') or '', row.get('source') or '',
             row['published_at'], movement['detected_at'], movement['change_pct'], row.get('excerpt') or '')
@@ -218,6 +357,9 @@ def _news_checks(movement, news, context, now):
             '已完成量价反推，后台正在检索同一标的新闻并比对发布时间。'))
         return checks, linked
     text = f'已检查 {len(valid)} 条同一标的公开标题／摘要，其中 {len(before)} 条发布早于采样、{len(after)} 条晚于采样。'
+    simultaneous = len(valid) - len(before) - len(after)
+    if simultaneous:
+        text += f'另有 {simultaneous} 条与采样同时，无法判断先后。'
     if attempted:
         text += f'检索来源：{attempted}。'
     if not linked and business:

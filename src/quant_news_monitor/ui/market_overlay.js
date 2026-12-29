@@ -218,6 +218,58 @@
   const period=()=>mode==='ma'?Number(get('#ov-ma').value):1;
   const unit=()=>weekly?'周':'日';
   let focus=null, page=0, edited=false;
+  let sourceId=null, selectionKey='', pendingBook=null;
+  const inputHint='可粘贴多个代码，用空格、逗号或换行分隔';
+  function localBook(d) {
+    const scope=document.documentElement?.dataset;
+    if (scope?.hostedUser || scope?.sharedBook) return;
+    return (d.portfolios?.length?d.portfolios:[d.portfolio]).find(b=>
+      b?.id && !b.role && !b.owner_workspace && isToddPortfolio(b));
+  }
+  async function sync(reopen=false) {
+    if (!get('form') || edited || get('#ov-dialog').open || get('form').querySelector('fieldset').disabled) return;
+    const d=state.dashboard, status=get('.ov-status');
+    if (!d || d._startup_cache) {
+      if (!selectionKey) status.textContent='正在同步持仓，也可手动输入标的。';
+      return;
+    }
+    const book=localBook(d);
+    let list;
+    if (book) {
+      let portfolio=d.portfolio;
+      if (portfolio?.id!==book.id) {
+        if (pendingBook || (!reopen && sourceId===book.id)) return;
+        if (!selectionKey) status.textContent='正在读取持仓…';
+        pendingBook=book.id;
+        try {
+          portfolio=(await api(bookPath(book))).portfolio;
+          if (portfolio?.id!==book.id) throw Error('组合已变更');
+        } catch(e) {
+          if (!edited) status.textContent='持仓读取失败 · '+e.message;
+          return;
+        } finally {pendingBook=null;}
+        if (edited || get('#ov-dialog').open || localBook(state.dashboard||{})?.id!==book.id ||
+            state.dashboard.portfolio?.id===book.id) return;
+      }
+      list=choices((portfolio.positions||[]).filter(x=>!x.pending && Number(x.quantity)>0));
+    } else list=[instrument('SPY'),instrument('QQQ')];
+    const key=JSON.stringify([book?.id,list.map(x=>x.symbol)]);
+    if (key===selectionKey) return;
+    selectionKey=key;
+    sourceId=book?.id;
+    get('header span').textContent=book?book.name+' 实仓 · '+list.length+' 个可对比标的':inputHint;
+    get('.ov-slots').replaceChildren();
+    for (const item of list) slot(item.symbol,item.market);
+    for (let i=list.length;i<2;i++) slot();
+    slots();
+    get('.ov-result').hidden=true;
+    fold(false);
+    if (list.length<2) {
+      status.textContent='可对比的实仓不足 2 个，请从股票池勾选或手动输入。';
+      return;
+    }
+    run();
+  }
   const dot=i=>`<i data-color="${i}"></i>`;
   function fold(closed) {
     const toggle=get('#ov-edit'), count=get('.ov-slots').childElementCount;
@@ -249,6 +301,7 @@
   }
   function edit() {
     edited=true;
+    get('header span').textContent=inputHint;
     get('.ov-result').hidden=true;
     fold(false);
     slots();
@@ -272,7 +325,7 @@
     const books=[...(d.portfolios||[]),...(d.shared_portfolios||[])];
     if (!books.length && d.portfolio) books.push(d.portfolio);
     const selected=new Map(), cache=new Map();
-    if (edited) for (const box of root.querySelectorAll('.ov-slot')) {
+    if (edited || sourceId) for (const box of root.querySelectorAll('.ov-slot')) {
       try {
         const item=instrument(box.querySelector('input').value,box.querySelector('select').value);
         selected.set(item.symbol,item);
@@ -280,7 +333,8 @@
     }
     source.replaceChildren(...books.map((b,i)=>new Option((b.role?(b.owner_name||'共享')+' · ':'持仓 · ')+b.name,String(i))),
       new Option('股票池','pool'),new Option('白名单','white'),new Option('已选标的','picked'));
-    const initial=books.findIndex(b=>b.summary?.position_count>0 || (!b.role && b.id===d.portfolio?.id &&
+    const preferred=localBook(d);
+    const initial=preferred?books.indexOf(preferred):books.findIndex(b=>b.summary?.position_count>0 || (!b.role && b.id===d.portfolio?.id &&
       (d.portfolio.positions?.length || d.portfolio.pending_positions?.length)));
     source.value=initial>=0?String(initial):'pool';
     search.value='';
@@ -352,7 +406,7 @@
     };
     get('#ov-clear').onclick=()=>{selected.clear();paint();};
     get('#ov-cancel').onclick=()=>dialog.close();
-    dialog.onclose=()=>{request++;list.replaceChildren();source.replaceChildren();};
+    dialog.onclose=()=>{request++;list.replaceChildren();source.replaceChildren();sync();};
     submit.onclick=()=>{
       dialog.close();
       get('.ov-slots').replaceChildren();
@@ -366,6 +420,7 @@
   async function run() {
     const form=get('form'), fields=form.querySelector('fieldset'), status=get('.ov-status'), result=get('.ov-result');
     if (fields.disabled) return;
+    const dashboard=state.dashboard;
     let retain=false;
     try {
       const list=Array.from(form.querySelectorAll('.ov-slot'),box=>instrument(box.querySelector('input').value,box.querySelector('select').value));
@@ -376,21 +431,32 @@
       const message=retain?'正在后台更新行情，当前显示上次结果…':'正在读取行情…';
       status.textContent=message;
       fields.disabled=true;
-      const next=await loadCharts(list,async item=>{
+      const missing=[];
+      const loaded=await loadCharts(list,async item=>{
         try {
           const chart=await api('/api/portfolio/chart?'+new URLSearchParams({...item,mode:'daily',period:'1y'}));
           if (!chart.candles?.length) throw Error('没有可用日线');
           return {...item,candles:chart.candles,source:chart.source,currency:chart.currency,retained:chart.retained_from_cache};
-        } catch(e) {throw Error(item.symbol+' · '+e.message);}
+        } catch(e) {
+          if (edited || !sourceId || retain) throw Error(item.symbol+' · '+e.message);
+          missing.push(item.symbol);
+          return null;
+        }
       },done=>{status.textContent=`${message} ${done} / ${list.length}`;});
+      const next=loaded.filter(Boolean);
+      const note=missing.length?'未取得日线 · '+missing.join('、'):'';
+      if (next.length<2) throw Error('可用行情不足 2 个，请更新对比或更换标的。'+note);
       if (!retain) {focus=null;page=0;fold(true);}
       draw(next,retain);
       loadedAt=Date.now();
-      status.textContent='';
+      status.textContent=note;
     } catch(e) {
       if (!retain) {result.hidden=true;fold(false);}
       status.textContent=retain?'更新失败，保留上次结果 · '+e.message:e.message;
-    } finally {fields.disabled=false;}
+    } finally {
+      fields.disabled=false;
+      if (!edited && dashboard!==state.dashboard && state.currentView==='overlay') sync();
+    }
   }
   function table() {
     const tolerance=Number(get('#ov-tolerance').value);
@@ -586,11 +652,12 @@
   function open(){
     if (get('form')) {
       suggest();
+      sync(true);
       if (!get('.ov-result').hidden && Date.now()-loadedAt>300000) run();
       return;
     }
     root.innerHTML=`
-      <header><h2>走势对比</h2><span>可粘贴多个代码，用空格、逗号或换行分隔</span></header>
+      <header><h2>走势对比</h2><span>${inputHint}</span></header>
       <dialog id="ov-dialog" aria-labelledby="ov-pick-title">
         <h3 id="ov-pick-title">选择对比标的</h3>
         <div class="ov-picker-row"><select id="ov-source" aria-label="标的来源"></select>
@@ -646,7 +713,7 @@
           </details>
         </div>
       </div>`;
-    slot('SPY');slot('QQQ');slots();suggest();
+    slot();slot();slots();suggest();
     get('#ov-pick').onclick=pick;
     get('form').onsubmit=e=>{e.preventDefault();run();};
     get('form').oninput=edit;
@@ -698,7 +765,7 @@
       draw();
     };
     new ResizeObserver(plot).observe(get('svg'));
-    run();
+    sync(true);
   }
-  window.MarketOverlay={open};
+  window.MarketOverlay={open,sync};
 })();

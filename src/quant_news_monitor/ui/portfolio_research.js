@@ -4,7 +4,7 @@
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const n=(v,d=2)=>C.finite(v)?v.toLocaleString('zh-CN',{minimumFractionDigits:d,maximumFractionDigits:d}):'--';
   const pct=v=>C.finite(v)?n(v)+'%':'--';
-  const when=v=>v&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString('zh-CN',{hour12:false}):'未取得';
+  const when=v=>v&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'未取得';
   const currencies=['CNY','USD','HKD','KRW'];
   const options=(values,chosen)=>values.map(v=>`<option ${v===chosen?'selected':''}>${esc(v)}</option>`).join('');
   const field=(label,name,value,type='number')=>`<label>${label}<input name="${name}" value="${esc(value??'')}" type="${type}" ${type==='number'?'min="0" step="any"':''}></label>`;

@@ -38,7 +38,7 @@ function renderAssets(data) {
   const updating = Boolean(runtime.refresh_in_progress);
   const caption = document.getElementById("asset-update-caption");
   caption.textContent = runtime.last_updated_at
-    ? `黄金/BTC ${intervalLabel(runtime.price_interval_seconds)} · 原油/美债 ${intervalLabel(runtime.oil_price_interval_seconds, 60)} · RSS ${intervalLabel(runtime.news_interval_seconds, 15)} · 搜索 ${intervalLabel(runtime.search_interval_seconds,60)} · 更新于 ${formatDate(runtime.last_updated_at, true)}`
+    ? `黄金/BTC ${intervalLabel(runtime.price_interval_seconds)} · 原油 ${intervalLabel(runtime.oil_tick_interval_seconds || runtime.oil_price_interval_seconds, 60)} · 美债 1 分钟 · RSS ${intervalLabel(runtime.news_interval_seconds, 15)} · 搜索 ${intervalLabel(runtime.search_interval_seconds,60)} · 更新于 ${formatDate(runtime.last_updated_at, true)}`
     : updating ? "正在连接行情" : "等待首次行情";
   const liveDot = document.getElementById("asset-live-dot");
   liveDot.className = runtime.restored_from_cache || runtime.disconnected ? "warning" : updating ? "running" : errors.length ? "warning" : "";
@@ -131,7 +131,7 @@ function renderAssetPriceCards(items, runtime = {}, current = {}, oilReference =
     if (chartContext) nameRow.append(minuteChartButton({market:"ASSET", symbol:item.key, name:chartContext[0], currency:item.key === "US5Y" ? "%" : "USD", chartBrief:chartContext[1]}));
     const {quote:live, status:quoteState, reference} = displayAssetQuote(item.key, item, current, oilReference, treasuryReference);
     identity.append(nameRow, el("small", "", item.key === "OIL" ?
-      (reference ? `${reference.name} · ${reference.source}` : "NYMEX WTI 近月期货 · USD/桶") :
+      (reference ? `${reference.name} · ${reference.source}` : live?.symbol?.endsWith(":USOIL") ? `CFD · ${live.source}` : "NYMEX WTI 近月期货 · USD/桶") :
       item.key === "US5Y" && live?.source ? "5年期收益率 · " + live.source :
       [item.subtitle, item.symbol].filter(Boolean).join(" · ")));
     const source = el("a", "asset-quote-time", live ? formatDate(live.price_time, true) : "—");

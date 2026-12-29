@@ -19,7 +19,7 @@ class ReadSnapshot:
     may mutate a published value. Replacing the reference keeps in-flight readers
     consistent without copying the entire news archive for every request.
     """
-    def __init__(self, loader, *, ttl=5, clock=time.monotonic, wait_timeout=5):
+    def __init__(self, loader, *, ttl=5, clock=time.monotonic, wait_timeout=12):
         self.loader, self.ttl, self.clock = loader, ttl, clock
         self.wait_timeout = wait_timeout
         self._lock = threading.Lock()

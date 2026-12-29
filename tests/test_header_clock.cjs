@@ -28,7 +28,8 @@ test('clock explicitly uses UTC+8 across midnight and year changes', () => {
       const nodes = Object.fromEntries([...html.matchAll(/id="(header-clock|clock-[^"]+)"/g)]
         .map(([, id]) => [id, {setAttribute(name, value) { this[name] = value; }}]));
       const context = vm.createContext({Intl, Date: class extends Date {constructor(){super(iso);}},
-        document: {getElementById: id => nodes[id]}});
+        window: {matchMedia: () => ({matches: false})},
+        document: {visibilityState: 'visible', getElementById: id => nodes[id]}});
       vm.runInContext(`${clockFunction}\nupdateClock();`, context);
       assert.equal(nodes['clock-hm'].textContent + nodes['clock-seconds'].textContent, expected);
       assert.equal(nodes['header-clock']['aria-label'], `北京时间 ${expected} UTC+8`);
@@ -42,4 +43,20 @@ test('clock explicitly uses UTC+8 across midnight and year changes', () => {
     if (originalZone === undefined) delete process.env.TZ;
     else process.env.TZ = originalZone;
   }
+});
+
+test('clock skips hidden and compact layouts and resumes when visible', () => {
+  let compact = false;
+  const document = {visibilityState: 'hidden', getElementById: () => { throw Error('invisible clock updated'); }};
+  const context = vm.createContext({document, window: {matchMedia: () => ({matches: compact})}});
+  vm.runInContext(clockFunction, context);
+  context.updateClock();
+  document.visibilityState = 'visible';
+  compact = true;
+  context.updateClock();
+  compact = false;
+  const clock = {setAttribute() {}};
+  document.getElementById = () => clock;
+  context.updateClock();
+  assert.ok(clock.dateTime);
 });

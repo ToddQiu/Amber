@@ -406,3 +406,31 @@ test('editing an old holding without recorded buy rationale does not manufacture
   await form.onsubmit({preventDefault(){},currentTarget:form,submitter:{disabled:false}});
   assert.equal(writes.length,1);assert.equal(writes[0].body.plan.buy_reason,undefined);assert.equal(writes[0].body.plan.usage,'长期核心');
 });
+
+test('trade ledger renders rolled-cost sells as excluded from realized P&L and toggles via API',async()=>{
+  const {run,context,node}=setup(),writes=[];
+  context.write=async(path,options)=>{writes.push({path,...options});return {};};
+  run("portfolioContext.id='book-a';api=write;refreshDashboard=async()=>{};showToast=()=>{};");
+  context.book={
+    id:'book-a', base_currency:'CNY',
+    trades:{
+      summary:{realized_net_base:4586.87,fees_base:8.4,sell_count:13,excluded_sell_count:1,incomplete_count:0,fx_complete:true,realized_return_pct:4.2},
+      records:[
+        {id:'mp-sell',action:'sell',trade_type:'清仓',trade_date:'2026-12-23',recorded_at:'2026-12-23T10:40:00Z',market:'US',symbol:'MP',name:'MP Materials',currency:'USD',quantity:67,execution_price:42.6,average_cost:61.75,gross_amount:2854.2,cost_amount:4137.25,fee:1.2,extra_buy_fee:0,net_pnl:-1284.25,net_pnl_base:-8570,fee_complete:true,closed:true,exclude_from_realized:true},
+      ],
+    },
+  };
+  run('window.PortfolioTrades.update(book);window.PortfolioTrades.open();');
+  const dialog=node('portfolio-trades-dialog');
+  assert.match(dialog.textContent,/已并入持仓成本/);
+  assert.match(dialog.textContent,/恢复计入已实现/);
+  assert.match(dialog.textContent,/另1笔并入成本/);
+  assert.match(node('portfolio-realized-status').textContent,/另 1 笔并入成本/);
+  const btn=dialog.querySelector('[data-toggle-realized="mp-sell"]');
+  assert.ok(btn);
+  await dialog.events.click({target:btn});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].path,'/api/portfolio/trades');
+  assert.deepEqual({...writes[0].body},{action:'toggle_realized',id:'mp-sell',portfolio_id:'book-a',exclude_from_realized:false});
+});

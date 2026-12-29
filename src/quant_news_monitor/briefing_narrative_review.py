@@ -311,9 +311,13 @@ def build_narrative_review(report, previous_reports, *, calendar, chart_fetcher=
     previous_cutoff = prior[-1][0] if prior else None
     closest = max((day for _, row in prior if (day := _day(row.get("session_date"))) and day < report_day), default=None)
     frozen, reviewed = {}, {}
+    current_focus = {_quote_key(row) for row in report.get("focus") or []}
     for _, previous in prior:
         review = previous.get("narrative_review") or {}
         tracking = review["tracking"] if "tracking" in review else freeze_narrative_tracking(previous, calendar)
+        if "focus" in report and previous.get("focus"):
+            removed = {_quote_key(row) for row in previous["focus"]} - current_focus
+            tracking = [item for item in tracking if item.get("target") not in removed]
         if tracking:
             frozen.setdefault((previous["session_date"], previous["kind"]), tracking)
         for item in review.get("items") or []:

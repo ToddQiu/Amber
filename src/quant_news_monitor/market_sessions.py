@@ -65,6 +65,17 @@ class SessionCalendar:
 
     _cache = {}
     _lock = threading.RLock()
+    _key_locks = {}
+    _warming = set()
+
+    @classmethod
+    def _key_lock(cls, key: tuple[str, int]) -> threading.Lock:
+        with cls._lock:
+            lock = cls._key_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                cls._key_locks[key] = lock
+            return lock
 
     def _calendar(self, market, year):
         if market not in MARKETS:
@@ -73,20 +84,41 @@ class SessionCalendar:
         cached = self._cache.get(key)
         if cached is not None:
             return cached
-        with self._lock:
-            if key not in self._cache:
-                try:
-                    import exchange_calendars
-                    value, source = _exchange_schedule(exchange_calendars, market, year)
-                    self._cache[key] = (value, f"exchange-calendars {exchange_calendars.__version__} / {source}")
-                except ImportError as error:
-                    raise CalendarUnavailable("未安装交易日历依赖，自动早晚报暂不运行") from error
-                except (ValueError, OverflowError) as error:
-                    raise CalendarUnavailable(f"{MARKETS[market]['name']} {year} 年交易日历尚无有效覆盖，请更新日历依赖") from error
-            return self._cache[key]
+        with self._key_lock(key):
+            cached = self._cache.get(key)
+            if cached is not None:
+                return cached
+            try:
+                import exchange_calendars
+                value, source = _exchange_schedule(exchange_calendars, market, year)
+                result = (value, f"exchange-calendars {exchange_calendars.__version__} / {source}")
+                self._cache[key] = result
+                return result
+            except ImportError as error:
+                raise CalendarUnavailable("未安装交易日历依赖，自动早晚报暂不运行") from error
+            except (ValueError, OverflowError) as error:
+                raise CalendarUnavailable(f"{MARKETS[market]['name']} {year} 年交易日历尚无有效覆盖，请更新日历依赖") from error
 
-    def session(self, market: str, day: date) -> Session | None:
-        cal, source = self._calendar(market, day.year)
+    def _warm_async(self, market: str, year: int) -> None:
+        key = (market, year)
+        with self._lock:
+            if key in self._cache or key in self._warming:
+                return
+            self._warming.add(key)
+
+        def _worker() -> None:
+            try:
+                self._calendar(market, year)
+            except CalendarUnavailable:
+                pass
+            finally:
+                with self._lock:
+                    self._warming.discard(key)
+
+        threading.Thread(target=_worker, name=f"calendar-warm-{market}-{year}", daemon=True).start()
+
+    @staticmethod
+    def _session_from_calendar(cal, source: str, market: str, day: date) -> Session | None:
         # first/last session can exclude holidays at the requested year's edges.
         if day < cal.first_session.date() or day > cal.last_session.date():
             return None
@@ -94,6 +126,21 @@ class SessionCalendar:
             return None
         return Session(market, day, cal.session_open(day.isoformat()).to_pydatetime(),
                        cal.session_close(day.isoformat()).to_pydatetime(), source)
+
+    def session(self, market: str, day: date) -> Session | None:
+        cal, source = self._calendar(market, day.year)
+        return self._session_from_calendar(cal, source, market, day)
+
+    def try_session(self, market: str, day: date) -> Session | None:
+        """Return session immediately when cached; otherwise kick off background warmup and raise."""
+        if market not in MARKETS:
+            raise ValueError("市场必须是 CN、HK、US 或 KR")
+        cached = self._cache.get((market, day.year))
+        if cached is None:
+            self._warm_async(market, day.year)
+            raise CalendarUnavailable(f"{MARKETS[market]['name']} {day.year} 年交易日历正在后台预热")
+        cal, source = cached
+        return self._session_from_calendar(cal, source, market, day)
 
     def previous(self, market: str, day: date) -> Session:
         for offset in range(1, 46):
@@ -118,16 +165,18 @@ class SessionCalendar:
 
 
 def warm_market_calendars(now: datetime | None = None) -> None:
-    """Prepare the four public sentiment benchmarks for their local years."""
+    """Prepare the four public sentiment benchmarks for their local years and next year."""
     now = now or datetime.now(timezone.utc)
     calendar = SessionCalendar()
     for market in ("US", "CN", "HK", "KR"):
         year = now.astimezone(ZoneInfo(MARKETS[market]["timezone"])).year
-        try:
-            calendar._calendar(market, year)
-        except CalendarUnavailable:
-            # Leave misses uncached. Callers must still see unavailable years.
-            continue
+        # Also warm year + 1 so year-end next()/previous() calls do not block request threads.
+        for target_year in (year, year + 1):
+            try:
+                calendar._calendar(market, target_year)
+            except CalendarUnavailable:
+                # Leave misses uncached. Callers must still see unavailable years.
+                continue
 
 
 def start_calendar_warmup() -> None:

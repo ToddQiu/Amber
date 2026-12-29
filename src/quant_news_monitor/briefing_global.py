@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from xml.etree.ElementTree import ParseError
 from zoneinfo import ZoneInfo
 
-from .briefing import INDEXES, MAX_NEWS, MAX_QUOTES, _iso, _time, data_gaps, focus_signals, relevant_targets, select_news
+from .briefing import INDEXES, MAX_NEWS, MAX_QUOTES, _iso, _time, data_gaps, focus_signals, relevant_targets, select_news, verified_events
 from .briefing_editorial import build_sections, index_commentary
 from .briefing_front import lead_news, morning_news_picks, portfolio_moves, selected_books
 from .briefing_market_detail import build_market_detail
@@ -200,8 +200,7 @@ def build_global(monitor, kind, day, cutoff, snapshot=None, sentiment=None):
             section["phase"] = us_update[0]["active_phase"]
         section.update(news_count=sum(row["market"] == market for row in news),
                        quote_available=sum(row["market"] == market and row["status"] == "ready" for row in quotes))
-    events = [row for row in context.get("events") or [] if row.get("market") in ORDER
-              and _time(row.get("detected_at")) and start < _time(row["detected_at"]) <= cutoff][:100]
+    events, checks = verified_events(context, ORDER, start, cutoff)
     available = sum(row["status"] == "ready" for row in quotes)
     planned = datetime.fromisoformat(day + "T" + monitor.settings()[f"{kind}_time"]).replace(tzinfo=ZONE)
     late = cutoff >= planned + timedelta(minutes=30)
@@ -214,7 +213,8 @@ def build_global(monitor, kind, day, cutoff, snapshot=None, sentiment=None):
               "kind": kind, "session_date": day, "generated_at": _iso(monitor.now()), "scheduled_at": _iso(planned),
               "window": {"start": _iso(start), "end": _iso(cutoff), "timezone": "Asia/Shanghai"},
               "is_preopen": False, "late": late, "summary": "四地市场综合研判", "quotes": quotes, "news": news, "us_update": us_update,
-              "focus": focus_signals(targets, news), "events": events, "earnings": context.get("earnings") or [],
+              "focus": focus_signals(targets, news), "events": events, "reverse_verifications": checks,
+              "earnings": context.get("earnings") or [],
               "review": {"status": "unavailable", "items": [], "note": "跨时区按各市场交易日复盘，不将不同收盘日合成单一方向命中率。"},
               "sources": collection + [{"name": "证券/指数收盘", "status": "ready" if available == len(quotes) else "partial",
                                        "as_of": _iso(cutoff), "note": f"有效 {available}/{len(quotes)} 项" + (f"，另有 {quote_omitted} 项超出本期上限" if quote_omitted else "")}],

@@ -119,6 +119,35 @@ def relevant_targets(raw):
     return list(result.values())
 
 
+def verified_events(context, markets, start, cutoff):
+    """Freeze the event centre's checks before shortening rows for the report."""
+    from .movement_assessment import reverse_verifications
+
+    events = []
+    for row in context.get("events") or []:
+        detected = _time(row.get("detected_at"))
+        if row.get("market") not in markets or not detected or not start < detected <= cutoff:
+            continue
+        # The narrative also quotes the scanner's own explanation and link.
+        # Keep the observation but omit unverified or out-of-window attribution.
+        if row.get("evidence_url") or row.get("evidence_title"):
+            published = _time(row.get("evidence_published_at"))
+            if not published or not start < published <= cutoff:
+                row = {k: v for k, v in row.items() if not k.startswith(("evidence_", "reason_"))}
+        events.append(row)
+        if len(events) == 100:
+            break
+    if not events:
+        return [], []
+    # The display archive is capped and drops analysis metadata. Use the
+    # original news flow, including counterevidence outside its first page.
+    news = [row if row.get("analyzed_at") else dict(row, direction_eligible=False)
+            for row in context.get("news") or [] if row.get("market") in markets
+            and (published := _time(row.get("published_at"))) and start < published <= cutoff
+            and (discovered := _time(row.get("discovered_at"))) and discovered <= cutoff]
+    return events, reverse_verifications(events, news, cutoff=cutoff)
+
+
 def _preliminary_news(row):
     from .briefing_narrative import _TRANSMISSION
     title, symbol = row.get("title") or "", row.get("symbol") or ""
@@ -244,13 +273,16 @@ def focus_signals(targets, news):
     return result
 
 
-def review_morning(morning, quotes, session_date):
+def review_morning(morning, quotes, session_date, *, targets=None):
     result = {"status": "unavailable", "session_date": session_date,
               "note": f"没有{session_date}按时完成的盘前报告，不能事后补造观点", "items": [], "checked": 0, "matched": 0}
     if not morning or not morning.get("is_preopen") or morning.get("session_date") != session_date:
         return result
     by_symbol = {(row["market"], row["symbol"]): row for row in quotes}
+    current = {(row["market"], row["symbol"]) for row in targets} if targets is not None else None
     for row in morning.get("focus", []):
+        if current is not None and (row["market"], row["symbol"]) not in current:
+            continue
         if row["signal"] not in {"bullish", "bearish"}:
             continue
         quote = by_symbol.get((row["market"], row["symbol"])) or {}
@@ -431,6 +463,15 @@ class BriefingMonitor:
         if row is None:
             raise ValueError("报告不存在")
         report = json.loads(row["payload"]) if row["payload"] else None
+        if report and "reverse_verifications" not in report and report.get("events"):
+            # Older editions only have the archived excerpts. Never query
+            # today's feed, add fresh prices, or rewrite the archived payload.
+            window = report.get("window") or {}
+            start, cutoff = _time(window.get("start")), _time(window.get("end"))
+            if start and cutoff and start < cutoff:
+                markets = MARKETS if row["market"] == "GLOBAL" else (row["market"],)
+                _, report["reverse_verifications"] = verified_events(report, markets, start, cutoff)
+                report["reverse_verifications_derived"] = True
         if report is not None and row["status"] == "partial" and "data_gaps" not in report:
             report["data_gaps"] = data_gaps(report)
         for item in (report or {}).get("news", []):
@@ -604,11 +645,10 @@ class BriefingMonitor:
             quote_total = len(jobs)
             quotes = self._quotes(jobs[:MAX_QUOTES])
             focus = focus_signals(targets, news)
-            events = []
-            for row in context.get("events") or []:
-                when = _time(row.get("detected_at"))
-                if row.get("market") == market and when and start < when <= cutoff:
-                    events.append({key: row.get(key) for key in ("market", "symbol", "name", "detected_at", "change_pct", "reason_summary", "evidence_source", "evidence_url", "evidence_published_at")})
+            movements, checks = verified_events(context, (market,), start, cutoff)
+            events = [{key: row.get(key) for key in ("market", "symbol", "name", "detected_at", "price", "change_pct",
+                                                     "reason_summary", "evidence_source", "evidence_url", "evidence_published_at")}
+                      for row in movements]
             earnings = []
             if market == "US":
                 wanted = {row["symbol"] for row in targets}
@@ -655,8 +695,8 @@ class BriefingMonitor:
                       "session_open": _iso(session.open), "session_close": _iso(session.close),
                       "window": {"start": _iso(start), "end": _iso(cutoff), "timezone": MARKETS[market]["timezone"]},
                       "is_preopen": is_preopen, "late": late, "summary": summary, "quotes": quotes, "news": news,
-                      "events": events[:100], "earnings": earnings, "focus": focus,
-                      "review": review_morning(morning, quotes, review_date),
+                      "events": events, "reverse_verifications": checks, "earnings": earnings, "focus": focus,
+                      "review": review_morning(morning, quotes, review_date, targets=targets),
                       "sources": sources, "limitations": limitations,
                       "coverage": {"target_total": len(targets), "quote_total": quote_total, "quote_available": available, "news_total": total_news}}
             from .briefing_narrative import build_narrative

@@ -37,10 +37,20 @@ def _fetch_position_quote(symbol, timeout):
             return fetch_tencent_quote(market, symbol, min(timeout, 5))
         except (OSError, ValueError):
             pass
+    if market == "US":
+        from .us_sessions import session_at, us_scheduled_periods
+        now = utc_now()
+        if session_at(us_scheduled_periods(now), now.timestamp()) == "regular":
+            # Ask for a verified trade first rather than waiting on the
+            # chart, anonymous session and often delayed listing feed.
+            try:
+                return cnbc_us_price(symbol, min(timeout, 5))
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
     try:
         quote = _fetch_yahoo_quote(symbol, min(timeout, 5))
         quote.setdefault("status", "stale")
-        if market == "US" and quote["status"] not in {"closed", "live"} and quote.get("market_session") in {"pre","regular","post"}:
+        if market == "US" and quote["status"] not in {"closed", "live"} and quote.get("market_session") in {"pre","post"}:
             try:
                 quote.update(cnbc_us_price(symbol, min(timeout, 5)))
             except (OSError, ValueError, KeyError, TypeError):
@@ -60,6 +70,27 @@ def _fetch_position_quote(symbol, timeout):
             return cnbc_us_price(symbol, min(timeout, 5))
         except (OSError, ValueError, KeyError, TypeError):
             return fetch_tencent_quote(market, symbol, min(timeout, 5))
+
+
+def _prefer_newer_trade(old, incoming, now):
+    # Different edges of the US feed occasionally return trades out of order.
+    # Reuse only a still-current trade from the same session, never refresh its clock.
+    if (old.get("source") != "CNBC" or old.get("status") != "live" or old.get("error")
+            or old.get("symbol") != incoming.get("symbol")
+            or old.get("quote_session") != incoming.get("market_session")
+            or incoming.get("status") not in {"live", "delayed"}):
+        return incoming
+    from .us_sessions import MAX_QUOTE_AGE_SECONDS, session_at
+    try:
+        prior = datetime.fromisoformat(old["quote_time"])
+        received = datetime.fromisoformat(incoming["quote_time"])
+        age = (now - prior).total_seconds()
+        if (received < prior and 0 <= age <= MAX_QUOTE_AGE_SECONDS
+                and session_at(old.get("session_periods") or {}, now.timestamp()) == old["quote_session"]):
+            return {**old, "quote_age_seconds": round(age)}
+    except (KeyError, ValueError, TypeError):
+        pass
+    return incoming
 
 
 class PortfolioMonitor:
@@ -221,6 +252,7 @@ class PortfolioMonitor:
                                 verified_fx.add(key)
                         else:
                             old = previous_quotes.get(key, {})
+                            result = _prefer_newer_trade(old, result, self.now())
                             if (result.get("regular_quote_time") and result.get("regular_quote_time") == old.get("regular_quote_time")
                                     and result.get("regular_previous_close") is None):
                                 result["regular_previous_close"] = old.get("regular_previous_close")

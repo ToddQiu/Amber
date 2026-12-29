@@ -59,6 +59,7 @@ from .fundamentals import FundamentalMonitor
 from .earnings_calendar import EarningsCalendar
 from .forward_monitor import ForwardMonitor
 from .briefing import BriefingMonitor
+from .movement_assessment import reverse_verifications
 from .trump_monitor import (
     TrumpMonitor,
     apply_trump_factor_to_asset_snapshot,
@@ -87,6 +88,22 @@ MOVEMENT_CORE_STOCKS = (
 from .webapp_signals import *  # noqa: F401,F403
 from .webapp_signals import (_attach_trump_factors, _attach_trump_to_movements, _build_movement_scope, _clamp, _combine_sentiment_with_trump, _deduplicate_records, _link_rank, _movement_focus_symbols, _news_copy_rank, _normalized_stock_symbol, _record_is_watched, _serialize_movement_run, _serialize_run, _watch_news_factors, _zero_trump_factor)
 from .webapp_routes import DashboardRoutesMixin
+
+
+def _scoped_movements(rows, scope, extended_symbols=()):
+    targets = {(item['market'], _normalized_stock_symbol(item['symbol'])): item for item in scope['items']}
+    result = []
+    for row in rows:
+        market = row.get('market')
+        item = targets.get((market, _normalized_stock_symbol(row.get('symbol'))))
+        if not item and (scope['mode'] != 'all' or market not in {'CN', 'HK', 'US'}):
+            continue
+        if market == 'US' and row.get('symbol') in extended_symbols:
+            continue
+        result.append({**row, 'monitor_source': item['source'] if item else 'market',
+                       'monitor_source_label': item['source_label'] if item else '市场发现'})
+    return result
+
 
 class AppState:
     assistant_enabled = True
@@ -293,6 +310,7 @@ class AppState:
             store = NewsStore(database)
             cutoff = iso_utc(utc_now() - timedelta(hours=hours))
             return {"news": store.recent_news(10000, published_since=cutoff), "alerts": store.recent_alerts(10000, published_since=cutoff),
+                    "movements": store.latest_market_movements(200),
                     "total_news": store.count_news(), "as_of": iso_utc(utc_now())}
         with self._lock:
             if getattr(self, "_news_read_path", None) != database or getattr(self, "_news_read_hours", None) != hours:
@@ -450,11 +468,6 @@ class AppState:
         account = get_portfolio(raw, portfolio_id)
         portfolio_positions = list(account.get("positions") or [])
         movement_scope = _build_movement_scope(all_positions(raw), mode=raw.get("movement_scope", "portfolio"))
-        movement_scope_by_key = {
-            (str(item["market"]), _normalized_stock_symbol(item["symbol"])): item
-            for item in movement_scope["items"]
-        }
-        movement_keys = set(movement_scope_by_key)
         watched_keys = {
             (item.market, _normalized_stock_symbol(item.symbol))
             for item in config.watchlist
@@ -586,23 +599,8 @@ class AppState:
         directory = self.portfolio_directory(raw, portfolio)
         extended_monitor = build_extended_monitor(portfolio["positions"])
         extended_symbols = {row["symbol"] for row in extended_monitor["rows"] if row["market_session"] in {"pre", "post", "closed"}}
-        scoped_movements = []
-        for item in store.latest_market_movements(200):
-            in_scope = _record_is_watched(item, movement_keys)
-            if not in_scope and (movement_scope["mode"] != "all" or item.get("market") not in {"CN", "HK", "US"}):
-                continue
-            if item.get("market") == "US" and item.get("symbol") in extended_symbols:
-                continue
-            tagged = dict(item)
-            scope_item = movement_scope_by_key.get(
-                (
-                    str(item.get("market", "")).upper(),
-                    _normalized_stock_symbol(item.get("symbol", "")),
-                ), {"source": "market", "source_label": "市场发现"}
-            )
-            tagged["monitor_source"] = scope_item["source"]
-            tagged["monitor_source_label"] = scope_item["source_label"]
-            scoped_movements.append(tagged)
+        rows = cached_news["value"]["movements"] if cached_news else store.latest_market_movements(200)
+        scoped_movements = _scoped_movements(rows, movement_scope, extended_symbols)
         movements = _attach_trump_to_movements(scoped_movements + extended_monitor["events"], trump_posts, include_evidence=not compact)
         movements.sort(key=lambda item: item["intensity_score"], reverse=True)
         latest_movement_scan = max(
@@ -663,12 +661,15 @@ class AppState:
                 "news_collected_at": max((str(item.get("discovered_at") or "") for item in scoped_news), default=None),
                 "news_analyzed_at": stats["last_analyzed_at"],
             },
-            "news": self.translator.decorate(news),
+            "news": self.translator.decorate(
+                self._compact_news_payload(news, limit=40 if compact else None, keep_markets=("KR",))
+            ),
             "news_as_of": news_as_of,
             "news_refresh": {key: cached_news[key] for key in ("stale", "refreshing", "error")} if cached_news else {},
             "translation": self.translator.status(),
-            "alerts": self.translator.decorate(alerts),
+            "alerts": self.translator.decorate(self._compact_news_payload(alerts)),
             "movements": self.translator.decorate(movements),
+            "reverse_verifications": reverse_verifications(movements, news, cutoff=utc_now()),
             "movement_stats": movement_stats,
             "extended_monitor": extended_monitor,
             "movement_scope": movement_scope,
@@ -751,7 +752,8 @@ class AppState:
         snapshot = self._news_inputs(config.storage.database) if cached and source_language == "all" else None
         if snapshot:
             generated_at = snapshot["value"]["as_of"]
-        for item in (snapshot["value"]["news"][:400] if snapshot else NewsStore(config.storage.database).recent_news(400, language=source_language)):
+        store = None if snapshot else NewsStore(config.storage.database)
+        for item in (snapshot["value"]["news"][:400] if snapshot else store.recent_news(400, language=source_language)):
             if language == "zh" and not self.translator.enabled and not is_chinese_headline(str(item.get("title", "")), str(item.get("source", ""))):
                 continue
             watch = watches.get((str(item.get("market")), _normalized_stock_symbol(item.get("symbol"))))
@@ -770,12 +772,41 @@ class AppState:
         if language == "zh":
             translated = [item for item in translated if is_chinese_headline(str(item.get("title", "")), str(item.get("source", "")))
                           or item.get("title_translation_status") == "translated"]
-        return {"generated_at": generated_at, "language": language, "news": translated,
+        raw = self.config_store.read()
+        scope = _build_movement_scope(all_positions(raw), mode=raw.get("movement_scope", "portfolio"))
+        rows = snapshot["value"]["movements"] if snapshot else store.latest_market_movements(200)
+        return {"generated_at": generated_at, "language": language, "news": self._compact_news_payload(translated),
+                "reverse_verifications": reverse_verifications(_scoped_movements(rows, scope), translated, cutoff=now),
                 "news_refresh": {key: snapshot[key] for key in ("stale", "refreshing", "error")} if snapshot else {},
                 "translation": self.translator.status(),
                 "runtime": {"auto_enabled": self.auto_enabled, "scan_in_progress": self.scan_in_progress,
                             "last_run": self.last_run, "poll_interval_seconds": config.news_interval_seconds,
                             "source_note": "每秒检查调度；单轮采集不重叠。实际到达时间取决于上游发布、请求耗时和限流。"}}
+
+    @staticmethod
+    def _compact_news_payload(
+        items: list[dict[str, Any]],
+        *,
+        limit: int | None = None,
+        keep_markets: tuple[str, ...] = (),
+    ) -> list[dict[str, Any]]:
+        if limit is not None and len(items) > limit:
+            selected = list(items[:limit])
+            if keep_markets:
+                seen = {id(item) for item in selected}
+                selected.extend(
+                    item for item in items[limit:]
+                    if item.get("market") in keep_markets and id(item) not in seen
+                )
+        else:
+            selected = items
+        compacted: list[dict[str, Any]] = []
+        for item in selected:
+            meta = item.get("analysis_metadata")
+            if isinstance(meta, dict) and "clauses" in meta:
+                item = {**item, "analysis_metadata": {k: v for k, v in meta.items() if k != "clauses"}}
+            compacted.append(item)
+        return compacted
 
     def trigger_scan(
         self,
@@ -1296,6 +1327,7 @@ class AppState:
                 "analyzer": "启动失败",
             }
         finally:
+            self.invalidate_read_snapshots()
             with self._lock:
                 self.last_movement_run = result
                 self.movement_scan_in_progress = False

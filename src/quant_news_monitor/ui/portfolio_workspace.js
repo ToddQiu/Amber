@@ -198,7 +198,7 @@
         }
       } catch (error) {
         if (!current()) return;
-        if (!write && error.message === '数据已变更，等待下一次刷新') {
+        if (!write && (error?.stale || error.message === '数据已变更，等待下一次刷新')) {
           analysisTimer = setTimeout(() => load(), 3000);
           return;
         }
@@ -380,7 +380,7 @@
       core.append(node); return node;
     };
     const holdings = panel('holdings'), numbers = el('div', 'pw-metrics');
-    for (const key of ['quantity', 'cost', 'value', 'daily', 'pnl', 'weight']) if (metrics[key]) numbers.append(metrics[key]);
+    for (const key of ['quantity', 'cost', 'value', 'extended', 'daily', 'pnl', 'weight']) if (metrics[key]) numbers.append(metrics[key]);
     const inline = el('div', 'pw-inline'), risk = riskLines(item), zone = valuation(item);
     inline.append(...risk.map(rule => el('span', rule.tone, `${finite(rule.amount) ? rule.field : rule.label} ${rule.value}`)),
       el('span', 'pw-inline-zone', zone.label));

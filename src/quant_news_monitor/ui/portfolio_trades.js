@@ -28,9 +28,10 @@
     pctNode.title = '累计已实现净盈亏 ÷ 已卖出部分对应成本（含未计入均价的买入费用）；仅统计已记录卖出，费用或汇率缺失、尚无卖出成本时不计算。';
     tile.classList.toggle('positive', finite(amount) && amount > 0); tile.classList.toggle('negative', finite(amount) && amount < 0);
     const missing = Number(summary?.incomplete_count || 0);
+    const excluded = Number(summary?.excluded_sell_count || 0);
     status.textContent = !summary ? '等待成交账本' : missing ? `${missing} 笔费用待核 · 查看明细`
       : summary.fx_complete === false ? '缺换汇数据 · 查看原币'
-      : `已记录 ${Number(summary.sell_count || 0)} 笔卖出 · 查看明细`;
+      : `已记录 ${Number(summary.sell_count || 0)} 笔卖出${excluded ? `（另 ${excluded} 笔并入成本）` : ''} · 查看明细`;
     valueNode.title = status.title = `${valueNode.textContent}；${status.textContent}。累计仅包含已记录成交，不自动推测旧交易。`;
     document.getElementById('portfolio-realized-open').setAttribute('aria-label', `累计已实现净盈亏 ${valueNode.textContent}，${status.textContent}`);
     if (dialog.open) open();
@@ -50,25 +51,29 @@
 
   function recordRow(row) {
     const sell = row.action === 'sell';
+    const excluded = sell && row.exclude_from_realized === true;
     const dividend = row.action === 'dividend';
     const action = row.trade_type || (sell ? row.closed ? '清仓' : '卖出' : '买入');
     const fees = dividend ? money(row.deductions,row.currency) : finite(row.fee) ? money(row.fee + (row.extra_buy_fee || 0), row.currency) : '费用待补';
     const feeNote = dividend ? '扣税及费用' : sell && !row.fee_complete ? '成本或费用未核对' : !sell ? '已知买费计入均价' : '未重复扣已含成本的买费';
-    const net = !sell ? '不计已实现' : money(row.net_pnl, row.currency, true);
+    const net = !sell ? '不计已实现' : excluded ? '不计已实现' : money(row.net_pnl, row.currency, true);
     const unitCost = sell ? row.average_cost : finite(row.basis_amount) && row.quantity > 0 ? row.basis_amount / row.quantity : null;
-    const converted = sell && finite(row.net_pnl_base) ? `参考折合 ${money(row.net_pnl_base, portfolio.base_currency, true)}` : sell && finite(row.net_pnl) ? '缺换汇数据，保留原币净额' : '';
+    const converted = excluded
+      ? `已并入持仓成本${finite(row.net_pnl) ? ` · 原卖出净额 ${money(row.net_pnl, row.currency, true)}` : ''}`
+      : sell && finite(row.net_pnl_base) ? `参考折合 ${money(row.net_pnl_base, portfolio.base_currency, true)}` : sell && finite(row.net_pnl) ? '缺换汇数据，保留原币净额' : '';
     const rationale = dividend ? `<button type="button" class="text-button" data-trade-dividends="${esc(row.id)}">${row.status==='received'?'核对到账':'确认到账'}</button><button type="button" class="text-button" data-delete-dividend="${esc(row.id)}">删除</button>${/^https?:\/\//.test(row.source_url||'')?`<a class="text-button" href="${esc(row.source_url)}" target="_blank" rel="noopener noreferrer">公告来源</a>`:''}` : `<details class="trade-rationale"><summary>分析与买卖原因</summary><dl>${[
       ['买入分析', 'entry_analysis'], ['买入原因', 'buy_reason'],
       ...(sell ? [['卖出分析', 'exit_analysis'], ['卖出原因', 'sell_reason']] : []),
     ].map(([label, key]) => `<dt>${label}</dt><dd>${esc(row[key] || '未填写')}</dd>`).join('')}</dl></details><button type="button" class="text-button" data-trade-template="${esc(row.id)}">模板资料</button>`;
-    const closedReturn = sell && row.closed ? `<small>清仓后总收益率 ${finite(row.closed_return_pct) ? `${row.closed_return_pct > 0 ? '+' : ''}${row.closed_return_pct.toFixed(2)}%` : '待补齐'}</small>${row.closed_return_status ? `<small>${esc(row.closed_return_status)}</small>` : ''}` : '';
+    const closedReturn = sell && !excluded && row.closed ? `<small>清仓后总收益率 ${finite(row.closed_return_pct) ? `${row.closed_return_pct > 0 ? '+' : ''}${row.closed_return_pct.toFixed(2)}%` : '待补齐'}</small>${row.closed_return_status ? `<small>${esc(row.closed_return_status)}</small>` : ''}` : '';
+    const toggleRealized = sell ? `<button type="button" class="text-button" data-toggle-realized="${esc(row.id)}">${excluded ? '恢复计入已实现' : '并入成本（不计已实现）'}</button>` : '';
     return `<tr><td>${esc(row.trade_date)}${row.trade_time ? ` ${esc(row.trade_time)}` : ''}<small>${esc(action)}${row.origin === 'manual' ? ' · 历史补录' : ''}</small>${row.closed_date ? `<small>清仓日期 ${esc(row.closed_date)}</small>` : ''}${finite(row.holding_days) ? `<small>持仓 ${row.holding_days} 天</small>` : ''}</td>
       <td>${esc(instrumentName(row))}<small>${esc(row.market)}:${esc(row.symbol)} · ${esc(row.currency)}</small><small class="trade-record-id">编号 ${esc(row.id)}</small>${row.note ? `<small>${esc(row.note)}</small>` : ''}${rationale}</td>
       <td>${dividend ? row.status==='received'?'股息到账':'公告预填 · 待到账' : `${esc(row.quantity)}<small>成交价 ${money(row.execution_price,row.currency)}</small>`}<small>${dividend ? '税前金额' : '交易资金'} ${money(row.gross_amount,row.currency)}</small></td>
       <td>${dividend ? row.status==='received'?`净额 ${money(row.net_amount,row.currency)}`:'未调整成本' : money(row.basis_amount ?? row.cost_amount,row.currency)}${dividend ? `<small>${row.cost_basis?'净额已冲减成本':'到账确认后调整成本'}</small>` : `<small>单位成本 ${money(unitCost,row.currency)}</small>`}<small>资金变动 ${money(row.cash_change,row.currency,true)}</small></td>
       <td>${fees}<small>${esc(feeNote)}</small>${row.fees_completed_at ? '<small>费用已补全</small>' : ''}</td>
-      <td class="${sell && finite(row.net_pnl) ? row.net_pnl > 0 ? 'positive' : row.net_pnl < 0 ? 'negative' : '' : ''}">${net}<small>${converted}</small>${closedReturn}
-      ${sell && !row.fee_complete ? `<button type="button" class="text-button" data-complete-fees="${esc(row.id)}">补全费用</button>` : ''}</td></tr>`;
+      <td class="${sell && !excluded && finite(row.net_pnl) ? row.net_pnl > 0 ? 'positive' : row.net_pnl < 0 ? 'negative' : '' : ''}">${net}<small>${converted}</small>${closedReturn}${toggleRealized}
+      ${sell && !excluded && !row.fee_complete ? `<button type="button" class="text-button" data-complete-fees="${esc(row.id)}">补全费用</button>` : ''}</td></tr>`;
   }
 
   function render(target = dialog) {
@@ -78,9 +83,10 @@
     const embedded = target !== dialog;
     const incomplete = Number(summary.incomplete_count || 0);
     const coverage = incomplete ? `${incomplete}笔成本或费用未核对，完整累计暂不计算。` : summary.fx_complete === false ? '换汇数据不全，完整折合累计暂不计算。' : '已扣除已记录且未计入成本的相关买卖费用。';
+    const excluded = Number(summary.excluded_sell_count || 0);
     target.innerHTML = `<article><header class="trade-heading"><h2>${embedded ? '交易记录' : '成交账本 · 已实现净盈亏'}</h2>${embedded ? '<button type="button" class="secondary-button" data-ledger-refresh>刷新记录</button>' : '<button type="button" class="secondary-button" data-trades-close>关闭</button>'}</header>
       ${embedded ? '<p class="form-note">本组合的建仓、加仓、减仓与清仓自动记录于此；期初持仓导入单独标明。</p>' : ''}
-      <div class="trade-summary"><span>累计已实现净盈亏<strong>${money(summary.realized_net_base,base,true)}</strong></span><span>已登记买卖费用<strong>${money(summary.fees_base,base)}</strong></span><span>已记录卖出<strong>${Number(summary.sell_count || 0)}笔</strong></span></div>
+      <div class="trade-summary"><span>累计已实现净盈亏<strong>${money(summary.realized_net_base,base,true)}</strong></span><span>已登记买卖费用<strong>${money(summary.fees_base,base)}</strong></span><span>已记录卖出<strong>${Number(summary.sell_count || 0)}笔${excluded ? `（另${excluded}笔并入成本）` : ''}</strong></span></div>
       <p class="form-note">${esc(coverage)} ${finite(summary.known_realized_net_base) && !finite(summary.realized_net_base) ? `已知部分 ${money(summary.known_realized_net_base,base,true)}，不是完整累计。` : ''}</p>
       <div class="trade-table-scroll"><table><thead><tr><th>日期 / 类型</th><th>标的</th><th>数量 / 成交价</th><th>对应成本</th><th>费用</th><th>已实现净盈亏</th></tr></thead><tbody>${rows.length ? rows.map(row => row.action === 'initial' ? initialRow(row) : recordRow(row)).join('') : '<tr><td colspan="6">尚无持仓流水。建仓、加仓、减仓和清仓后会自动显示；旧成交可按账单补录。</td></tr>'}</tbody></table></div>
       <p class="form-note">股息公告仅预填，确认到账后净额冲减对应成本；现金余额以账户设置为准。清仓收益率按整轮净盈亏除以买入总成本计算。</p>
@@ -228,6 +234,26 @@
     finally { busy = false; buttons.forEach(node => { node.disabled = false; }); }
   }
 
+  async function toggleRealized(row) {
+    if (!row || row.action !== 'sell' || busy) return;
+    const book = selected;
+    const nextExcluded = row.exclude_from_realized !== true;
+    busy = true;
+    try {
+      if (book !== portfolioContext.id) throw Error('组合已切换，请重新打开');
+      await api('/api/portfolio/trades', {
+        method: 'POST',
+        body: { action: 'toggle_realized', id: row.id, portfolio_id: book, exclude_from_realized: nextExcluded },
+      });
+      await refreshDashboard();
+      showToast(nextExcluded ? '已标记为并入持仓成本，不再计入累计已实现净盈亏' : '已恢复计入累计已实现净盈亏', 'success');
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      busy = false;
+    }
+  }
+
   function handleClick(event) {
     if (event.target.closest('[data-ledger-refresh]')) loadInline();
     if (event.target.closest('[data-trades-retry]')) open();
@@ -241,6 +267,8 @@
     if (complete) openManual((portfolio.trades?.records || []).find(row => row.id === complete.dataset.completeFees));
     const template = event.target.closest('[data-trade-template]');
     if (template) openTemplate((portfolio.trades?.records || []).find(row => row.id === template.dataset.tradeTemplate));
+    const toggled = event.target.closest('[data-toggle-realized]');
+    if (toggled) toggleRealized((portfolio.trades?.records || []).find(row => row.id === toggled.dataset.toggleRealized));
   }
   dialog.addEventListener('click', handleClick);
   manual.addEventListener('click', event => { if (!busy && event.target.closest('[data-manual-close]')) manual.close(); });

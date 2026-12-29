@@ -17,15 +17,17 @@ class PortfolioCalendarCacheTests(unittest.TestCase):
         with patch.object(SessionCalendar, "_cache", {}), \
                 patch("exchange_calendars.get_calendar", side_effect=schedule) as load:
             warm_market_calendars(datetime.fromisoformat("2026-01-01T02:00:00+00:00"))
-            self.assertEqual(load.call_count, 4)
+            self.assertEqual(load.call_count, 8)
+            # New York is still in 2025. Each market preloads its local year and the next.
             for market, year, name in (("US", 2025, "XNYS"), ("HK", 2026, "XHKG"), ("KR", 2026, "XKRX")):
-                self.assertEqual(SessionCalendar()._calendar(market, year)[0].name, name)
-            self.assertEqual(load.call_count, 4)
+                for warmed in (year, year + 1):
+                    self.assertEqual(SessionCalendar()._calendar(market, warmed)[0].name, name)
+            self.assertEqual(load.call_count, 8)
             with self.assertRaises(CalendarUnavailable):
                 SessionCalendar()._calendar("CN", 2026)
-            self.assertEqual(load.call_count, 5)
+            self.assertEqual(load.call_count, 9)
             SessionCalendar()._calendar("US", 2027)
-            self.assertEqual(load.call_count, 6)
+            self.assertEqual(load.call_count, 10)
 
     def test_unquoted_position_does_not_wait_for_calendar_even_on_weekend(self):
         position = dict(market="US", symbol="TEST", currency="USD", quantity=10, average_cost=90)

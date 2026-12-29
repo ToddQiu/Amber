@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/workbench.css">
   <link rel="stylesheet" href="/briefing.css">
   <link rel="stylesheet" href="/briefing_deck.css">
+  <link rel="stylesheet" href="/briefing_reader.css">
   <link rel="stylesheet" href="/analysis_skills.css">
   <link rel="stylesheet" href="/annotations.css">
   <link rel="stylesheet" href="/indices.css">
@@ -19,6 +20,14 @@
   <link rel="stylesheet" href="/valuation.css">
   <link rel="stylesheet" href="/short_term.css?v=1.7.0">
   <link rel="stylesheet" href="/portfolio_trades.css">
+  <link rel="stylesheet" href="/sentimentrader.css">
+  <link rel="stylesheet" href="/chart_tools.css">
+  <link rel="stylesheet" href="/portfolio_research.css">
+  <link rel="stylesheet" href="/portfolio_dividends.css">
+  <link rel="stylesheet" href="/backtest.css">
+  <link rel="stylesheet" href="/options.css">
+  <link rel="stylesheet" href="/portfolio_books.css">
+  <link rel="stylesheet" href="/portfolio_workspace.css">
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到内容</a>
@@ -83,6 +92,7 @@
         <button class="secondary-button" id="refresh-version-button" type="button" title="重新加载本机最新界面；未保存的输入不会保留" aria-label="刷新当前版本"><span aria-hidden="true" data-ui-icon="refresh-cw"></span><span class="window-action-label">刷新版本</span></button>
       </div>
       <span class="status-dot warning" id="sidebar-status-dot" role="button" tabindex="0" aria-label="数据未同步，正在连接 · 点击重试" title="数据未同步，正在连接 · 点击重试"></span>
+      <button type="button" id="mobile-status-bar" class="mobile-status-bar" role="status" aria-live="polite" hidden></button>
       <span id="indices-caption" class="indices-caption" role="status" hidden>等待指数行情</span>
     </header>
     <aside class="sidebar" aria-label="主导航">
@@ -98,6 +108,9 @@
           <div id="market-nav" class="nav-sublist">
         <button class="nav-item" data-view-target="signals" type="button">
           <span class="nav-icon" data-ui-icon="activity" aria-hidden="true"></span><span>事件中心</span>
+        </button>
+        <button class="nav-item" data-view-target="briefings" type="button">
+          <span class="nav-icon" data-ui-icon="newspaper" aria-hidden="true"></span><span>早报晚报</span>
         </button>
         <button class="nav-item" data-view-target="sentimentrader" type="button">
           <span class="nav-icon" data-ui-icon="chart-no-axes-combined" aria-hidden="true"></span><span>SentimenTrader</span>
@@ -226,6 +239,7 @@
             </div>
             <div class="briefing-summary-row">
               <div><strong id="briefing-latest-title">读取报表记录…</strong><p id="briefing-status" class="quiet-note" role="status" aria-live="polite"></p></div>
+              <button type="button" class="text-button" id="briefing-full" title="在市场监测中阅读本期全文">阅读全文 <span data-ui-icon="arrow-right" aria-hidden="true"></span></button>
             </div>
             <div id="briefing-data-gaps" class="briefing-data-gaps" role="region" aria-label="本期数据缺项" hidden></div>
             <div id="briefing-preview" class="briefing-preview" tabindex="0" role="region" aria-label="报表摘要" aria-live="polite"></div>
@@ -281,6 +295,26 @@
           </div>
           </div>
 
+        </section>
+
+        <section class="view briefing-reader" data-view="briefings" aria-labelledby="reader-heading">
+          <header class="reader-controls">
+            <h2 id="reader-heading">早报晚报</h2>
+            <select id="reader-kind" aria-label="早晚报时段"><option value="morning">早报</option><option value="close">晚报</option></select>
+            <select id="reader-history" aria-label="选择报告日期与版本"></select>
+            <button id="reader-gap-toggle" type="button" class="secondary-button br-gap-btn" hidden aria-expanded="false" aria-controls="reader-data-gaps">部分数据缺失</button>
+            <button id="reader-pdf-export" type="button" class="secondary-button" hidden>生成精简PDF</button>
+            <a id="reader-pdf-view" class="secondary-button br-pdf-link" hidden target="_blank" rel="noopener noreferrer">查看精简PDF</a>
+            <button id="reader-run" type="button" class="primary-button">生成最新</button>
+            <button id="reader-refresh" type="button" class="secondary-button">刷新</button>
+            <button id="reader-back" type="button" class="text-button" data-view-target="overview">返回总览</button>
+          </header>
+          <div id="reader-data-gaps" class="briefing-data-gaps br-reader-gaps" role="region" aria-label="本期数据缺项" hidden></div>
+          <p id="reader-status" role="status" class="quiet-note"></p>
+          <article class="reader-paper">
+            <h2 id="reader-title"></h2>
+            <div id="reader-body" tabindex="0" role="region" aria-label="早晚报全文"></div>
+          </article>
         </section>
 
         <section class="view" data-view="signals">
@@ -574,7 +608,7 @@
         <section class="view" data-view="portfolio">
           <div class="portfolio-commandbar" aria-label="组合操作与本金">
             <label class="portfolio-currency-control"><span>计价</span><select id="portfolio-base-currency" aria-label="持仓计价币种"><option value="CNY">人民币 CNY</option><option value="HKD">港币 HKD</option><option value="USD">美元 USD</option><option value="KRW">韩元 KRW</option></select></label>
-            <form id="portfolio-principal-form" class="portfolio-principal-form">
+            <form id="portfolio-principal-form" class="portfolio-principal-form" novalidate>
               <label for="portfolio-principal-input">本金（CNY）</label>
               <div class="portfolio-principal-controls">
                 <input id="portfolio-principal-input" name="principal_cny" type="text" inputmode="decimal" placeholder="未设置" required aria-describedby="portfolio-principal-error">
@@ -605,6 +639,7 @@
             <div><button id="portfolio-cash-open" type="button" aria-label="修改库存现金及币种"><span class="portfolio-cash-heading"><span>库存现金</span><span class="portfolio-cash-edit">修改</span></span><strong id="portfolio-cash-value">--</strong><small id="portfolio-cash-status">待设置</small></button></div>
             <div><span>组合市值</span><strong id="portfolio-market-value">¥0.00</strong><small>折算人民币</small></div>
             <div><span>持仓成本</span><strong id="portfolio-cost-value">¥0.00</strong><small>折算人民币</small></div>
+            <div class="portfolio-pnl-tile" id="portfolio-extended-tile"><span>盘前盈亏估算</span><strong id="portfolio-extended-pnl">--</strong><small id="portfolio-extended-pnl-pct">--</small><small id="portfolio-extended-meta" hidden>美股盘外</small></div>
             <div class="portfolio-pnl-tile"><span>当日盈亏估算</span><strong id="portfolio-daily-pnl">--</strong><small id="portfolio-daily-pnl-pct">--</small><small id="portfolio-daily-coverage" hidden>等待有效报价</small></div>
             <div class="portfolio-pnl-tile"><span>浮动盈亏</span><strong id="portfolio-total-pnl">¥0.00</strong><small id="portfolio-total-pnl-pct">0.00%</small></div>
             <div id="portfolio-realized-tile"><button id="portfolio-realized-open" type="button" aria-label="查看累计已实现净盈亏与成交账本"><span>累计已实现净盈亏</span><strong id="portfolio-realized-pnl">--</strong><small id="portfolio-realized-pct">--</small><small id="portfolio-realized-status" hidden>等待账本</small></button></div>
@@ -636,6 +671,8 @@
                     <select id="portfolio-sort-key" aria-label="持仓排序方式">
                       <option value="default">录入顺序</option>
                       <option value="market_value">市值</option>
+                      <option value="extended_pnl">盘前盈亏 · 金额</option>
+                      <option value="extended_pct">盘前盈亏 · %</option>
                       <option value="daily_pnl">今日盈亏 · 金额</option>
                       <option value="daily_pct">今日盈亏 · %</option>
                       <option value="total_pnl">浮动盈亏 · 金额</option>
@@ -1424,6 +1461,7 @@
         <div><span>影响期限</span><strong id="detail-horizon"></strong></div>
       </div>
       <p id="detail-analysis" class="detail-analysis"></p>
+      <div id="detail-verification"></div>
       <div class="factor-grid" id="detail-factors"></div>
       <div id="detail-risks" class="risk-list"></div>
       <div class="modal-actions"><button id="detail-research" class="secondary-button" type="button">建立研究</button><a id="detail-link" class="secondary-button" target="_blank" rel="noopener noreferrer">查看原文 ↗</a><button class="primary-button close-dialog" type="button">关闭</button></div>
@@ -1629,54 +1667,47 @@
       <details><summary>建议接入的指标范围</summary><ul id="st-recommended"></ul><p class="st-note">目录与覆盖范围以实际订阅为准；个股和 ETF 指标需要对应标的的数据权限。没有数据时不生成替代分数。</p></details>
     </article>
   </dialog>
-  <link rel="stylesheet" href="/sentimentrader.css">
-  <script src="/startup_memory.js"></script>
-  <script src="/app.js"></script>
-  <script src="/portfolio_chart.js"></script>
-  <script src="/korea_stocks.js"></script>
-  <script src="/assets_view.js"></script>
-  <script src="/settings_view.js"></script>
-  <script src="/market_mood.js"></script>
-  <script src="/sentimentrader.js"></script>
-  <script src="/movement_investigation.js"></script>
-  <script src="/watchlist.js"></script>
-  <script src="/chart_tools.js"></script>
-  <link rel="stylesheet" href="/chart_tools.css">
-  <script src="/social.js"></script>
-  <script src="/research.js"></script>
-  <script src="/short_term.js?v=1.7.0"></script>
-  <script src="/earnings.js"></script>
-  <script src="/workbench.js"></script>
-  <script src="/analysis_skills.js"></script>
-  <script src="/briefing_deck.js"></script>
-  <script src="/briefing.js"></script>
-  <script src="/annotations.js"></script>
-  <script src="/indices.js"></script>
-  <script src="/market_overlay.js"></script>
-  <script src="/investment_core.js"></script>
-  <script src="/investment.js"></script>
-  <script src="/valuation_core.js"></script>
-  <script src="/valuation.js"></script>
-  <link rel="stylesheet" href="/portfolio_research.css">
-  <script src="/portfolio_research_core.js"></script>
-  <script src="/portfolio_daily.js"></script>
-  <script src="/portfolio_research.js"></script>
-  <link rel="stylesheet" href="/portfolio_dividends.css">
-  <script src="/portfolio_dividends.js"></script>
-  <link rel="stylesheet" href="/backtest.css">
-  <script src="/backtest_core.js"></script>
-  <script src="/backtest_learning.js"></script>
-  <script src="/backtest.js"></script>
-  <link rel="stylesheet" href="/options.css">
-  <script src="/options_core.js"></script>
-  <script src="/options_learning.js"></script>
-  <script src="/options.js"></script>
-  <link rel="stylesheet" href="/portfolio_books.css">
-  <script src="/portfolio_books.js"></script>
-  <link rel="stylesheet" href="/portfolio_workspace.css">
-  <script src="/portfolio_workspace.js"></script>
-  <script src="/portfolio_pending.js"></script>
-  <script src="/portfolio_records.js"></script>
-  <script src="/portfolio_trades.js"></script>
+  <script src="/startup_memory.js" defer></script>
+  <script src="/app.js" defer></script>
+  <script src="/portfolio_chart.js" defer></script>
+  <script src="/korea_stocks.js" defer></script>
+  <script src="/assets_view.js" defer></script>
+  <script src="/settings_view.js" defer></script>
+  <script src="/market_mood.js" defer></script>
+  <script src="/sentimentrader.js" defer></script>
+  <script src="/movement_investigation.js" defer></script>
+  <script src="/watchlist.js" defer></script>
+  <script src="/chart_tools.js" defer></script>
+  <script src="/social.js" defer></script>
+  <script src="/research.js" defer></script>
+  <script src="/short_term.js?v=1.7.0" defer></script>
+  <script src="/earnings.js" defer></script>
+  <script src="/workbench.js" defer></script>
+  <script src="/analysis_skills.js" defer></script>
+  <script src="/briefing_deck.js" defer></script>
+  <script src="/briefing_reader.js" defer></script>
+  <script src="/briefing.js" defer></script>
+  <script src="/annotations.js" defer></script>
+  <script src="/indices.js" defer></script>
+  <script src="/market_overlay.js" defer></script>
+  <script src="/investment_core.js" defer></script>
+  <script src="/investment.js" defer></script>
+  <script src="/valuation_core.js" defer></script>
+  <script src="/valuation.js" defer></script>
+  <script src="/portfolio_research_core.js" defer></script>
+  <script src="/portfolio_daily.js" defer></script>
+  <script src="/portfolio_research.js" defer></script>
+  <script src="/portfolio_dividends.js" defer></script>
+  <script src="/backtest_core.js" defer></script>
+  <script src="/backtest_learning.js" defer></script>
+  <script src="/backtest.js" defer></script>
+  <script src="/options_core.js" defer></script>
+  <script src="/options_learning.js" defer></script>
+  <script src="/options.js" defer></script>
+  <script src="/portfolio_books.js" defer></script>
+  <script src="/portfolio_workspace.js" defer></script>
+  <script src="/portfolio_pending.js" defer></script>
+  <script src="/portfolio_records.js" defer></script>
+  <script src="/portfolio_trades.js" defer></script>
 </body>
 </html>

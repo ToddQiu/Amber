@@ -123,9 +123,25 @@ test('dashboard does not render the event center again after the overview', () =
   assert.equal(run('eventRenders'),1);
 });
 
-test('Todd holding alerts are omitted only from overview',()=>{
+test('local overview scopes risk and news to the held instrument while the alert archive is untouched',()=>{
   const {run}=setup();
   run(`state.currentView='overview';
+    state.dashboard={portfolio:{id:'default',name:'Todd',positions:[{market:'US',symbol:'ABC'}]},
+      alerts:[{id:'held',market:'US',symbol:'ABC'},{id:'unheld',market:'US',symbol:'XYZ'}],
+      portfolio_risk_events:[{id:'mine',market:'US',symbol:'ABC',portfolio_id:'default'},
+        {id:'other',market:'US',symbol:'ABC',portfolio_id:'second'}]};
+    renderOverview=renderPulse=()=>{};
+    renderAlerts=(container,items)=>{globalThis.list=items};
+    renderDashboardView(state.dashboard,{force:true});`);
+  assert.deepEqual(Array.from(run('list.map(row=>row.id)')),['held','mine']);
+  run("state.currentView='alerts';renderDashboardView(state.dashboard,{force:true})");
+  assert.equal(run('list.length'),4);
+});
+
+test('hosted overview still omits private Todd holding alerts',()=>{
+  const {run}=setup();
+  run(`document.documentElement={dataset:{hostedUser:"member"}};
+    state.currentView='overview';
     state.dashboard={portfolio:{id:'default'},alerts:[{id:'news'}],portfolio_risk_events:[
       {id:'todd',portfolio_name:'Todd'},{id:'cd',portfolio_name:'成都持仓'}]};
     renderOverview=renderPulse=()=>{};

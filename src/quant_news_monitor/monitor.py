@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
 
-from .analyzers import Analyzer, RuleAnalyzer
+from .analyzers import Analyzer, NewsAnalysisBatch, RuleAnalyzer
 from .config import AppConfig
 from .models import Alert, NewsItem, canonical_news_url, utc_now
 from .sources import NewsSource
@@ -116,15 +116,22 @@ class NewsMonitor:
         batch_limit = limit or (500 if rules else 20)
         pending = self.store.pending_analyses(batch_limit, analyzer=analyzer_id, eligible=eligible,
                                               rules_only=rules, replay=rescore_rules, published_since=cutoff)
+        batch = NewsAnalysisBatch(self.analyzer)
         for item, previous_analyzer in pending:
             previous_rule = previous_analyzer if rules else None
             try:
                 watch = watches[(item.market, item.symbol)]
                 item = replace(item, target_name=watch.name, target_aliases=watch.aliases)
-                analysis = self.analyzer.analyze(item)
-                if not self.store.save_analysis(item, analysis, utc_now(), previous_rule=previous_rule,
-                                                require_pending=rules and previous_rule is None):
+                analysis = batch.analyze(item)
+                if batch.unavailable and previous_analyzer:
+                    # Never replace a completed analysis just because its requested upgrade failed.
+                    self.store.save_error(item, batch.warning, analyzer=analyzer_id)
                     continue
+                if not self.store.save_analysis(item, analysis, utc_now(), previous_rule=previous_rule,
+                                                require_pending=(rules or batch.unavailable) and previous_rule is None):
+                    continue
+                if batch.unavailable:
+                    self.store.save_error(item, batch.warning, analyzer=analyzer_id)
                 analyzed += 1
             except Exception as exc:
                 self.store.save_error(item, f"{type(exc).__name__}: {exc}", analyzer=analyzer_id)
@@ -157,6 +164,8 @@ class NewsMonitor:
                     errors.append(f"写入告警文件失败: {exc}")
                 alerts.append(alert)
 
+        if batch.unavailable:
+            errors.append(batch.warning)
         return RunSummary(
             fetched=len(collected),
             inserted=inserted,

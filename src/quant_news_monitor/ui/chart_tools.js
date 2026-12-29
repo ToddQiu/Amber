@@ -108,7 +108,7 @@
     if (!chart || chart.mode !== 'daily' || state.portfolioChartLoading) {output.textContent='请先等待日 K 行情加载完成。';return;}
     if (!fields.confirmed.checked) {output.textContent='请先核实发行人与对应份数。';return;}
     if (settings.kind === 'AH' && !['CN:HK','HK:CN'].includes(current.market + ':' + settings.market)) {output.textContent='A/H 对比须为 A 股与港股。';return;}
-    const today = new Date().toLocaleDateString('en-CA');
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(settings.fx_date) || settings.fx_date > today) {output.textContent='请填写有效的汇率日期，不可使用未来日期。';return;}
     const button = form.querySelector('[type=submit]'); button.disabled=true; output.textContent='正在加载对应证券日线…';
     try {

@@ -119,9 +119,12 @@ class DashboardRoutesMixin:
         if not self._trusted_request():
             return
         try:
-            self._dispatch_get()
-        except ReadSnapshotTimeout as exc:
-            self._send_json({"error": str(exc), "retry_after_seconds": 1}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+            try:
+                self._dispatch_get()
+            except ReadSnapshotTimeout as exc:
+                self._send_json({"error": str(exc), "retry_after_seconds": 1}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def _dispatch_get(self) -> None:
         parsed = urlparse(self.path)
@@ -542,6 +545,12 @@ class DashboardRoutesMixin:
     def do_POST(self) -> None:
         if not self._trusted_request():
             return
+        try:
+            self._dispatch_post()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+
+    def _dispatch_post(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/assistant/"):
             if not self._local_assistant():
@@ -891,6 +900,8 @@ class DashboardRoutesMixin:
                 self._send_json({"ok": True}, status=HTTPStatus.CREATED)
                 return
             self._send_json({"error": "接口不存在"}, status=HTTPStatus.NOT_FOUND)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
             self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
         except OSError as exc:
@@ -960,6 +971,8 @@ class DashboardRoutesMixin:
                     self._send_json({"ok": True})
                 return
             self._send_json({"error": "接口不存在"}, status=HTTPStatus.NOT_FOUND)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
         except ValueError as exc:
             self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
@@ -1053,6 +1066,8 @@ class DashboardRoutesMixin:
             "/briefing.css": "briefing.css",
             "/briefing_deck.js": "briefing_deck.js",
             "/briefing_deck.css": "briefing_deck.css",
+            "/briefing_reader.js": "briefing_reader.js",
+            "/briefing_reader.css": "briefing_reader.css",
             "/analysis_skills.js": "analysis_skills.js",
             "/analysis_skills.css": "analysis_skills.css",
             "/annotations.js": "annotations.js",
@@ -1105,15 +1120,37 @@ class DashboardRoutesMixin:
             return
         path = _wa("UI_DIR", UI_DIR) / filename
         try:
+            stat = path.stat()
             payload = path.read_bytes()
             if filename == "index.html":
                 payload = self._index_html(payload)
         except OSError:
             self.send_error(HTTPStatus.NOT_FOUND.value)
             return
+        etag = f'"{hashlib.sha1(payload).hexdigest()[:16]}"'
+        last_modified = self.date_time_string(int(stat.st_mtime))
+        if_none_match = self.headers.get("If-None-Match")
+        if if_none_match:
+            candidates = [token.strip() for token in if_none_match.split(",")]
+            matched = "*" in candidates or any(
+                token == etag or (token.startswith("W/") and token[2:].strip() == etag)
+                for token in candidates
+            )
+        else:
+            matched = filename != "index.html" and self.headers.get("If-Modified-Since") == last_modified
+        if matched:
+            self.send_response(HTTPStatus.NOT_MODIFIED.value)
+            self.send_header("ETag", etag)
+            self.send_header("Last-Modified", last_modified)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            return
         self.send_response(HTTPStatus.OK.value)
         self.send_header("Content-Type", STATIC_TYPES.get(path.suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(payload)))
+        self.send_header("ETag", etag)
+        self.send_header("Last-Modified", last_modified)
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(

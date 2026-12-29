@@ -18,7 +18,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from .analyzers import Analyzer, select_analyzer
+from .analyzers import Analyzer, NewsAnalysisBatch, RuleAnalyzer, select_analyzer
 from .config import load_config
 from .market_scanner import (
     _child_text,
@@ -83,6 +83,11 @@ def _collect_and_analyze_news(
     if errors and not raw_by_asset:
         raise RuntimeError("；".join(errors))
 
+    # The monitor creates a fresh analyzer each poll. Keep the retry deadline
+    # with this workspace's news, never in a process-wide provider switch.
+    retry_at = max((item.get("model_retry_at", "") for item in cached_news
+                    if item.get("fallback_for") == analyzer_name), default="")
+    batch = NewsAnalysisBatch(analyzer, backing_off=_parse_iso_datetime(retry_at) > utc_now())
     analyzed: list[dict[str, Any]] = []
     for asset, articles in raw_by_asset.items():
         for article in articles[:MAX_NEWS_PER_ASSET]:
@@ -104,7 +109,9 @@ def _collect_and_analyze_news(
                 and str(cached.get("title", "")) == item.title
                 and str(cached.get("raw_summary", "")) == item.summary
                 and str(cached.get("published_at", "")) == iso_utc(item.published_at)
-                and str(cached.get("analyzer", "")) == analyzer_name
+                and (cached.get("analyzer") == analyzer_name or (
+                    batch.unavailable and cached.get("fallback_for") == analyzer_name
+                    and cached.get("analyzer") == RuleAnalyzer.analysis_id))
                 and cached.get("relevance_reason","直接提及")==article.get("relevance_reason","直接提及")
                 and int(cached.get("analysis_version", 0)) == ASSET_ANALYSIS_VERSION
             ):
@@ -124,7 +131,7 @@ def _collect_and_analyze_news(
                 analyzed.append(cached_item)
                 continue
             try:
-                analysis = analyzer.analyze(item)
+                analysis = batch.analyze(item)
             except Exception as exc:
                 errors.append(f"{asset} 新闻分析失败：{type(exc).__name__}")
                 continue
@@ -213,6 +220,12 @@ def _collect_and_analyze_news(
                     "direction_basis": "债券价格" if asset == "US5Y" else "标的价格",
                 }
             )
+            if batch.unavailable:
+                if _parse_iso_datetime(retry_at) <= utc_now():
+                    retry_at = iso_utc(utc_now() + timedelta(minutes=5))
+                analyzed[-1].update(fallback_for=analyzer_name, model_retry_at=retry_at)
+    if batch.unavailable:
+        errors.append(batch.warning)
     for asset in failed_assets:
         analyzed.extend(
             copy.deepcopy(item)
@@ -312,7 +325,7 @@ def _fetch_direct_feed_news(
     timeout_seconds: int,
 ) -> list[dict[str, Any]]:
     channel, fixed_publisher, url, base_weight = feed
-    rows = _am("_fetch_rss", _fetch_rss)(url, channel, timeout_seconds)
+    rows = _am("_fetch_rss", _fetch_rss)(url, channel, timeout_seconds, cache_seconds=300)
     cutoff = _am("utc_now", utc_now)() - timedelta(hours=NEWS_LOOKBACK_HOURS)
     terms = ASSET_DEFINITIONS[asset]["terms"]
     articles: list[dict[str, Any]] = []
@@ -321,7 +334,7 @@ def _fetch_direct_feed_news(
         summary = str(row.get("summary") or "").strip()
         title_relevant = _contains_asset_term(title, terms)
         summary_relevant = _contains_asset_term(summary, terms)
-        macro_relevant = channel in {"FXStreet 新闻","FXStreet 分析"} and _sensitive_macro_event(title)
+        macro_relevant = channel in {"FXStreet 新闻","FXStreet 分析","investingLive"} and _sensitive_macro_event(title)
         if not title or not (title_relevant or summary_relevant or macro_relevant):
             continue
         published_at = _parse_feed_datetime(str(row.get("published_at") or ""))

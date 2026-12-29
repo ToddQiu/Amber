@@ -168,6 +168,10 @@ async function refreshFeatureHealth() {
     const result = await api("/api/features");
     renderFeatureHealth(result);
   } catch (error) {
+    if (error?.stale) {
+      window.setTimeout(() => { if (state.currentView === "settings") refreshFeatureHealth(); }, 600);
+      return;
+    }
     status.textContent = `状态读取失败：${error.message}`;
   }
 }

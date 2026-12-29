@@ -79,23 +79,35 @@ class GoogleNewsRssSource:
         self.errors: list[str] = []
 
     def collect(self, watchlist: tuple[WatchItem, ...], max_items: int) -> list[NewsItem]:
-        def collect_watch(watch: WatchItem) -> list[NewsItem]:
-            if self.chinese and watch.market not in {"US", "KR"}:
-                return []
-            locale = _google_locale("CN") if self.chinese else _google_locale(watch.market)
-            params = urllib.parse.urlencode({"q": _expanded_watch_query(watch), **locale})
+        groups: dict[str, list[WatchItem]] = {}
+        for watch in watchlist:
+            if not self.chinese or watch.market in {"US", "KR"}:
+                groups.setdefault("CN" if self.chinese else watch.market, []).append(watch)
+
+        # One RSS search returns up to 100 headlines. Share requests within
+        # each locale, then match and cap each ticker independently.
+        def collect_group(market, watches):
+            # The expanded queries are already grouped. Nested parentheses
+            # make Google return HTTP 200 with an empty RSS channel.
+            query = " OR ".join(_expanded_watch_query(w) for w in watches)
+            params = urllib.parse.urlencode({"q": query, **_google_locale(market)})
             feed_items = _fetch_rss(
                 f"https://news.google.com/rss/search?{params}",
                 self.name,
                 self.timeout_seconds,
                 cache_seconds=self.cache_seconds,
             )
-            relevant = _recent_matching_items(feed_items,watch)
-            return [_to_news_item(raw, watch) for raw in relevant[:max_items]]
+            return [_to_news_item(raw, w) for w in watches
+                    for raw in _recent_matching_items(feed_items, w)[:max_items]]
 
-        # Google News RSS rate-limits parallel bursts; 2 workers plus the
-        # transport's per-host pacing keep one round under the limit.
-        items, self.errors = _collect_watchlist(watchlist, collect_watch, max_workers=2)
+        items, self.errors = [], []
+        for market, group in groups.items():
+            for start in range(0, len(group), 5):
+                watches = group[start:start+5]
+                try:
+                    items.extend(collect_group(market, watches))
+                except Exception as exc:
+                    self.errors.extend(f"{w.symbol}: {type(exc).__name__}: {exc}" for w in watches)
         if self.errors and not items:
             raise RuntimeError("；".join(self.errors[:3]))
         return items

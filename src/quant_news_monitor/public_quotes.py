@@ -27,11 +27,12 @@ def cnbc_quote(symbol, timeout):
 
 
 def cnbc_us_price(symbol, timeout, *, allow_stale=False, now=None):
-    from .us_sessions import us_quote_fields
+    from .us_sessions import session_at, us_quote_fields, us_scheduled_periods
     code = CNBC_INDICES.get(symbol, symbol)
     row = cnbc_quote(code, timeout)
     kind = "INDEX" if symbol in CNBC_INDICES else "STOCK"
-    if row.get("symbol") != code or row.get("type") != kind or row.get("currencyCode") != "USD":
+    if (row.get("symbol") != code or row.get("type") != kind or row.get("currencyCode") != "USD"
+            or row.get("countryCode", "US") != "US"):
         raise ValueError("CNBC 行情类别或币种不符")
     source = {"symbol": symbol, "currency": "USD", "source": "CNBC", "source_url": "https://www.cnbc.com/quotes/" + code}
     if kind == "INDEX" and allow_stale and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(row.get("last_time"))):
@@ -54,14 +55,24 @@ def cnbc_us_price(symbol, timeout, *, allow_stale=False, now=None):
         price = float(str(data["last"]).replace(",", ""))
         if stamp.tzinfo is None or not math.isfinite(price) or price <= 0:
             raise ValueError("CNBC 无有效价格或时间")
+        # A just-traded CNBC tick can lead the PC clock by a fraction of a
+        # second. Wait for its actual time; never relabel or move the trade.
+        lead = (stamp - (now or datetime.now(timezone.utc))).total_seconds()
+        if now is None and 0 < lead <= min(2, timeout):
+            time.sleep(lead)
+        if stamp > (now or datetime.now(timezone.utc)):
+            raise ValueError("CNBC 行情时间在未来")
         return stamp, price
     stamp, regular = tick(row)
     previous = float(str(row.get("previous_day_closing") or 0).replace(",", ""))
     if kind == "INDEX":
-        # Outside regular hours there is no quote younger than 120s; callers
-        # that accept a marked-delayed close pass allow_stale=True.
-        if not allow_stale and not 0 <= (datetime.now(timezone.utc) - stamp).total_seconds() <= 120:
-            raise ValueError("尚未取得当前指数点位")
+        if not allow_stale:
+            received = now or datetime.now(timezone.utc)
+            periods = us_scheduled_periods(received)
+            if (session_at(periods, received.timestamp()) != "regular"
+                    or session_at(periods, stamp.timestamp()) != "regular"
+                    or not 0 <= (received - stamp).total_seconds() <= 30):
+                raise ValueError("尚未取得当前指数点位")
         return dict(source, price=regular, quote_time=stamp.isoformat(), previous_close=previous or None,
                     change=regular-previous if previous else None, change_pct=(regular/previous-1)*100 if previous else None)
     meta = dict(symbol=symbol, currency="USD", exchangeTimezoneName="America/New_York", instrumentType="EQUITY",
@@ -71,10 +82,18 @@ def cnbc_us_price(symbol, timeout, *, allow_stale=False, now=None):
     if phase := {"PRE_MKT": "pre", "POST_MKT": "post"}.get(extra.get("type")):
         when, price = tick(extra)
         latest.update({phase+"MarketTime": when.timestamp(), phase+"MarketPrice": price})
-    fields = us_quote_fields({"meta":meta}, latest=latest)
+    fields = us_quote_fields({"meta":meta}, latest=latest, now=now)
     if fields.get("status") != "live" or fields.get("quote_session") == "overnight":
         raise ValueError("CNBC 暂无本时段实时成交")
-    return {**source, **fields, "source_note": "CNBC · " + str(extra.get("source") or row.get("exchange") or "美股行情")}
+    venue = extra.get("source") if fields["quote_session"] in {"pre", "post"} else row.get("exchange")
+    if fields["quote_session"] == "regular":
+        from .us_sessions import number
+        for key in ("high", "low"):
+            value = number(str(row.get(key)).replace(",", ""))
+            if value and value > 0 and (value >= regular if key == "high" else value <= regular):
+                fields["day_" + key] = value
+        fields["name"] = row.get("altName") or row.get("name")
+    return {**source, **fields, "source_note": "CNBC · " + str(venue or "美股行情")}
 
 
 def fetch_korean_quote(symbol, timeout, *, now=None):

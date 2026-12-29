@@ -136,7 +136,7 @@ def render_digest_pdf(record, destination, fonts, text):
                                            ('验证', 'validation', 10, 2)]:
                 if item.get(key):
                     used += write(f'{label}｜{item[key]}', 32, top+used+1, 574,
-                                  size=size, lines=lines) + 1
+                                  size=size, lines=lines, url=item.get(key + '_url')) + 1
             write(item.get('meta'), 32, top+used+1, 574, size=7.5, lines=1, color=MUTED)
             rule(top+139, 32, 574)
         if inline_sectors:

@@ -180,16 +180,19 @@ ASSET_QUOTE_JUMP_RULES: dict[str, dict[str, float]] = {
 ASSET_ALERT_COOLDOWN_SECONDS = 15 * 60
 
 
+_MACRO_FEED = ("investingLive", "investingLive", "https://www.forexlive.com/feed/news/", 0.92)
+_COMMODITIES_FEED = ("Investing.com 商品", "Investing.com", "https://www.investing.com/rss/news_11.rss", 0.92)
 DIRECT_NEWS_FEEDS: dict[str, tuple[tuple[str, str, str, float], ...]] = {
     "US5Y": (
         ("Yahoo Finance RSS", "", "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EFVX&region=US&lang=en-US", 0.92),
-        ("FXStreet 新闻", "FXStreet", "https://www.fxstreet.com/rss/news", 1.00),
-        ("FXStreet 分析", "FXStreet", "https://www.fxstreet.com/rss/analysis", 0.92),
+        ("Google News 美债", "", "https://news.google.com/rss/search?q=treasury+yield+when:3d&hl=en-US&gl=US&ceid=US:en", 0.90),
+        _MACRO_FEED,
     ),
     "OIL": (
         ("Yahoo Finance RSS", "", "https://feeds.finance.yahoo.com/rss/2.0/headline?s=CL%3DF&region=US&lang=en-US", 0.92),
-        ("EIA Today in Energy", "EIA", "https://www.eia.gov/rss/todayinenergy.xml", 1.10),
-        ("FXStreet 新闻", "FXStreet", "https://www.fxstreet.com/rss/news", 1.00),
+        ("OilPrice", "OilPrice", "https://oilprice.com/rss/main", 0.95),
+        _COMMODITIES_FEED,
+        _MACRO_FEED,
     ),
     "GOLD": (
         (
@@ -198,8 +201,8 @@ DIRECT_NEWS_FEEDS: dict[str, tuple[tuple[str, str, str, float], ...]] = {
             "https://feeds.finance.yahoo.com/rss/2.0/headline?s=GC%3DF&region=US&lang=en-US",
             0.92,
         ),
-        ("FXStreet 新闻", "FXStreet", "https://www.fxstreet.com/rss/news", 1.00),
-        ("FXStreet 分析", "FXStreet", "https://www.fxstreet.com/rss/analysis", 0.92),
+        _COMMODITIES_FEED,
+        _MACRO_FEED,
         ("Gold-Eagle", "Gold-Eagle", "https://www.gold-eagle.com/rss.xml", 0.82),
     ),
     "BTC": (
@@ -219,7 +222,7 @@ DIRECT_NEWS_FEEDS: dict[str, tuple[tuple[str, str, str, float], ...]] = {
             0.88,
         ),
         ("Blockworks RSS", "Blockworks", "https://blockworks.co/feed", 0.95),
-        ("FXStreet 新闻", "FXStreet", "https://www.fxstreet.com/rss/news", 1.00),
+        _MACRO_FEED,
     ),
 }
 
@@ -477,17 +480,28 @@ def _eastmoney_treasury_reference(timeout):
     """An independent, timestamped US5Y reference. Never use as a live tick or an FVX bar."""
     source_url = "https://quote.eastmoney.com/stock/171.US5Y.html"
     raw = _am("_read_json", _read_json)(
-        "https://push2.eastmoney.com/api/qt/stock/get?secid=171.US5Y&fields=f43,f57,f58,f59,f60,f86,f107",
+        "https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=171.US5Y&ndays=1"
+        "&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58",
         {"User-Agent": "Mozilla/5.0", "Referer": source_url}, timeout)
     row = raw.get("data") if isinstance(raw, dict) else None
-    if (not isinstance(row, dict) or raw.get("rc") != 0 or row.get("f57") != "US5Y"
-            or row.get("f107") != 171 or row.get("f58") != "美国5年期国债收益率"
-            or row.get("f59") != 4):
+    if (not isinstance(row, dict) or raw.get("rc") != 0 or row.get("code") != "US5Y"
+            or row.get("market") != 171 or row.get("name") != "美国5年期国债收益率"
+            or row.get("decimal") != 4 or row.get("status") != 1):
         return None
-    stamp = datetime.fromtimestamp(int(row["f86"]), timezone.utc)
+    trends = row.get("trends")
+    if not isinstance(trends, list) or not trends or not isinstance(trends[-1], str):
+        return None
+    # The minute label is the end of the interval in Beijing time, not the update time.
+    stamp = datetime.fromtimestamp(int(row["time"]), timezone.utc)
     if not 0 <= (_am("utc_now", utc_now)() - stamp).total_seconds() <= 1800:
         return None
-    price, previous = (float(row[k]) / 10_000 for k in ("f43", "f60"))
+    fields = trends[-1].split(",")
+    if len(fields) < 3:
+        return None
+    end = datetime.strptime(fields[0], "%Y-%m-%d %H:%M").replace(tzinfo=timezone(timedelta(hours=8)))
+    if abs((end - stamp).total_seconds()) > 60:
+        return None
+    price, previous = float(fields[2]), float(row["preClose"])
     if not all(math.isfinite(number) and number > 0 for number in (price, previous)):
         return None
     return {"key":"US5Y", "name":ASSET_DEFINITIONS["US5Y"]["name"], "unit":"年化收益率 %",
@@ -517,17 +531,48 @@ def _tvc_treasury_reference(timeout):
 
 
 def _treasury_reference(timeout):
+    from http.client import HTTPException
+
     latest = None
     for fetch in (_eastmoney_treasury_reference, _tvc_treasury_reference):
         try:
             quote = fetch(timeout)
-        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        except (OSError, HTTPException, ValueError, TypeError, KeyError, OverflowError):
             continue
         if quote and (not latest or quote["price_time"] > latest["price_time"]):
             latest = quote
-            if (_am("utc_now", utc_now)() - datetime.fromisoformat(quote["price_time"])).total_seconds() <= 120:
+            if (_am("utc_now", utc_now)() - datetime.fromisoformat(quote["price_time"])).total_seconds() <= MAX_LIVE_QUOTE_AGE_SECONDS:
                 break
     return latest
+
+
+def _wti_streaming_quote(timeout):
+    """WTI CFD ticks only. Never splice these into the NYMEX futures history."""
+    for venue in ("TVC", "FX"):
+        try:
+            row = _am("_read_json", _read_json)(
+                f"https://scanner.tradingview.com/symbol?symbol={venue}%3AUSOIL&fields=name,exchange,"
+                "type,currency,update_mode,close,change_abs,last_bar_update_time",
+                {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout)
+            if (not isinstance(row, dict) or row.get("exchange") != venue or row.get("name") != "USOIL"
+                    or row.get("type") != "commodity" or row.get("currency") != "USD"
+                    or row.get("update_mode") != "streaming"):
+                continue
+            stamp = datetime.fromtimestamp(int(row["last_bar_update_time"]), timezone.utc)
+            age = (_am("utc_now", utc_now)() - stamp).total_seconds()
+            price = float(row["close"])
+            previous = price - float(row["change_abs"])
+            if not 0 <= age <= MAX_LIVE_QUOTE_AGE_SECONDS or not all(
+                    math.isfinite(x) and x > 0 for x in (price, previous)):
+                continue
+            return {"key": "OIL", "name": "WTI 原油 CFD", "symbol": f"{venue}:USOIL",
+                    "currency": "USD", "unit": "USD/桶", "price": price, "price_time": iso_utc(stamp),
+                    "change_pct": (price / previous - 1) * 100, "quote_status": "live",
+                    "source": f"TradingView · {venue}:USOIL",
+                    "source_url": f"https://www.tradingview.com/symbols/{venue}-USOIL/"}
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            continue
+    return None
 
 
 def _uso_reference(timeout):

@@ -6,7 +6,8 @@
   let active = 0;
   const number = value => value == null || value === "" || typeof value === "boolean" ? null : Number.isFinite(Number(value)) ? Number(value) : null;
   const pct = value => `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
-  const snapshotKey = item => JSON.stringify([item.market, item.symbol, item.detected_at, item.quote_time, item.price, item.change_pct, item.relative_volume, item.movement_type]);
+  const snapshotKey = item => JSON.stringify([item.market, item.symbol, item.detected_at, item.quote_time, item.price, item.change_pct, item.relative_volume, item.movement_type,
+    typeof verificationFor === "function" && verificationFor(item)?.evidence?.map(row => [row.fingerprint, row.kind])]);
   const targetKey = item => `${item.market}:${String(item.symbol).toUpperCase()}`;
 
   function assessment(item) {
@@ -125,16 +126,16 @@
   function queueAutomatic(item, retry = false) {
     const key = snapshotKey(item), previous = jobs.get(targetKey(item));
     if (queued.has(key) || previous?.status === "running" || (!retry && previous?.key === key)) return;
-    queued.add(key); queue.push({item, force:retry}); drain();
+    queued.add(key); queue.push({item, key, force:retry}); drain();
   }
 
   function drain() {
     while (active < 2 && queue.length) {
-      const {item, force} = queue.shift(); active++;
+      const {item, key, force} = queue.shift(); active++;
       run(item, force).finally(() => {
-        active--; queued.delete(snapshotKey(item));
+        active--; queued.delete(key);
         const latest = [...document.querySelectorAll(".movement-investigation")].filter(node => node.dataset.target === targetKey(item)).at(-1);
-        if (latest && latest.dataset.snapshot !== snapshotKey(item)) queueAutomatic(latest.movementItem);
+        if (latest && latest.dataset.snapshot !== key) queueAutomatic(latest.movementItem);
         drain();
       });
     }

@@ -244,9 +244,10 @@ class PublicPolicyTests(unittest.TestCase):
 
 class StaticRoutesTests(unittest.TestCase):
     def test_new_routes_reach_static_file_handler(self):
-        for name in ("workbench", "annotations", "indices"):
+        for name in ("workbench", "annotations", "indices", "briefing_reader"):
             for extension in ("js", "css"):
                 handler = Mock()
+                handler.headers = {}
                 handler.wfile = io.BytesIO()
                 with patch.object(Path, "is_file", return_value=True), patch.object(Path, "exists", return_value=True), \
                      patch.object(Path, "read_bytes", return_value=b"/* asset */"):

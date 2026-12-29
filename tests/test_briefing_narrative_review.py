@@ -68,6 +68,18 @@ def prices(market, symbol, period, *, mode, timeout_seconds):
                         {"date": "2026-11-17", "close": 96}]}
 
 
+def test_removed_position_is_not_reintroduced_by_a_previous_report():
+    first = origin()
+    first["focus"] = [{"market": "CN", "symbol": "600519.SS", "role": "holding"}]
+    first["narrative_review"] = build_narrative_review(first, [], calendar=Calendar())
+    assert first["narrative_review"]["tracking"]
+    current = report("2026-11-11", "18:00", kind="close")
+    current["focus"] = [{"market": "US", "symbol": "GS", "role": "holding"}]
+    review = build_narrative_review(current, [first], calendar=Calendar(), chart_fetcher=prices)
+    assert review["items"] == []
+    assert first["narrative_review"]["tracking"][0]["target"] == TARGET
+
+
 def test_next_report_and_fifth_session_use_frozen_baseline_and_independent_cutoffs():
     first = origin()
     first["narrative_review"] = build_narrative_review(first, [], calendar=Calendar())

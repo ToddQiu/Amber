@@ -278,8 +278,8 @@ function renderFreshnessStatus() {
     const rawChange = key === "US5Y" ? asset?.change_bps : asset?.change_pct ?? asset?.change_24h;
     const change = (typeof rawChange === "number" || typeof rawChange === "string" && rawChange.trim() !== "") && Number.isFinite(Number(rawChange)) ? Number(rawChange) : null;
     const changeText = change == null ? "--" : key === "US5Y" ? `${change >= 0 ? "+" : ""}${change.toFixed(2)} bp` : signedPercent(change);
-    const row = el("div", "freshness-quote"), label = el("button", "text-button", key === "OIL" ? reference ? `WTI · ${reference.symbol}` : "WTI 近月期货" : name);
-    if (key === "OIL") label.title = reference ? `${reference.name} · ${reference.unit} · ${reference.source}` : "NYMEX WTI 近月期货 · USD/桶";
+    const row = el("div", "freshness-quote"), label = el("button", "text-button", key === "OIL" ? reference ? `WTI · ${reference.symbol}` : asset?.symbol?.endsWith(":USOIL") ? "WTI 原油 CFD" : "WTI 近月期货" : name);
+    if (key === "OIL") label.title = reference || asset?.symbol?.endsWith(":USOIL") ? `${asset.name} · ${asset.unit} · ${asset.source}` : "NYMEX WTI 近月期货 · USD/桶";
     if (key === "US5Y" && asset?.source) label.title = asset.source;
     row.dataset.asset=key; label.type="button"; label.addEventListener("click",()=>setView("assets"));
     const changeNode = el("strong", `freshness-change ${change == null || change === 0 ? "neutral" : change > 0 ? "positive" : "negative"}`, changeText);
@@ -362,7 +362,7 @@ function renderEventCenter() {
   events.sort((a,b) => (priority ? Number(b.alert)-Number(a.alert) : 0) || (Date.parse(b.time)||0)-(Date.parse(a.time)||0));
   document.getElementById("event-count").textContent = targeted ? `${events.length} 条相关新闻${targeted.refreshError ? ' · 更新失败，保留上次数据' : ''}` : `${events.length} 条动态`;
   document.getElementById("event-more").hidden = events.length <= workbenchState.eventLimit;
-  const visible = events.slice(0, workbenchState.eventLimit), signature = JSON.stringify({target: newsTargetKey, visible});
+  const visible = events.slice(0, workbenchState.eventLimit), signature = JSON.stringify({target: newsTargetKey, visible, checks:latestVerifications()});
   if (signature === workbenchState.eventSignature) return;
   workbenchState.eventSignature = signature;
   container.replaceChildren();
@@ -384,6 +384,7 @@ function renderEventCenter() {
     body.append(button);
     if (event.kind === "movement") appendMovementExplanation(body,item);
     else body.append(el("p", "", event.kind === "news" ? newsAnalysisPreview(item) || "暂无已核实结论" : item.reason_summary || item.analysis_summary || "暂无已核实结论"));
+    if (event.kind === "news" && newsVerificationLabel(item)) appendVerification(body,item,{news:true});
     const evidence = el("div", "event-row-evidence");
     evidence.append(el("span", "", `${instrumentLabel(item)} · ${marketLabels[item.market] || item.market || ""}`));
     if (event.kind === "movement") {
