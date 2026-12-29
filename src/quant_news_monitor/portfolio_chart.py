@@ -994,6 +994,7 @@ def build_technical_analysis(
     overlays = [
         {"key": "ma5", "label": "MA5", "values": _rounded_series(ma5_series)},
         {"key": "ma20", "label": "MA20", "values": _rounded_series(ma20_series)},
+        {"key": "ma60", "label": "MA60", "values": _rounded_series(ma60_series)},
     ]
     if vwap_series:
         overlays.append(

@@ -15,7 +15,7 @@ const PORTFOLIO_CHART_CONFIG = {
 };
 const PORTFOLIO_CHART_INTERVAL_LABELS = { "1m": "1 分钟", "5m": "5 分钟", "10m": "10 分钟", "15m": "15 分钟", "30m": "30 分钟", "60m": "60 分钟", "1d": "日线", "1wk": "周线", trading_day: "日净值" };
 const PORTFOLIO_INTRADAY_INTERVALS = ["1m", "5m", "10m", "15m", "30m", "60m"];
-const PORTFOLIO_OVERLAY_COLORS = { ma5: "#8b5b0b", ma20: "#27738d", vwap: "#7c5ca8" };
+const PORTFOLIO_OVERLAY_COLORS = { ma5: "#8b5b0b", ma20: "#27738d", ma60: "#c05621", vwap: "#7c5ca8" };
 
 // Identity is market + code, never an editable display name (e.g. PALU named PANW).
 const instrumentBriefs = new Map([
@@ -3176,6 +3176,12 @@ function bindControls() {
       loadPortfolioChart();
   });
   const portfolioChartCanvas = document.getElementById("portfolio-chart-canvas");
+  document.querySelectorAll("#portfolio-chart-ma-toggles input[data-ma-overlay]").forEach((input) => {
+    input.addEventListener("change", () => {
+      setPortfolioMaOverlayVisibility(input.dataset.maOverlay, input.checked);
+      if (state.portfolioChartData) drawPortfolioChart(portfolioChartCanvas, state.portfolioChartData);
+    });
+  });
   document.getElementById("portfolio-chart-window").addEventListener("input", (event) => {
     state.portfolioChartWindowStart = Number(event.target.value) === Number(event.target.max) ? null : Number(event.target.value);
     state.portfolioChartHoverIndex = null;

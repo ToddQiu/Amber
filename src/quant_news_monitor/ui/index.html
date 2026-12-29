@@ -1506,6 +1506,13 @@
           <div class="segmented-control portfolio-chart-periods" id="portfolio-chart-periods" aria-label="切换行情周期"></div>
         </div>
       </div>
+      <div class="portfolio-chart-ma-toggles" id="portfolio-chart-ma-toggles" aria-label="均线显示开关" hidden>
+        <span>均线</span>
+        <label><input type="checkbox" data-ma-overlay="ma5" checked><span class="ma-dot" style="background:#8b5b0b"></span>MA5</label>
+        <label><input type="checkbox" data-ma-overlay="ma20" checked><span class="ma-dot" style="background:#27738d"></span>MA20</label>
+        <label><input type="checkbox" data-ma-overlay="ma60" checked><span class="ma-dot" style="background:#c05621"></span>MA60</label>
+        <span class="portfolio-chart-ma-hint">仅日 K / 周 K 显示，收盘价均线</span>
+      </div>
       <div class="portfolio-chart-metrics" aria-label="区间行情摘要">
         <div><span id="portfolio-chart-high-label">区间最高</span><strong id="portfolio-chart-high">--</strong></div>
         <div><span id="portfolio-chart-low-label">区间最低</span><strong id="portfolio-chart-low">--</strong></div>
