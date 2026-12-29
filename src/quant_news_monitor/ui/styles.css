@@ -754,6 +754,12 @@ button.movement-company-name:hover { color: var(--info); }
 .portfolio-chart-modes select:disabled { color: var(--faint); cursor: not-allowed; }
 .portfolio-chart-periods { height: 32px; flex: 0 0 auto; }
 .portfolio-chart-periods button { min-width: 48px; padding: 0 9px; font-size: 11px; font-weight: 750; }
+.portfolio-chart-ma-toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; color: var(--muted); font-size: 11px; font-weight: 750; }
+.portfolio-chart-ma-toggles[hidden] { display: none; }
+.portfolio-chart-ma-toggles label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.portfolio-chart-ma-toggles input { accent-color: var(--accent, #285bb1); }
+.portfolio-chart-ma-toggles .ma-dot { width: 10px; height: 10px; border-radius: 50%; }
+.portfolio-chart-ma-toggles .portfolio-chart-ma-hint { color: var(--faint); font-weight: 600; }
 .portfolio-chart-metrics { min-height: 54px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .portfolio-chart-metrics > div { min-width: 0; padding: 9px 13px; border-right: 1px solid var(--line); }
 .portfolio-chart-metrics > div:first-child { padding-left: 0; }

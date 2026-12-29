@@ -18,6 +18,68 @@ function formatChartVolume(value) {
   return number.toLocaleString("zh-CN", { maximumFractionDigits: 0 });
 }
 
+// 均线叠加开关：仅日 K / 周 K 显示；分时只保留 VWAP。默认沿用此前“MA5、MA20
+// 始终显示”的做法，三条均线默认全开；每条可单独开关，状态持久化到 localStorage。
+const PORTFOLIO_MA_OVERLAY_KEYS = ["ma5", "ma20", "ma60"];
+const PORTFOLIO_MA_OVERLAY_STORAGE_KEY = "quantify.portfolio.chartMaOverlays";
+const PORTFOLIO_MA_OVERLAY_DEFAULTS = { ma5: true, ma20: true, ma60: true };
+
+function resolvePortfolioMaOverlayVisibility(saved) {
+  const visibility = { ...PORTFOLIO_MA_OVERLAY_DEFAULTS };
+  if (saved && typeof saved === "object") {
+    for (const key of PORTFOLIO_MA_OVERLAY_KEYS) {
+      if (typeof saved[key] === "boolean") visibility[key] = saved[key];
+    }
+  }
+  return visibility;
+}
+
+function readPortfolioMaOverlayVisibility() {
+  try {
+    return resolvePortfolioMaOverlayVisibility(JSON.parse(window.localStorage.getItem(PORTFOLIO_MA_OVERLAY_STORAGE_KEY)));
+  } catch (_) {
+    return { ...PORTFOLIO_MA_OVERLAY_DEFAULTS };
+  }
+}
+
+function writePortfolioMaOverlayVisibility(visibility) {
+  try {
+    window.localStorage.setItem(PORTFOLIO_MA_OVERLAY_STORAGE_KEY, JSON.stringify(resolvePortfolioMaOverlayVisibility(visibility)));
+  } catch (_) { /* 隐私模式等场景下仅本次会话生效。 */ }
+}
+
+function setPortfolioMaOverlayVisibility(key, visible) {
+  if (!PORTFOLIO_MA_OVERLAY_KEYS.includes(key)) return readPortfolioMaOverlayVisibility();
+  const visibility = readPortfolioMaOverlayVisibility();
+  visibility[key] = Boolean(visible);
+  writePortfolioMaOverlayVisibility(visibility);
+  return visibility;
+}
+
+function maOverlaysVisibleForMode(mode) {
+  return mode === "daily" || mode === "weekly";
+}
+
+function visiblePortfolioOverlays(overlays, mode) {
+  const list = Array.isArray(overlays) ? overlays : [];
+  if (!maOverlaysVisibleForMode(mode)) return list.filter((overlay) => !PORTFOLIO_MA_OVERLAY_KEYS.includes(overlay?.key));
+  const visibility = readPortfolioMaOverlayVisibility();
+  return list.filter((overlay) => !PORTFOLIO_MA_OVERLAY_KEYS.includes(overlay?.key) || visibility[overlay.key]);
+}
+
+function syncPortfolioMaToggleControls() {
+  const container = document.getElementById("portfolio-chart-ma-toggles");
+  if (!container) return;
+  const item = state.portfolioChartItem;
+  const show = Boolean(item) && maOverlaysVisibleForMode(state.portfolioChartMode) && item.instrument_type !== "CFD";
+  container.hidden = !show;
+  if (!show) return;
+  const visibility = readPortfolioMaOverlayVisibility();
+  container.querySelectorAll("input[data-ma-overlay]").forEach((input) => {
+    input.checked = visibility[input.dataset.maOverlay] !== false;
+  });
+}
+
 function selectPortfolioChartInterval(interval) {
   if (!PORTFOLIO_INTRADAY_INTERVALS.includes(interval) || state.portfolioChartItem?.market === "FUND") return;
   if (state.portfolioChartItem?.instrument_type === "CFD" && interval !== "1m") return;
@@ -70,6 +132,7 @@ function syncPortfolioChartPeriodControls() {
   document.getElementById("portfolio-technical-panel").hidden = isPriceLine;
   document.getElementById("chart-oscillators").hidden = isPriceLine;
   document.getElementById("portfolio-chart-window").setAttribute("aria-label", isPriceLine ? "分时采样历史窗口" : "分钟 K 线历史窗口");
+  syncPortfolioMaToggleControls();
   window.StockChartTools?.syncMode();
 }
 
@@ -396,7 +459,8 @@ function drawPortfolioChart(canvas, data, hoverIndex = null) {
     range.value = String(offset);
     range.setAttribute("aria-valuetext", `${portfolioChartDateLabel(entries[0], true)} 至 ${portfolioChartDateLabel(entries.at(-1), true)}`);
   }
-  const overlays = (data.technical?.overlays || []).map(overlay => ({...overlay, values:(overlay.values || []).slice(offset, offset + visibleCount)}));
+  const visibleOverlays = visiblePortfolioOverlays(data.technical?.overlays || [], data.mode);
+  const overlays = visibleOverlays.map(overlay => ({...overlay, values:(overlay.values || []).slice(offset, offset + visibleCount)}));
   const overlayValues = overlays.flatMap((overlay) => overlay.values).filter((value) => value !== null && Number.isFinite(Number(value))).map(Number);
   const rawHigh = Math.max(...entries.map((entry) => Number(isNav ? entry.nav : isPriceLine ? entry.close : entry.high)), ...overlayValues);
   const rawLow = Math.min(...entries.map((entry) => Number(isNav ? entry.nav : isPriceLine ? entry.close : entry.low)), ...overlayValues);
@@ -571,7 +635,7 @@ function drawPortfolioChart(canvas, data, hoverIndex = null) {
     context.stroke();
   }
 
-  canvas._portfolioChartGeometry = { data, entries, offset, left, right, top, bottom, xAt };
+  canvas._portfolioChartGeometry = { data, entries, offset, left, right, top, bottom, xAt, visibleOverlays };
   if (!isPriceLine) window.StockChartTools?.draw(canvas, data, hoverIndex);
 }
 
@@ -613,7 +677,7 @@ function updatePortfolioChartTooltip(event) {
     );
     if (entry.partial) tooltip.append(el("span", "", `不完整周期 · 已有 ${entry.source_points} 根1分钟K线`));
   }
-  const overlayText = (geometry.data.technical?.overlays || []).map((overlay) => {
+  const overlayText = (geometry.visibleOverlays || []).map((overlay) => {
     const value = overlay.values?.[index + geometry.offset];
     return value === null || value === undefined ? null : `${overlay.label} ${formatPortfolioChartValue(value, state.portfolioChartItem, false)}`;
   }).filter(Boolean).join("  ");
