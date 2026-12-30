@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError, as_completed
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from .briefing import INDEXES, _iso, _link, _number, _time, closing_quote
+from .briefing_evidence import INDEXES, _iso, _link, _number, _time, closing_quote
 from .briefing_narrative import _TRANSMISSION
 from .market_sessions import MARKETS, CalendarUnavailable
 

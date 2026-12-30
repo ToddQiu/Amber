@@ -122,7 +122,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_asset_fallback_cannot_restore_a_denied_or_historical_signal(self):
         for title in ("Gold rally denied; gold did not rise", "Gold rises last year"):
-            with self.subTest(title=title), patch("quant_news_monitor.asset_monitor._fetch_asset_news",
+            with self.subTest(title=title), patch("quant_news_monitor.asset_signals._fetch_asset_news",
                 return_value=[{"title": title, "summary": "", "url": "https://example.com/gold", "source": "test", "published_at": self.now}]):
                 news, errors = _collect_and_analyze_news(RuleAnalyzer(), 1)
                 gold = next(item for item in news if item["asset"] == "GOLD")

@@ -31,8 +31,8 @@ class CredentialsTests(unittest.TestCase):
 
     def test_encrypted_save_load_clear_and_no_config_or_repr_leak(self):
         before = self.path.read_bytes()
-        with patch('quant_news_monitor.trump_monitor._protect_windows', return_value=b'encrypted') as protect, \
-             patch('quant_news_monitor.trump_monitor._unprotect_windows', return_value=KEY.encode()):
+        with patch('quant_news_monitor.windows_dpapi._protect_windows', return_value=b'encrypted') as protect, \
+             patch('quant_news_monitor.windows_dpapi._unprotect_windows', return_value=KEY.encode()):
             self.store.save(KEY)
             protect.assert_called_once_with(KEY.encode())
             self.assertEqual(self.store.path.read_bytes(), b'encrypted')
@@ -57,7 +57,7 @@ class CredentialsTests(unittest.TestCase):
     def test_corrupt_or_another_user_secret_does_not_break_config_and_error_is_safe(self):
         self.store.path.parent.mkdir()
         self.store.path.write_bytes(b'broken')
-        with patch('quant_news_monitor.trump_monitor._unprotect_windows', side_effect=OSError(KEY)):
+        with patch('quant_news_monitor.windows_dpapi._unprotect_windows', side_effect=OSError(KEY)):
             self.assertIsNone(load_config(self.path).analysis.api_key)
             status = self.store.status()
             self.assertFalse(status['configured'])
@@ -65,7 +65,7 @@ class CredentialsTests(unittest.TestCase):
             self.assertNotIn(KEY, json.dumps(status))
 
     def test_invalid_input_never_calls_protector(self):
-        with patch('quant_news_monitor.trump_monitor._protect_windows') as protect:
+        with patch('quant_news_monitor.windows_dpapi._protect_windows') as protect:
             for value in (None, 4, '', 'short', KEY + '\nextra', 'x' * 4097):
                 with self.subTest(value=type(value).__name__), self.assertRaises(ValueError):
                     self.store.save(value)
@@ -115,8 +115,8 @@ class CredentialsTests(unittest.TestCase):
             except HTTPError as error: response = error
             with response: return response.status, json.load(response)
         try:
-            with patch('quant_news_monitor.trump_monitor._protect_windows', return_value=b'encrypted'), \
-                 patch('quant_news_monitor.trump_monitor._unprotect_windows', return_value=KEY.encode()):
+            with patch('quant_news_monitor.windows_dpapi._protect_windows', return_value=b'encrypted'), \
+                 patch('quant_news_monitor.windows_dpapi._unprotect_windows', return_value=KEY.encode()):
                 status, body = request({'api_key': KEY})
                 self.assertEqual(status, 200)
                 self.assertTrue(body['configured'])
@@ -126,7 +126,7 @@ class CredentialsTests(unittest.TestCase):
                 self.assertFalse(body['configured'])
                 status, _ = request({'api_key': KEY, 'clear': True})
                 self.assertEqual(status, 400)
-            with patch('quant_news_monitor.trump_monitor._protect_windows', side_effect=OSError(KEY)):
+            with patch('quant_news_monitor.windows_dpapi._protect_windows', side_effect=OSError(KEY)):
                 status, body = request({'api_key': KEY})
                 self.assertEqual(status, 400)
                 self.assertNotIn(KEY, json.dumps(body))

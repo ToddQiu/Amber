@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from xml.etree.ElementTree import ParseError
 from zoneinfo import ZoneInfo
 
-from .briefing import INDEXES, MAX_NEWS, MAX_QUOTES, _iso, _time, data_gaps, focus_signals, relevant_targets, select_news, verified_events
+from .briefing_evidence import INDEXES, MAX_NEWS, MAX_QUOTES, _iso, _time, data_gaps, focus_signals, relevant_targets, select_news, verified_events
 from .briefing_editorial import build_sections, index_commentary
 from .briefing_front import lead_news, morning_news_picks, portfolio_moves, selected_books
 from .briefing_market_detail import build_market_detail

@@ -33,7 +33,7 @@ def payload():
 
 
 def market():
-    with patch("quant_news_monitor.asset_monitor._read_json", return_value=payload()):
+    with patch("quant_news_monitor.asset_quotes._read_json", return_value=payload()):
         return _fetch_oil_market_data(1)
 
 
@@ -43,7 +43,8 @@ class OilQuoteTests(unittest.TestCase):
         current = datetime(2026, 11, 30, 15, tzinfo=timezone.utc)
         clock = self.enterContext(patch(f"{__name__}.datetime", wraps=datetime))
         clock.now.return_value = current
-        self.enterContext(patch("quant_news_monitor.asset_monitor.utc_now", return_value=current))
+        for module in ("asset_monitor", "asset_quotes", "asset_signals"):
+            self.enterContext(patch(f"quant_news_monitor.{module}.utc_now", return_value=current))
         self.enterContext(patch("quant_news_monitor.asset_monitor._cnbc_live_asset", return_value=None))
         self.enterContext(patch("quant_news_monitor.asset_monitor._uso_reference", return_value=None))
         self.cfd = self.enterContext(patch("quant_news_monitor.asset_monitor._wti_streaming_quote", return_value=None))
@@ -54,7 +55,7 @@ class OilQuoteTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         data = dict(exchange="TVC", name="USOIL", type="commodity", currency="USD",
                     update_mode="streaming", close=81, change_abs=1, last_bar_update_time=now.timestamp()-5)
-        with patch("quant_news_monitor.asset_monitor._read_json", return_value=data) as read:
+        with patch("quant_news_monitor.asset_quotes._read_json", return_value=data) as read:
             tick = _wti_streaming_quote(1)
             self.assertEqual(tick["symbol"], "TVC:USOIL")
             self.assertAlmostEqual(tick["change_pct"], 1.25)
@@ -75,7 +76,7 @@ class OilQuoteTests(unittest.TestCase):
 
     def test_quote_retains_provider_time_contract_and_delayed_status(self):
         raw = payload()
-        with patch("quant_news_monitor.asset_monitor._read_json", return_value=raw) as fetch:
+        with patch("quant_news_monitor.asset_quotes._read_json", return_value=raw) as fetch:
             data = _fetch_oil_market_data(1)
         self.assertIn("CL%3DF?interval=5m", fetch.call_args.args[0])
         self.assertEqual(data.symbol, "CL=F")
@@ -95,7 +96,7 @@ class OilQuoteTests(unittest.TestCase):
             with self.subTest(change=change):
                 raw = payload()
                 raw["chart"]["result"][0]["meta"].update(change)
-                with patch("quant_news_monitor.asset_monitor._read_json", return_value=raw):
+                with patch("quant_news_monitor.asset_quotes._read_json", return_value=raw):
                     with self.assertRaises(ValueError):
                         _fetch_oil_market_data(1)
 
@@ -108,7 +109,7 @@ class OilQuoteTests(unittest.TestCase):
         quote["close"][4] = None
         quote["close"][5] = float("nan")
         result["timestamp"][6] = result["timestamp"][7]
-        with patch("quant_news_monitor.asset_monitor._read_json", return_value=raw):
+        with patch("quant_news_monitor.asset_quotes._read_json", return_value=raw):
             data = _fetch_oil_market_data(1)
         self.assertEqual(len(data.bars), 297)
         self.assertEqual(len(set(bar.timestamp for bar in data.bars)), 297)
@@ -207,7 +208,7 @@ class OilNewsTests(unittest.TestCase):
             return [{"title": "Crude oil inventories fall", "summary": "EIA petroleum data",
                      "source": "EIA", "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
                      "published_at": datetime.now(timezone.utc)}] if asset == "OIL" else []
-        with patch("quant_news_monitor.asset_monitor._fetch_asset_news", side_effect=fetched):
+        with patch("quant_news_monitor.asset_signals._fetch_asset_news", side_effect=fetched):
             news, errors = _collect_and_analyze_news(RuleAnalyzer(), 1)
         self.assertEqual(errors, [])
         self.assertEqual(len(news), 1)

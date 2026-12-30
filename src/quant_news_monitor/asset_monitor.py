@@ -1,45 +1,41 @@
+"""Schedule cross-asset quotes, analysis and local alerts."""
 from __future__ import annotations
 
 import copy
-import json
 import math
-import re
-import statistics
 import threading
 import time
-import urllib.parse
-import urllib.request
-import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timedelta, timezone
-from difflib import SequenceMatcher
-from html.parser import HTMLParser
+from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .analyzers import Analyzer, select_analyzer
-from .config import load_config
-from .market_scanner import (
-    _child_text,
-    _direct_news_url,
-    _feed_datetime,
-    _looks_like_article,
-    _source_from_url,
+from .analyzers import select_analyzer
+from .asset_quotes import (
+    ASSET_ALERT_COOLDOWN_SECONDS, ASSET_DEFINITIONS, ASSET_QUOTE_JUMP_RULES, AssetMarketData,
+    HISTORY_INTERVAL_SECONDS, MAX_LIVE_QUOTE_AGE_SECONDS, MAX_NEWS_PER_ASSET, NEWS_INTERVAL_SECONDS,
+    OIL_PRICE_INTERVAL_SECONDS, PRICE_INTERVAL_SECONDS, PriceBar, SLOW_ASSET_INTERVALS, TREASURY_LAST_SECONDS,
+    _cnbc_live_asset, _fetch_btc_market_data, _fetch_gold_market_data, _fetch_oil_market_data,
+    _fetch_treasury_market_data, _oil_perpetual_reference, _treasury_reference, _uso_reference, _wti_streaming_quote,
 )
-from .models import NewsItem, iso_utc, news_event_key, utc_now
-from .sources import _fetch_rss, _parse_feed_datetime
-from .system_notifier import WindowsSystemNotifier
+from .asset_signals import (
+    _analysis_unavailable, _asset_alert_candidate, _build_probabilities, _collect_and_analyze_news,
+    _serialize_market_data, build_asset_outlooks,
+)
+from .config import load_config
+from .models import iso_utc, utc_now
 from .research_ledger import ResearchLedger, RecordingAnalyzer
-from .news_transport import news_http
 from .startup_cache import SnapshotStore
+from .system_notifier import WindowsSystemNotifier
 
-
-from .asset_quotes import *  # noqa: F401,F403
-from .asset_quotes import _treasury_reference
-from .asset_quotes import _NextDataParser, _bar_at_or_before, _clamp, _cnbc_live_asset, _delayed_analysis_unavailable, _delayed_quote_status, _fetch_btc_market_data, _fetch_delayed_market_data, _fetch_gold_market_data, _fetch_oil_market_data, _fetch_treasury_market_data, _market_data_from_bars, _merge_live_price, _oil_perpetual_reference, _parse_iso_datetime, _percent_change, _read_json, _return_for_minutes, _uso_reference, _wti_streaming_quote
-from .asset_signals import *  # noqa: F401,F403
-from .asset_signals import _aggregate_news, _analysis_unavailable, _article_quality, _asset_alert_candidate, _asset_anomaly_metrics, _asset_event_category, _asset_event_label, _build_probabilities, _canonical_url_key, _clean_article_url, _collect_and_analyze_news, _contains_asset_term, _contains_pattern, _deduplicate_asset_articles, _ema, _fetch_asset_news, _fetch_bing_asset_news, _fetch_direct_feed_news, _fetch_nation_gold_policy_news, _headline_actions, _live_analysis_unavailable, _looks_like_gold_company_news, _momentum_scale, _news_direction, _normalized_story_title, _oil_inventory_text, _oil_news_direction, _oil_news_reason, _oil_rule_evidence, _parse_nation_gold_policy_page, _probability_drivers, _publisher_weight, _realized_volatility, _rsi, _same_news_story, _select_asset_articles, _sensitive_macro_event, _serialize_market_data, _strip_html, _treasury_news_direction, _trend_signal
+# Preserve the original imports used by existing data consumers.
+from .asset_quotes import ASSET_ANALYSIS_VERSION, _delayed_quote_status, _parse_iso_datetime, _read_json
+from .asset_signals import (
+    _aggregate_news, _asset_anomaly_metrics, _asset_event_category, _deduplicate_asset_articles,
+    _fetch_asset_news, _fetch_direct_feed_news, _looks_like_gold_company_news, _news_direction,
+    _parse_nation_gold_policy_page, _same_news_story, _select_asset_articles,
+)
 
 
 class CrossAssetMonitor:

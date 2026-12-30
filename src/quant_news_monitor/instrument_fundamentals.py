@@ -139,9 +139,8 @@ def _holdings_classification(positions, market):
 
 
 def foreign_fund_evidence(symbol, today):
-    from .etf_sources import holdings_source, _http
     from .etf_research import parse_import
-    from .etf_issuers import SUPPORTED, fetch_issuer_fund
+    from .etf_issuers import SUPPORTED, _http, fetch_issuer_fund, holdings_source
     if symbol in SUPPORTED:
         fund = fetch_issuer_fund(symbol, _http, today)
         positions = sorted(fund['holdings'], key=lambda row: -row['weight'])

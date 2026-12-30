@@ -11,7 +11,7 @@ class OilEvidenceTests(unittest.TestCase):
         article = {"title": title, "summary": summary, "source": "EIA",
             "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
             "published_at": datetime(2026, 11, 30, tzinfo=timezone.utc), "relevance_reason": relevance}
-        with patch("quant_news_monitor.asset_monitor._fetch_asset_news",
+        with patch("quant_news_monitor.asset_signals._fetch_asset_news",
                    side_effect=lambda asset, timeout, **kwargs: [article] if asset == "OIL" else []):
             rows, errors = _collect_and_analyze_news(RuleAnalyzer(), 1, cached)
         self.assertEqual(errors, [])

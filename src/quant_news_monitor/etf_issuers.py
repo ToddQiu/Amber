@@ -14,12 +14,30 @@ from html import unescape
 from urllib.parse import urlsplit
 
 from .etf_research import holding_key, holding_type, parse_import
-from .news_transport import retry_delay
+from .news_transport import NewsHttpClient, retry_delay
 
 
 SUPPORTED = {"SOXL", "INTW", "GDXU", "BUG", "AIPO", "ARKK"}
 _INTW_LOCK = threading.Lock()
 _INTW_CACHE = {}
+
+
+_http = NewsHttpClient()
+ISHARES = {
+    "SOXX": "239705/ishares-phlx-semiconductor-etf",
+    "IGV": "239771/ishares-expanded-tech-software-sector-etf",
+    "IVV": "239726/ishares-core-sp-500-etf",
+    "IWM": "239710/ishares-russell-2000-etf",
+}
+SPDR = {"SPY", "XSW", "XLK", "XLF", "XLE", "XLV", "XLI", "XLP", "XLY", "XLU", "XLB", "XLRE", "XLC", "XBI", "XSD", "KRE"}
+
+
+def holdings_source(symbol):
+    if symbol in ISHARES:
+        return f"https://www.ishares.com/us/products/{ISHARES[symbol]}/latest-holdings.csv", ".csv"
+    if symbol in SPDR:
+        return f"https://www.ssga.com/library-content/products/fund-data/etfs/us/holdings-daily-us-en-{symbol.lower()}.xlsx", ".xlsx"
+    return None
 
 
 def _day(value):

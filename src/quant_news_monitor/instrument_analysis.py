@@ -122,7 +122,7 @@ def _public_news(config, market, symbol, name, now):
 def _technical_evidence(app, market, symbol, now, *, fresh=False):
     if market not in MARKETS:
         return None
-    from .briefing import closing_quote
+    from .briefing_evidence import closing_quote
 
     try:
         session = _TECHNICAL_CALENDAR.last_completed(market, now)

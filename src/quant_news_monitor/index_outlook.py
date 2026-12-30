@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
-from .asset_monitor import _clamp, _news_direction, _rsi, _trend_signal
+from .asset_quotes import _clamp
+from .asset_signals import _news_direction, _rsi, _trend_signal
 from .models import iso_utc, utc_now
 from .portfolio_chart import fetch_portfolio_chart, _fetch_backup_chart
 from .sources import _fetch_rss, _parse_feed_datetime

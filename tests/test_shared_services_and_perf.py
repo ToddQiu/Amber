@@ -72,6 +72,104 @@ class SharedServicesAndPerfTests(unittest.TestCase):
         todd_ticket = self.server.accounts.invite("Todd")
         self.todd = self.server.accounts.activate("Todd", "todd-password-1234", ticket=todd_ticket)
 
+    def test_admin_book_does_not_keep_a_retired_owner_or_reopen_member_access(self):
+        owner = self.server.member_state(self.todd)
+        old = self.server.shared_state("stock", self.owner_state, "default", owner=owner)
+        with patch.object(old, "shutdown", wraps=old.shutdown) as shutdown:
+            self.server.set_member_enabled(self.todd, False)
+            shutdown.assert_called_once()
+        self.assertNotIn(old, self.server._shared_states.values())
+        reopened = self.server.admin_workspace("member:" + self.todd)
+        self.assertIsNot(reopened, owner)
+        with self.assertRaises(PermissionError):
+            self.server.member_state(self.todd)
+        new = self.server.shared_state("stock", self.owner_state, "default", owner=reopened)
+        self.assertIs(new.owner, reopened)
+        self.assertIs(new.portfolio_monitor.monitor, reopened.portfolio_monitor)
+        self.server.set_member_enabled(self.todd, True)
+        self.assertIs(self.server.member_state(self.todd), reopened)
+
+    def test_group_switch_retires_private_views_and_preserves_other_members(self):
+        private = self.server.member_state(self.todd)
+        group = self.server.member_state(self.jack)
+        admin_view = self.server.shared_state("stock", self.owner_state, "default", owner=private)
+        other = self.server.shared_state(self.jack, group, "default")
+        self.server.accounts.set_group("Todd", self.mh)
+        self.assertIs(self.server.member_state(self.todd), group)
+        self.assertNotIn(admin_view, self.server._shared_states.values())
+        self.assertIs(self.server.shared_state(self.jack, group, "default"), other)
+        self.server.accounts.set_group("Todd", None)
+        restored = self.server.member_state(self.todd)
+        self.assertIsNot(restored, private)
+        self.assertIs(self.server.shared_state("stock", self.owner_state, "default", owner=restored).owner, restored)
+
+    def test_directory_uses_the_same_group_identity_as_member_resolution(self):
+        self.server.accounts.remove_group(self.mh)
+        group_id = self.server.accounts.create_group("mh")
+        self.server.accounts.set_group("Jack", group_id)
+        group = self.server.member_state(self.jack)
+        selectors = {key for key, _, _ in self.server.active_workspaces()}
+        self.assertNotIn("member:" + self.jack, selectors)
+        self.assertIs(self.server.admin_workspace("group:" + str(group_id)), group)
+
+    def test_group_removal_retires_group_and_both_sides_of_its_views(self):
+        group = self.server.member_state(self.jack)
+        private = self.server.member_state(self.todd)
+        group.translator.set_enabled(True)
+        viewer = self.server.shared_state(self.jack, group, "default")
+        owner = self.server.shared_state("stock", self.owner_state, "default", owner=group)
+        unrelated = self.server.shared_state("stock", self.owner_state, "default", owner=private)
+        with (patch.object(viewer, "shutdown", wraps=viewer.shutdown) as close_viewer,
+              patch.object(owner, "shutdown", wraps=owner.shutdown) as close_owner):
+            self.server.remove_group(str(self.mh))
+            close_viewer.assert_called_once()
+            close_owner.assert_called_once()
+        self.assertTrue(group.config_path.is_file())
+        self.assertNotIn(self.mh, self.server._group_states)
+        self.assertEqual(list(self.server._shared_states.values()), [unrelated])
+        self.assertNotIn(f"group:{self.mh}", self.owner_state.index_monitor._extra_watchers)
+        self.assertNotIn(f"group:{self.mh}", self.owner_state.translator._consumers)
+        with self.assertRaises(PermissionError):
+            self.server.shared_state("stock", self.owner_state, "default", owner=group)
+        self.assertIsNot(self.server.member_state(self.jack), group)
+
+    def test_membership_change_retires_stale_bindings_without_a_new_login(self):
+        private = self.server.member_state(self.todd)
+        group = self.server.member_state(self.jack)
+        self.server.shared_state("stock", self.owner_state, "default", owner=private)
+        self.server.set_member_group("Todd", str(self.mh))
+        self.assertNotIn(self.todd, self.server._member_states)
+        self.assertFalse(self.server._shared_states)
+        self.server.shared_state(self.todd, self.server.member_state(self.todd), "default")
+        self.server.set_member_group("Todd", "")
+        self.assertFalse(self.server._shared_states)
+        self.assertIs(self.server.member_state(self.jack), group)
+        with self.assertRaises(PermissionError):
+            self.server.shared_state(self.todd, group, "default")
+
+    def test_shared_news_accepts_only_aliases_of_positions_in_the_book(self):
+        view = self.server.shared_state(self.jack, self.server.member_state(self.jack), "default")
+        positions = [{"market": "HK", "symbol": "0700.HK"}, {"market": "KR", "symbol": "005930.KS"},
+                     {"market": "CN", "symbol": "invalid"}]
+        with (patch.object(view.config_store, "book", return_value={"positions": positions}),
+              patch.object(self.owner_state, "instrument_news_snapshot") as fetch):
+            view.instrument_news_snapshot("hk", "00700")
+            for market, symbol in [("KR", "005930.KQ"), ("CN", "invalid"), ("HK", "600")]:
+                with self.subTest(symbol=symbol), self.assertRaises(ValueError):
+                    view.instrument_news_snapshot(market, symbol)
+            fetch.assert_called_once_with("HK", "0700.HK")
+
+    def test_retired_workspace_cannot_reregister_shared_subscriptions(self):
+        state = self.server.member_state(self.todd)
+        key = "member:" + self.todd
+        self.server.set_member_enabled(self.todd, False)
+        with self.assertRaisesRegex(ValueError, "工作空间已关闭"):
+            state.index_monitor.configure(["sp500"])
+        state.translator.set_enabled(True)
+        state.translator.start()
+        self.assertNotIn(key, self.owner_state.index_monitor._extra_watchers)
+        self.assertNotIn(key, self.owner_state.translator._consumers)
+
     def test_hosted_workspaces_share_pool_and_preserve_isolation(self):
         mh_state = self.server.member_state(self.jack)
         todd_state = self.server.member_state(self.todd)

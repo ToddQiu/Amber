@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+from .evidence_scope import target_key
 from .adr_monitor import _fetch_yahoo_quote
 from .config_store import ConfigStore
 from .fund_data import fetch_china_fund_quote, fund_nav_is_current
@@ -400,10 +401,12 @@ def build_portfolio_analysis(
     today = (now or utc_now()).astimezone(timezone(timedelta(hours=8))).date().isoformat()
     quotes = {str(item.get("symbol", "")).upper(): item for item in market_snapshot.get("quotes", [])}
     fx_rates = {str(key): float(value) for key, value in (market_snapshot.get("fx_rates") or {}).items()}
-    factors = {
-        (str(item.get("market", "")).upper(), _normalized_symbol(item.get("symbol"))): item.get("trump_factor") or {}
-        for item in watchlist
-    }
+    factors = {key: item.get("trump_factor") or {} for item in watchlist
+               if (key := target_key(item)) is not None}
+    news_by_security = {}
+    for item in news:
+        if (key := target_key(item)) is not None:
+            news_by_security.setdefault(key, []).append(item)
     rows: list[dict[str, Any]] = []
     errors = list(market_snapshot.get("errors") or [])
     for position in positions:
@@ -474,11 +477,8 @@ def build_portfolio_analysis(
             daily_pnl_cny = None
         if quote.get("status") in {"stale", "error", "waiting"}:
             daily_pnl_cny = None
-        related_news = [
-            item for item in news
-            if str(item.get("market", "")).upper() == market
-            and _normalized_symbol(item.get("symbol")) == _normalized_symbol(symbol)
-        ]
+        security = target_key({"market": market, "symbol": symbol})
+        related_news = news_by_security.get(security, [])
         directional_scores = []
         seen_events = set()
         for item in related_news:
@@ -488,7 +488,7 @@ def build_portfolio_analysis(
             if first_directional_event(item, seen_events):
                 directional_scores.append(score)
         news_score = sum(directional_scores) / len(directional_scores) if directional_scores else 0.0
-        trump_factor = factors.get((market, _normalized_symbol(symbol)), {})
+        trump_factor = factors.get(security, {})
         trump_score = float(trump_factor.get("score") or 0.0)
         trend_available = change_pct is not None and quote.get("status") not in {"stale", "error", "waiting"}
         trend_score = max(-1.0, min(1.0, (change_pct or 0) / 5.0))
@@ -738,14 +738,6 @@ def _finite_number(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return result if math.isfinite(result) else None
-
-
-def _normalized_symbol(value: Any) -> str:
-    symbol = str(value or "").upper().rsplit(":", 1)[-1]
-    for suffix in (".KS", ".KQ", ".HK", ".SS", ".SZ"):
-        if symbol.endswith(suffix):
-            return symbol[: -len(suffix)]
-    return symbol
 
 
 def _empty_snapshot(interval_seconds: int) -> dict[str, Any]:

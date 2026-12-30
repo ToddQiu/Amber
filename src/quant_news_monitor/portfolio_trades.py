@@ -5,13 +5,13 @@ import hashlib
 import json
 import uuid
 from datetime import date, datetime, time, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
+from .portfolio_cash import MONEY_STEP, amount, trade_cash_change
 from .portfolio_workspace import normalize_rationale
 
 
-MONEY_STEP = Decimal("0.00000001")
 QUANTITY_STEP = Decimal("0.000001")
 
 
@@ -88,12 +88,6 @@ def number(value, label, *, positive=False):
     if not result.is_finite() or result < 0 or positive and result <= 0 or result > Decimal("1e12"):
         raise ValueError(f"{label}须为{'正数' if positive else '非负数'}，且不超过1万亿")
     return result
-
-
-def amount(value):
-    with localcontext() as context:
-        context.prec = 50
-        return float(value.quantize(MONEY_STEP, rounding=ROUND_HALF_UP))
 
 
 def trade_inputs(values, *, manual=False):
@@ -215,16 +209,8 @@ def trade_details(row):
     action = row["action"]
     opening = row.get("origin") == "opening" or row.get("opening") is True
     closed = action == "sell" and row.get("closed") is True
-    fee, gross = row.get("fee"), row.get("gross_amount")
-    cash_change = None
-    basis = row.get("cost_amount")
-    if fee is not None and gross is not None and action in {"buy", "sell"}:
-        movement = Decimal(str(gross))
-        if action == "buy":
-            movement = -movement
-        cash_change = amount(movement - Decimal(str(fee)))
-        if action == "buy":
-            basis = -cash_change
+    cash_change = trade_cash_change(row)
+    basis = -cash_change if action == "buy" and cash_change is not None else row.get("cost_amount")
     opened = _day(row.get("opened_date"))
     when = _day(row.get("trade_date"))
     label = "建仓" if opening else "清仓" if closed else (

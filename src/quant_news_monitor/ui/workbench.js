@@ -2,12 +2,13 @@
 
 const workbenchState = { eventLimit: 60, eventSignature: "", instrumentNews: null, newsRequest: 0 };
 
-function instrumentNewsSymbol(value) {
-  return String(value || '').trim().toUpperCase().split(':').pop().replace(/\.(KS|KQ|HK|SS|SZ)$/, '');
+function instrumentNewsKey(market, symbol) {
+  // Keep incomplete search inputs stable across re-renders and failed requests.
+  return (positionWhitelistKey(market, symbol) || `${market}:${String(symbol || '').trim()}`).toLowerCase();
 }
 
 function openPortfolioNews(item) {
-  document.getElementById('event-search').value = `${item.market}:${normalizeStockSymbol(item.symbol)}`;
+  document.getElementById('event-search').value = `${item.market}:${item.symbol}`;
   document.getElementById('event-scope').value = 'all';
   document.getElementById('event-sort').value = 'latest';
   workbenchState.eventLimit = 60;
@@ -16,13 +17,17 @@ function openPortfolioNews(item) {
 }
 
 async function loadInstrumentNews(market, symbol) {
-  const key = `${market}:${instrumentNewsSymbol(symbol)}`.toLowerCase(), request = ++workbenchState.newsRequest;
+  const key = instrumentNewsKey(market,symbol), request = ++workbenchState.newsRequest;
   workbenchState.instrumentNews = {key, loading: true, news: [], error: ''};
   workbenchState.eventSignature = '';
   try {
     const result = await api(`/api/news/instrument?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}`);
     if (request !== workbenchState.newsRequest) return;
-    if (`${result.market}:${instrumentNewsSymbol(result.symbol)}`.toLowerCase() !== key || !Array.isArray(result.news)) throw Error('新闻返回的标的不匹配，请重试');
+    // Older instrument endpoints return an unqualified numeric code in the envelope.
+    // Inherit the requested exchange there only; each article keeps its own venue.
+    const venue = /\.(KS|KQ|SS|SZ|BJ)$/.exec(symbol)?.[0];
+    const returned = venue && /^\d+$/.test(result.symbol) ? result.symbol + venue : result.symbol;
+    if (instrumentNewsKey(result.market,returned) !== key || !Array.isArray(result.news)) throw Error('新闻返回的标的不匹配，请重试');
     workbenchState.instrumentNews = {key, loading: false, news: result.news, error: '',
       refreshError: result.news_refresh?.error, lookbackHours: result.lookback_hours};
   } catch (error) {
@@ -310,20 +315,15 @@ function renderFreshnessStatus() {
   renderDataDiagnostics(runtime);
 }
 
-function eventIdentity(item) {
-  // Keep company attribution: one article can have different implications for two companies.
-  return `${item.market || ""}:${normalizeStockSymbol(item.symbol || "")}:${item.fingerprint || item.news_id || item.url || item.id || item.title || ""}`;
-}
-
 function combinedEvents(news, alerts, movements, portfolioAlerts = []) {
   const merged = new Map();
-  for (const item of news) merged.set(eventIdentity(item), {kind:"news", item, time:item.published_at, alert:false});
+  for (const item of news) merged.set(newsDisplayKey(item), {kind:"news", item, time:item.published_at, alert:false});
   for (const item of alerts) {
-    const key = eventIdentity(item), prior = merged.get(key);
+    const key = newsDisplayKey(item), prior = merged.get(key);
     merged.set(key, {kind:"news", item:{...prior?.item,...item}, time:item.alert_created_at || item.published_at || prior?.time, alert:true});
   }
   for (const item of movements) merged.set(`movement:${item.market}:${item.symbol}`, {kind:"movement", item, time:item.observed_at || item.detected_at || item.updated_at || item.quote_time || item.price_time, alert:false});
-  for (const item of portfolioAlerts) merged.set(`portfolio:${item.id}`, {kind:"portfolio", item, time:item.created_at, alert:true});
+  for (const item of portfolioAlerts) merged.set(`portfolio:${item.portfolio_id || item.portfolio_name || ""}:${item.id}`, {kind:"portfolio", item, time:item.created_at, alert:true});
   return [...merged.values()];
 }
 
@@ -332,8 +332,8 @@ function renderEventCenter() {
   if (!container || !state.dashboard) return;
   const search = document.getElementById("event-search").value.trim().toLocaleLowerCase();
   const newsTarget = search.match(/^(cn|hk|us|kr|fund):(.+)$/i);
-  const newsTargetKey = newsTarget ? `${newsTarget[1]}:${instrumentNewsSymbol(newsTarget[2]).toLowerCase()}` : '';
-  if (newsTarget && workbenchState.instrumentNews?.key !== newsTargetKey) loadInstrumentNews(newsTarget[1].toUpperCase(), normalizeStockSymbol(newsTarget[2]));
+  const newsTargetKey = newsTarget ? instrumentNewsKey(newsTarget[1],newsTarget[2]) : '';
+  if (newsTarget && workbenchState.instrumentNews?.key !== newsTargetKey) loadInstrumentNews(newsTarget[1].toUpperCase(), newsTarget[2].trim().toUpperCase());
   const targeted = newsTarget ? workbenchState.instrumentNews : null;
   if (targeted?.loading || targeted?.error) {
     workbenchState.eventSignature = '';
@@ -350,12 +350,12 @@ function renderEventCenter() {
     return;
   }
   const holdingsOnly = document.getElementById("event-scope").value === "holdings";
-  const keys = new Set((state.dashboard.portfolio?.positions || []).map(item => `${item.market}:${normalizeStockSymbol(item.symbol)}`));
+  const book = state.dashboard.portfolio;
+  const held = holdingsOnly && holdingMatcher(book?.positions || []);
   const events = combinedEvents(targeted ? targeted.news : currentNews(), targeted ? [] : state.dashboard.alerts || [], targeted ? [] : state.dashboard.movements || [], targeted ? [] : state.dashboard.portfolio_risk_events || state.dashboard.portfolio?.risk?.events || []).filter(event => {
     const item = event.item;
-    if (holdingsOnly && !keys.has(`${item.market}:${normalizeStockSymbol(item.symbol)}`)) return false;
-    if (newsTarget) return event.kind === 'news' && String(item.market).toLowerCase() === newsTarget[1]
-      && instrumentNewsSymbol(item.symbol) === instrumentNewsSymbol(newsTarget[2]);
+    if (holdingsOnly && (!held(item) || (event.kind === 'portfolio' && !riskBelongsToBook(item,book)))) return false;
+    if (newsTarget) return event.kind === 'news' && instrumentNewsKey(item.market,item.symbol) === newsTargetKey;
     return !search || [instrumentLabel(item),item.title,item.title_zh,item.source,item.analysis_summary,item.reason_summary].join(" ").toLocaleLowerCase().includes(search);
   });
   const priority = document.getElementById("event-sort").value === "priority";
@@ -516,8 +516,10 @@ function renderHoldingFocus(events) {
   const activeEvent = document.activeElement?.closest?.("[data-holding-event]")?.dataset.holdingEvent;
   const data = state.dashboard || {}, positions = data.portfolio?.positions || [];
   const visible = overviewPortfolioVisible(data.portfolio), shown = events.slice(0,3);
+  const byKey = new Map(positions.map(position => [instrumentKey(position), position]));
+  byKey.delete("");
   const related = shown.map(item => {
-    const position = positions.find(row => row.market === item.market && normalizeStockSymbol(row.symbol) === normalizeStockSymbol(item.symbol)) || {};
+    const position = byKey.get(instrumentKey(item)) || {};
     return [position.market, position.symbol, position.name, position.quantity, instrumentName(position), instrumentBrief(position), instrumentEarningsInfo(position)];
   });
   const signature = JSON.stringify([visible, data.portfolio?.id, data.portfolio?.name, events.length,
@@ -536,7 +538,7 @@ function renderHoldingFocus(events) {
   if (events.length) focus.append(el("p","holding-focus-scope",`${data.portfolio?.name || "当前组合"} · 当前新闻窗口 ${events.length} 条关联记录${events.length>3 ? " · 展示重点 3 条" : ""}${state.liveNews?._startup_cache || !state.liveNews && data._startup_cache ? " · 上次缓存，待更新" : ""}`));
   if (!events.length) focus.append(el("p", "quiet-note", positions.length ? "当前窗口暂无匹配事件" : "尚未录入持仓"));
   shown.forEach(item => {
-    const position=positions.find(row=>row.market===item.market && normalizeStockSymbol(row.symbol)===normalizeStockSymbol(item.symbol));
+    const position=byKey.get(instrumentKey(item));
     focus.append(renderHoldingEvent(item,position,data.portfolio));
   });
   container.replaceChildren(focus);

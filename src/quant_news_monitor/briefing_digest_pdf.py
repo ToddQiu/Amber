@@ -6,6 +6,8 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph
 
+from .briefing_pdf_text import _linked
+
 PAGE_SIZE = (960, 540)
 INK, BLUE, MUTED, PALE, LINE = [colors.HexColor(s) for s in
     ('#243247', '#285bb3', '#657187', '#eef3fc', '#dce4f1')]
@@ -13,7 +15,6 @@ INK, BLUE, MUTED, PALE, LINE = [colors.HexColor(s) for s in
 
 def render_digest_pdf(record, destination, fonts, text):
     from .briefing_digest import build_digest
-    from .briefing_pdf import _linked
     digest = build_digest(record['report'])
     face = fonts[0][0]
     canvas = Canvas(str(destination), pagesize=PAGE_SIZE)

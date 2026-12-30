@@ -13,6 +13,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .index_catalog import INDEX_CATALOG
 from .fund_data import fetch_china_fund_history
 from .us_sessions import chart_session_at, us_quote_fields
 from .news_transport import retry_delay
@@ -615,8 +616,6 @@ def fetch_stock_candles(
     timeout_seconds: int = 12,
     extended_hours: bool = True,
 ) -> dict[str, Any]:
-    from .index_monitor import INDEX_CATALOG
-
     normalized_symbol = str(symbol or "").strip().upper()
     index_definition = next((item for item in INDEX_CATALOG if item["symbol"] == normalized_symbol), None)
     is_index = index_definition is not None

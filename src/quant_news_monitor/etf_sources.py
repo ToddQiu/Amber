@@ -9,29 +9,15 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-from .etf_research import disclosure_status, etf_symbol, latest_holdings, parse_import, save_holdings, _SAVE_LOCK
-from .etf_issuers import SUPPORTED as ISSUER_FUNDS, fetch_issuer_fund
-from .news_transport import NewsHttpClient
+from .etf_issuers import ISHARES, SPDR, SUPPORTED as ISSUER_FUNDS, _http, fetch_issuer_fund, holdings_source
+from .etf_research import (
+    _SAVE_LOCK, _enrich_industries, disclosure_status, etf_symbol, latest_holdings,
+    parse_import, save_holdings,
+)
 
 
-_http = NewsHttpClient()
 _CHECK_LOCK = threading.RLock()
 _LOAD_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="etf-disclosures")
-ISHARES = {
-    "SOXX": "239705/ishares-phlx-semiconductor-etf",
-    "IGV": "239771/ishares-expanded-tech-software-sector-etf",
-    "IVV": "239726/ishares-core-sp-500-etf",
-    "IWM": "239710/ishares-russell-2000-etf",
-}
-SPDR = {"SPY", "XSW", "XLK", "XLF", "XLE", "XLV", "XLI", "XLP", "XLY", "XLU", "XLB", "XLRE", "XLC", "XBI", "XSD", "KRE"}
-
-
-def holdings_source(symbol):
-    if symbol in ISHARES:
-        return f"https://www.ishares.com/us/products/{ISHARES[symbol]}/latest-holdings.csv", ".csv"
-    if symbol in SPDR:
-        return f"https://www.ssga.com/library-content/products/fund-data/etfs/us/holdings-daily-us-en-{symbol.lower()}.xlsx", ".xlsx"
-    return None
 
 
 def _annotate_disclosure(result, today=None):
@@ -42,7 +28,7 @@ def _annotate_disclosure(result, today=None):
         result["disclosure"] = None
         return result
     status = disclosure_status(fund.get("as_of"), today)
-    result["fund"] = {**fund, "age_days": status["age_days"], "stale": status["stale"],
+    result["fund"] = {**_enrich_industries(fund), "age_days": status["age_days"], "stale": status["stale"],
                       "expired": status["expired"], "disclosure_status": status["status"],
                       "disclosure_label": status["label"], "disclosure": status}
     result["disclosure"] = status
@@ -62,7 +48,7 @@ def _stale_warning(result, today=None):
 
 def load_etf(ledger, symbol, today=None):
     symbol = etf_symbol(symbol)
-    snapshot = latest_holdings(ledger)
+    snapshot = latest_holdings(ledger, enrich=False)
     result = {"symbol": symbol, "fund": snapshot["payload"]["funds"].get(symbol), "input_id": snapshot.get("id"),
               "market": None, "warnings": [], "checked_at": datetime.now(timezone.utc).isoformat()}
     if re.fullmatch(r"\d{6}(?:\.(?:SS|SH|SZ))?", symbol):
@@ -92,13 +78,13 @@ def load_etf(ledger, symbol, today=None):
                 fund = parse_import(raw, symbol + extension, symbol=symbol, today=today)[symbol]
                 fund.update(source_url=url, source="发行商公开持仓", provenance="发行商公开持仓文件；权重未归一化", coverage="full", partial=False)
             with _SAVE_LOCK:
-                current = latest_holdings(ledger)
+                current = latest_holdings(ledger, enrich=False)
                 old = current["payload"]["funds"].get(symbol)
                 # A delayed issuer response must not roll back a newer manual import.
                 if not old or fund["as_of"] >= old["as_of"]:
                     if not old or old.get("source_sha256") != fund["source_sha256"]:
                         save_holdings(ledger, {symbol: fund})
-                        current = latest_holdings(ledger)
+                        current = latest_holdings(ledger, enrich=False)
                 else:
                     result["warnings"].append("官网文件日期较旧，保留较新的本地持仓。")
                 result["fund"] = current["payload"]["funds"][symbol]
@@ -146,7 +132,7 @@ def _load_cn_fund(ledger, symbol, result, today=None):
                 "coverage": report.get("coverage", "disclosed_top_holdings"),
                 "coverage_pct": report.get("coverage_pct", sum(row["weight"] for row in holdings))}
         with _SAVE_LOCK:
-            current = latest_holdings(ledger)
+            current = latest_holdings(ledger, enrich=False)
             old = current["payload"]["funds"].get(symbol)
             fuller_same_date = (old and fund["as_of"] == old["as_of"]
                                 and fund["coverage"] == "disclosed_top_holdings"
@@ -155,7 +141,7 @@ def _load_cn_fund(ledger, symbol, result, today=None):
                 result["warnings"].append("新取披露日期较旧，保留已有较新持仓。")
             elif not fuller_same_date and (not old or old.get("source_sha256") != digest):
                 save_holdings(ledger, {symbol: fund})
-                current = latest_holdings(ledger)
+                current = latest_holdings(ledger, enrich=False)
             result["fund"] = current["payload"]["funds"][symbol]
             result["input_id"] = current["id"]
     except (OSError, ValueError, KeyError, TypeError):
@@ -185,65 +171,6 @@ def is_fund_position(position):
             or bool(re.search(r"\bETF\b|基金", str(position.get("name", "")), re.I)))
 
 
-def _enrich_industries(fund):
-    """Attach sector/industry to disclosure holdings for display.
-
-    Classification comes from the same TradingView public directory used
-    for direct positions; results are remembered in memory so repeat
-    reads do not refetch. The saved snapshot is never mutated, and a
-    holding whose classification cannot be verified stays blank.
-    """
-    if not isinstance(fund, dict) or not fund.get("holdings"):
-        return fund
-    from .security_master import cached_identity, remember_profiles
-    from .security_profiles import REGIONS, fetch_profiles
-    holdings = [dict(row) for row in fund["holdings"]]
-    missing = {}
-    for row in holdings:
-        if row.get("industry") or row.get("type") not in (None, "stock"):
-            continue
-        market, sep, symbol = str(row.get("key") or "").partition(":")
-        if not sep or market not in REGIONS or not symbol:
-            continue
-        try:
-            identity = cached_identity(market, symbol) or {}
-        except ValueError:
-            identity = {}
-        if identity.get("industry"):
-            row["sector"] = identity.get("sector")
-            row["industry"] = identity["industry"]
-        else:
-            missing.setdefault(market, set()).add(symbol)
-    for market, symbols in missing.items():
-        symbols = sorted(symbols)
-        for start in range(0, len(symbols), 50):
-            try:
-                found = fetch_profiles(market, symbols[start:start + 50])
-            except Exception:
-                continue
-            if found:
-                remember_profiles(found)
-    for row in holdings:
-        if row.get("industry"):
-            continue
-        market, sep, symbol = str(row.get("key") or "").partition(":")
-        if not sep or market not in REGIONS:
-            continue
-        try:
-            identity = cached_identity(market, symbol) or {}
-        except ValueError:
-            continue
-        if identity.get("industry"):
-            row["sector"] = identity.get("sector")
-            row["industry"] = identity["industry"]
-    result = {**fund, "holdings": holdings}
-    if fund.get("risk_holdings"):
-        bare = {key: value for key, value in fund.items() if key != "risk_holdings"}
-        result["risk_holdings"] = _enrich_industries(
-            {**bare, "holdings": fund["risk_holdings"]})["holdings"]
-    return result
-
-
 def cached_etf(ledger, symbol):
     """Share in-flight disclosure reads across HTTP and analysis workers, per ledger."""
     symbol = etf_symbol(symbol)
@@ -268,9 +195,9 @@ def cached_etf(ledger, symbol):
         if checks.get(symbol, (None, None))[1] is future and checks[symbol][0] == float("inf"):
             checks[symbol] = (time.monotonic() + (900 if result["warnings"] else 21600), future)
     # Manual imports may have happened while the public read was cached.
-    latest = latest_holdings(ledger)
+    latest = latest_holdings(ledger, enrich=False)
     return _annotate_disclosure(
-        {**result, "fund": _enrich_industries(latest["payload"]["funds"].get(symbol, result.get("fund"))), "input_id": latest.get("id")})
+        {**result, "fund": latest["payload"]["funds"].get(symbol, result.get("fund")), "input_id": latest.get("id")})
 
 
 def ensure_etf_holdings(ledger, positions):

@@ -15,8 +15,8 @@ from quant_news_monitor.model_providers import PROVIDERS, model_settings, test_c
 class ModelProviderTests(TestCase):
     def test_switch_keeps_keys_bound_to_endpoint_and_never_writes_them_to_config(self):
         with TemporaryDirectory() as directory, patch.dict("os.environ", {"OPENAI_API_KEY": "old-key"}, clear=True), \
-                patch("quant_news_monitor.trump_monitor._protect_windows", side_effect=lambda value: value), \
-                patch("quant_news_monitor.trump_monitor._unprotect_windows", side_effect=lambda value: value):
+                patch("quant_news_monitor.windows_dpapi._protect_windows", side_effect=lambda value: value), \
+                patch("quant_news_monitor.windows_dpapi._unprotect_windows", side_effect=lambda value: value):
             path = Path(directory) / "config.json"
             path.write_text('{"analysis":{"mode":"auto"},"watchlist":[{"market":"US","symbol":"A","name":"A"}]}')
             store = ConfigStore(path)

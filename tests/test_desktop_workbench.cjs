@@ -385,6 +385,29 @@ test('home alerts for the local focus book require a held symbol in its own mark
   assert.equal(run('overviewAlertsForBook(items,{...book,positions:[]}).length'),0);
 });
 
+test('overview, risk and event scopes use the same market and venue identity',()=>{
+  const {run,context,nodes}=setup();
+  context.book={id:'a',name:'Todd',positions:[{market:'HK',symbol:'0700.HK'},{market:'KR',symbol:'005930.KS'}]};
+  context.items=[{market:'HK',symbol:'00700',title:'HK company'}, {market:'KR',symbol:'005930.KQ',title:'other venue'}];
+  assert.deepEqual(Array.from(run('overviewEvents(items,book.positions).holdings')),[context.items[0]]);
+  assert.deepEqual(Array.from(run('overviewAlertsForBook(items,book)')),[context.items[0]]);
+  run(`state.dashboard={portfolio:book,news:items,portfolio_risk_events:[
+    {market:'HK',symbol:'0700.HK',id:'1',portfolio_id:'b'},
+    {market:'HK',symbol:'0700.HK',id:'2',portfolio_id:'a'}]};
+    document.getElementById('event-scope').value='holdings';renderEventCenter()`);
+  assert.equal(nodes.get('event-count').textContent,'2 条动态');
+  assert.equal(nodes.get('event-timeline').children.filter(e=>e.children[0].children[0].textContent.includes('警戒线')).length,1);
+  run(`document.getElementById('event-scope').value='all'; renderEventCenter()`);
+  assert.equal(nodes.get('event-count').textContent,'4 条动态');
+});
+
+test('deduplication unifies aliases of the same security and preserves different venues',()=>{
+  const {run}=setup();
+  assert.equal(run(`combinedEvents([{market:'HK',symbol:'700',fingerprint:'a'}],[{market:'HK',symbol:'00700.HK',fingerprint:'a'}],[]).length`),1);
+  assert.equal(run(`combinedEvents([{market:'KR',symbol:'005930.KS',fingerprint:'a'}],[{market:'KR',symbol:'005930.KQ',fingerprint:'a'}],[]).length`),2);
+  assert.equal(run(`newsDisplayKey({market:'HK',symbol:'700',title:'x'})===newsDisplayKey({market:'HK',symbol:'0700.HK',title:'x'})`),true);
+});
+
 test('reverse check follows the latest news, never another market or an older movement',()=>{
   const {run,context}=setup();
   context.check={market:'US',symbol:'GS',detected_at:'2026-01-05T15:00:00Z',support_count:1,contrary_count:0,followup_count:0,
@@ -406,7 +429,7 @@ test('reverse check follows the latest news, never another market or an older mo
 
 test('feed verification matches exchange-qualified symbols without crossing markets or venues',()=>{
   const {run}=setup();
-  for(const [market,raw,canonical] of [['CN','000001','000001.SZ'],['HK','00700','0700.HK'],['KR','5930','005930.KS'],['CN','600001','600001.SS']]){
+  for(const [market,raw,canonical] of [['CN','000001','000001.SZ'],['HK','00700','0700.HK'],['KR','5930','005930.KS'],['CN','600001','600001.SS'],['CN','GC007','204007.SS'],['CN','204007','204007.SS']]){
     assert.equal(run(`positionWhitelistKey('${market}','${raw}')===positionWhitelistKey('${market}','${canonical}')`),true);
   }
   run('state.dashboard={reverse_verifications:[{market:"HK",symbol:"0700.HK",conclusion:"匹配"}]}');
@@ -697,6 +720,24 @@ test('instrument news accepts canonical CN and HK response codes without changin
   await new Promise(r=>setImmediate(r));
   assert.equal(nodes.get('event-count').textContent,'新闻读取失败');
   assert.match(nodes.get('event-timeline').children[0].textContent,/标的不匹配/);
+});
+
+test('instrument reads keep the requested venue and accept a bare code without accepting another venue',async()=>{
+  const {run,context,nodes}=setup();const requests=[];
+  context.api=url=>new Promise(resolve=>requests.push({url,resolve}));
+  assert.equal(run("instrumentNewsKey('us',' bad?')===instrumentNewsKey('US','BAD?')"),true);
+  run(`state.currentView='signals'; state.dashboard={news:[],portfolio:{positions:[]}};
+    document.getElementById('event-search').value='KR:123456.KQ'; renderEventCenter()`);
+  assert.match(requests[0].url,/symbol=123456.KQ/);
+  requests[0].resolve({market:'KR',symbol:'123456',news:[
+    {market:'KR',symbol:'123456.KQ',title:'own venue'}, {market:'KR',symbol:'123456.KS',title:'other venue'}]});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(nodes.get('event-count').textContent,'1 条相关新闻');
+  run(`document.getElementById('event-search').value='KR:123456.KS'; renderEventCenter()`);
+  assert.equal(requests.length,2);
+  requests[1].resolve({market:'KR',symbol:'123456.KQ',news:[]});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(nodes.get('event-count').textContent,'新闻读取失败');
 });
 
 test('late responses cannot replace another instrument and clearing search restores general events', async()=>{

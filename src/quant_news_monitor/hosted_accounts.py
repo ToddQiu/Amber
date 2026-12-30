@@ -9,6 +9,9 @@ import threading
 import time
 
 
+SHARED_WORKSPACE = "MH"
+
+
 def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -288,12 +291,22 @@ class HostedAccounts:
         with closing(self.connect()) as db:
             return dict(db.execute("SELECT book,role FROM group_books WHERE group_id=? ORDER BY book", (group,)))
 
-    def shared_workspace_group(self, member):
+    def shared_group(self):
+        """Resolve the shared workspace using the same NOCASE key as membership."""
         with closing(self.connect()) as db:
-            row = db.execute("""SELECT g.id FROM members m JOIN enrollments e ON m.name=e.name
-                JOIN account_groups g ON g.id=e.group_id WHERE m.id=? AND m.enabled=1 AND g.name='MH'""",
-                             (member,)).fetchone()
-            return row[0] if row else None
+            return db.execute("SELECT id,name FROM account_groups WHERE name=?", (SHARED_WORKSPACE,)).fetchone()
+
+    def workspace_membership(self, member):
+        """Read activation and workspace identity in the same database snapshot."""
+        with closing(self.connect()) as db:
+            return db.execute("""SELECT m.enabled,g.id AS shared_group FROM members m
+                LEFT JOIN enrollments e ON m.name=e.name
+                LEFT JOIN account_groups g ON g.id=e.group_id AND g.name=?
+                WHERE m.id=?""", (SHARED_WORKSPACE, member)).fetchone()
+
+    def shared_workspace_group(self, member):
+        row = self.workspace_membership(member)
+        return row["shared_group"] if row and row["enabled"] else None
 
     def share_book(self, group, book, grant, role="view"):
         if role not in {"view", "edit"}:

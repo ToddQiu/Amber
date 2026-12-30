@@ -35,12 +35,11 @@ def yield_payload():
 
 class TreasuryMonitorTests(unittest.TestCase):
     def setUp(self):
-        self.clock = patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME)
-        self.clock.start()
-        self.addCleanup(self.clock.stop)
+        for module in ("asset_monitor", "asset_quotes", "asset_signals"):
+            self.enterContext(patch(f"quant_news_monitor.{module}.utc_now", return_value=TRADING_TIME))
 
     def fetch(self, raw=None):
-        with patch("quant_news_monitor.asset_monitor._read_json", return_value=raw or yield_payload()):
+        with patch("quant_news_monitor.asset_quotes._read_json", return_value=raw or yield_payload()):
             return _fetch_treasury_market_data(1)
 
     def test_independent_yield_reference_survives_chart_failure_without_becoming_live(self):
@@ -48,7 +47,7 @@ class TreasuryMonitorTests(unittest.TestCase):
         stamp = int(TRADING_TIME.timestamp()) - 35
         raw = {"rc": 0, "data": eastmoney_yield()}
         with patch("quant_news_monitor.asset_monitor._cnbc_live_asset", side_effect=TimeoutError), \
-                patch("quant_news_monitor.asset_monitor._read_json", return_value=raw) as read:
+                patch("quant_news_monitor.asset_quotes._read_json", return_value=raw) as read:
             monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError("chart")))
         self.assertIn("push2his.eastmoney.com/api/qt/stock/trends2/get?secid=171.US5Y", read.call_args.args[0])
         result = monitor.snapshot()
@@ -60,7 +59,8 @@ class TreasuryMonitorTests(unittest.TestCase):
         self.assertAlmostEqual(ref["change_bps"], -2)
         self.assertEqual(datetime.fromisoformat(ref["price_time"]).timestamp(), stamp)
         self.assertIn("chart", result["runtime"]["slow_errors"]["US5Y"][0])
-        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME+timedelta(minutes=31)):
+        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME+timedelta(minutes=31)) as fixed, \
+                patch("quant_news_monitor.asset_quotes.utc_now", fixed), patch("quant_news_monitor.asset_signals.utc_now", fixed):
             self.assertIsNone(monitor.snapshot()["treasury_reference"])
 
     def test_invalid_secondary_quotes_cannot_replace_the_yield(self):
@@ -73,7 +73,7 @@ class TreasuryMonitorTests(unittest.TestCase):
                          {"time": now - 1801, "trends": ["2026-11-30 23:30,4.846,4.846"]}):
             monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
             with self.subTest(override), patch("quant_news_monitor.asset_monitor._cnbc_live_asset", return_value=None), \
-                    patch("quant_news_monitor.asset_monitor._read_json", return_value={"rc":0,"data":dict(data,**override)}):
+                    patch("quant_news_monitor.asset_quotes._read_json", return_value={"rc":0,"data":dict(data,**override)}):
                 monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError))
                 self.assertIsNone(monitor.snapshot()["treasury_reference"])
 
@@ -86,7 +86,7 @@ class TreasuryMonitorTests(unittest.TestCase):
                          {"close":float("inf")}, {"update_mode":"delayed"}, {"last_bar_update_time":now-1801}):
             monitor = CrossAssetMonitor("config.json", system_notifications_enabled=False)
             with self.subTest(override), patch("quant_news_monitor.asset_monitor._cnbc_live_asset", return_value=None), \
-                    patch("quant_news_monitor.asset_monitor._read_json", side_effect=[IncompleteRead(b""), dict(data, **override)]):
+                    patch("quant_news_monitor.asset_quotes._read_json", side_effect=[IncompleteRead(b""), dict(data, **override)]):
                 monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError))
                 result=monitor.snapshot()
                 ref=result["treasury_reference"]
@@ -105,13 +105,14 @@ class TreasuryMonitorTests(unittest.TestCase):
                "curmktstatus":"REG_MKT", "last_time":(TRADING_TIME-timedelta(minutes=35)).isoformat(),
                "last":"4.850%", "previous_day_closing":"4.866%"}
         with patch("quant_news_monitor.public_quotes.cnbc_quote", return_value=row), \
-                patch("quant_news_monitor.asset_monitor._read_json", side_effect=TimeoutError):
+                patch("quant_news_monitor.asset_quotes._read_json", side_effect=TimeoutError):
             monitor._refresh_slow_background("US5Y", Mock(side_effect=TimeoutError))
         snap = monitor.snapshot()
         self.assertNotIn("US5Y", snap["current_quotes"])
         self.assertEqual(snap["treasury_reference"]["quote_status"],"last")
         self.assertEqual(snap["treasury_reference"]["price_time"],row["last_time"])
-        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME+timedelta(days=1)):
+        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME+timedelta(days=1)) as fixed, \
+                patch("quant_news_monitor.asset_quotes.utc_now", fixed), patch("quant_news_monitor.asset_signals.utc_now", fixed):
             self.assertIsNone(monitor.snapshot()["treasury_reference"])
 
     def test_tick_rechecked_before_expiry_and_recovers_without_refetching_history(self):
@@ -122,14 +123,15 @@ class TreasuryMonitorTests(unittest.TestCase):
                "curmktstatus":"REG_MKT", "last_time":(TRADING_TIME-timedelta(seconds=95)).isoformat(),
                "last":"4.846%", "previous_day_closing":"4.866%"}
         with patch("quant_news_monitor.public_quotes.cnbc_quote", return_value=row), \
-                patch("quant_news_monitor.asset_monitor._read_json", side_effect=TimeoutError), \
+                patch("quant_news_monitor.asset_quotes._read_json", side_effect=TimeoutError), \
                 patch("quant_news_monitor.asset_monitor._fetch_treasury_market_data", return_value=data) as chart, \
                 patch("quant_news_monitor.asset_monitor.time.monotonic", return_value=1000) as clock:
             monitor._start_slow_refreshes_if_due()
             monitor._slow_threads["US5Y"].join(2)
             self.assertLess(monitor._next_slow_at["US5Y"],1025)
             self.assertIn("US5Y",monitor.snapshot()["current_quotes"])
-            with patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME+timedelta(seconds=30)):
+            with patch("quant_news_monitor.asset_monitor.utc_now", return_value=TRADING_TIME+timedelta(seconds=30)) as fixed, \
+                patch("quant_news_monitor.asset_quotes.utc_now", fixed), patch("quant_news_monitor.asset_signals.utc_now", fixed):
                 clock.return_value = 1030
                 monitor._start_slow_refreshes_if_due()
                 monitor._slow_threads["US5Y"].join(2)

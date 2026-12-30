@@ -23,7 +23,10 @@ class ForwardMonitor:
         self._thread = None
         self.last_tick = None
         self.error = None
-        self.code_sha256 = engine_fingerprint("asset_monitor.py","trump_monitor.py","analyzers.py","forward_monitor.py","research_ledger.py","sources.py","news_transport.py")
+        self.code_sha256 = engine_fingerprint(
+            "asset_monitor.py", "asset_quotes.py", "asset_signals.py", "trump_monitor.py",
+            "analyzers.py", "forward_monitor.py", "research_ledger.py", "sources.py", "news_transport.py",
+        )
 
     def settings(self):
         defaults = copy.deepcopy(DEFAULT_SETTINGS)

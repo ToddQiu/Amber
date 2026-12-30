@@ -315,23 +315,87 @@ def save_holdings(ledger, funds, today=None):
         return _save_holdings(ledger, funds, today)
 
 
-def latest_holdings(ledger):
+def _enrich_industries(fund):
+    # The industry directory is optional. Never hide an issuer disclosure on failure.
+    try:
+        return _classified_fund(fund)
+    except (KeyError, TypeError, ValueError, OSError, AttributeError):
+        return fund
+
+
+def _classified_fund(fund):
+    """Attach sector/industry to disclosure holdings for display.
+
+    Classification comes from the same TradingView public directory used
+    for direct positions; results are remembered in memory so repeat
+    reads do not refetch. The saved snapshot is never mutated, and a
+    holding whose classification cannot be verified stays blank.
+    """
+    if not isinstance(fund, dict) or not fund.get("holdings"):
+        return fund
+    from .security_master import cached_identity, remember_profiles
+    from .security_profiles import REGIONS, fetch_profiles
+    holdings = [dict(row) for row in fund["holdings"]]
+    missing = {}
+    for row in holdings:
+        if row.get("industry") or row.get("type") not in (None, "stock"):
+            continue
+        market, sep, symbol = str(row.get("key") or "").partition(":")
+        if not sep or market not in REGIONS or not symbol:
+            continue
+        try:
+            identity = cached_identity(market, symbol) or {}
+        except ValueError:
+            identity = {}
+        if identity.get("industry"):
+            row["sector"] = identity.get("sector")
+            row["industry"] = identity["industry"]
+        else:
+            missing.setdefault(market, set()).add(symbol)
+    for market, symbols in missing.items():
+        symbols = sorted(symbols)
+        for start in range(0, len(symbols), 50):
+            try:
+                found = fetch_profiles(market, symbols[start:start + 50])
+            except Exception:
+                continue
+            if found:
+                remember_profiles(found)
+    for row in holdings:
+        if row.get("industry"):
+            continue
+        market, sep, symbol = str(row.get("key") or "").partition(":")
+        if not sep or market not in REGIONS:
+            continue
+        try:
+            identity = cached_identity(market, symbol) or {}
+        except ValueError:
+            continue
+        if identity.get("industry"):
+            row["sector"] = identity.get("sector")
+            row["industry"] = identity["industry"]
+    result = {**fund, "holdings": holdings}
+    if fund.get("risk_holdings"):
+        bare = {key: value for key, value in fund.items() if key != "risk_holdings"}
+        result["risk_holdings"] = _enrich_industries(
+            {**bare, "holdings": fund["risk_holdings"]})["holdings"]
+    return result
+
+
+def latest_holdings(ledger, *, enrich=True):
+    """Use raw disclosures for writes and enrich only display copies outside the save lock."""
     with ledger.session() as db:
         latest = db.execute("SELECT * FROM input_versions WHERE kind='etf_holdings' AND identity=? ORDER BY id DESC LIMIT 1", (IDENTITY,)).fetchone()
     if not latest:
         return {"payload": {"funds": {}}}
     payload = json.loads(latest["payload"])
-    try:
-        from .etf_sources import _enrich_industries
-        payload = {**payload, "funds": {key: _enrich_industries(fund)
-                                        for key, fund in payload.get("funds", {}).items()}}
-    except Exception:
-        pass
+    if enrich:
+        payload["funds"] = {key: _enrich_industries(fund) for key, fund in payload.get("funds", {}).items()}
     return {**dict(latest), "payload": payload}
 
 
 def _save_holdings(ledger, funds, today=None):
-    latest = latest_holdings(ledger)
+    latest = latest_holdings(ledger, enrich=False)
     previous = latest["payload"]
     # Reject the whole import rather than silently rolling a disclosure back:
     # a future date, or an as_of older than the stored one, imports nothing.

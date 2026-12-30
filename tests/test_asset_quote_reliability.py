@@ -19,7 +19,7 @@ class AssetQuoteReliabilityTests(unittest.TestCase):
         response.headers = {}
         with patch("urllib.request.urlopen", return_value=response) as fetch:
             client = NewsHttpClient(clock=lambda: clock[0])
-            with patch("quant_news_monitor.asset_monitor.news_http", client):
+            with patch("quant_news_monitor.asset_quotes.news_http", client):
                 a = _read_json("https://api.gold-api.com/price/XAU", {}, 5)
                 clock[0] = 29
                 b = _read_json("https://api.gold-api.com/price/XAU", {}, 5)
@@ -33,7 +33,7 @@ class AssetQuoteReliabilityTests(unittest.TestCase):
         previous = AssetMarketData(key="GOLD",symbol="XAU-USD",name="黄金",subtitle="XAU / USD 现货",
             price=3500,currency="USD",price_time=now-timedelta(minutes=1),change_24h=0,
             high_24h=3500,low_24h=3500,volume_24h=0,source="Gold API 即时现货",source_url="https://gold-api.com/",delayed=False,bars=bars)
-        with patch("quant_news_monitor.asset_monitor._read_json",side_effect=[
+        with patch("quant_news_monitor.asset_quotes._read_json",side_effect=[
             {"price":3535,"updatedAt":now.isoformat()}, TimeoutError("history")]):
             current = _fetch_gold_market_data(5,previous)
         self.assertEqual(current.price,3535)
@@ -42,7 +42,7 @@ class AssetQuoteReliabilityTests(unittest.TestCase):
         self.assertEqual(current.bars[-1].close,3535)
 
     def test_old_spot_is_not_resurrected_by_good_history(self):
-        with patch("quant_news_monitor.asset_monitor._cnbc_live_asset",return_value=None), patch("quant_news_monitor.asset_monitor._read_json",return_value={
+        with patch("quant_news_monitor.asset_quotes._cnbc_live_asset",return_value=None), patch("quant_news_monitor.asset_quotes._read_json",return_value={
             "price":3500,"updatedAt":(datetime.now(timezone.utc)-timedelta(minutes=4)).isoformat()}):
             with self.assertRaisesRegex(ValueError,"过期"):
                 _fetch_gold_market_data(5)
@@ -71,8 +71,8 @@ class AssetQuoteReliabilityTests(unittest.TestCase):
         tick={"price":3535,"price_time":now.isoformat(),"source":"CNBC / Exchange","source_url":"https://www.cnbc.com/quotes/XAU="}
         for primary in (TimeoutError(), {"price":3500,"updatedAt":(now-timedelta(seconds=121)).isoformat()},
                         {"price":3500,"updatedAt":now.isoformat(),"symbol":"XAG"}):
-            with self.subTest(primary=primary), patch("quant_news_monitor.asset_monitor._read_json",side_effect=[primary]), patch(
-                    "quant_news_monitor.asset_monitor._cnbc_live_asset",return_value=tick):
+            with self.subTest(primary=primary), patch("quant_news_monitor.asset_quotes._read_json",side_effect=[primary]), patch(
+                    "quant_news_monitor.asset_quotes._cnbc_live_asset",return_value=tick):
                 current = _fetch_gold_market_data(5,previous,refresh_history=False)
                 self.assertEqual(current.price,3535)
                 self.assertEqual(current.price_time,now)
@@ -84,7 +84,7 @@ class AssetQuoteReliabilityTests(unittest.TestCase):
         previous = AssetMarketData(key="BTC",symbol="BTC-USD",name="Bitcoin",subtitle="BTC / USD",
             price=50000,currency="USD",price_time=now-timedelta(minutes=1),change_24h=0,
             high_24h=50000,low_24h=50000,volume_24h=0,source="Coinbase Exchange",source_url="",delayed=False,bars=bars)
-        with patch("quant_news_monitor.asset_monitor._read_json", side_effect=[
+        with patch("quant_news_monitor.asset_quotes._read_json", side_effect=[
                 {"price":"50001", "time":now.isoformat()}, TimeoutError("candles")]):
             quote = _fetch_btc_market_data(5,previous)
         self.assertEqual((quote.price,quote.price_time,quote.bars[-1].close), (50001,now,50001))
@@ -93,7 +93,7 @@ class AssetQuoteReliabilityTests(unittest.TestCase):
         from quant_news_monitor.asset_quotes import _trade_age
         now = datetime.now(timezone.utc)
         stamp = now + timedelta(milliseconds=175)
-        with patch("quant_news_monitor.asset_monitor.utc_now", side_effect=[now, stamp, now, now]), \
+        with patch("quant_news_monitor.asset_quotes.utc_now", side_effect=[now, stamp, now, now]), \
                 patch("quant_news_monitor.asset_quotes.time.sleep") as wait:
             self.assertEqual(_trade_age(stamp), 0)
             # A clock that did not catch up still yields an ineligible future timestamp.

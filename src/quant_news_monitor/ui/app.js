@@ -601,8 +601,14 @@ function appendNewsTranslation(node, item, field = "title") {
   return node;
 }
 
+function instrumentKey(item) {
+  return positionWhitelistKey(item.market, item.symbol);
+}
+
 function newsDisplayKey(item) {
-  return `${item.market || ""}:${item.symbol || ""}:${item.fingerprint || item.url || item.title || ""}`;
+  // Preserve attribution even for news without a tradable security (e.g. macro events).
+  const target = instrumentKey(item) || `${item.market || ""}:${item.symbol || ""}`;
+  return `${target}:${item.fingerprint || item.news_id || item.url || item.id || item.title || ""}`;
 }
 
 const evidenceKinds = {supporting:"同向线索", contrary:"反向证据", followup:"事后跟进", neutral:"方向待定"};
@@ -616,7 +622,7 @@ function latestVerifications() {
   // The feed lacks the extended-hours rows in the full dashboard.
   if (verificationCache.base !== base || verificationCache.news !== feed.reverse_verifications) {
     const updates = feed.reverse_verifications;
-    const key = row => [positionWhitelistKey(row.market,row.symbol),Date.parse(row.detected_at)].join("|");
+    const key = row => [instrumentKey(row),Date.parse(row.detected_at)].join("|");
     const seen = new Set(updates.map(key));
     verificationCache = {base,news:updates,rows:[...updates,...base.filter(row=>!seen.has(key(row)))]};
   }
@@ -624,9 +630,9 @@ function latestVerifications() {
 }
 
 function verificationFor(item) {
-  const key = positionWhitelistKey(item.market,item.symbol);
+  const key = instrumentKey(item);
   if (!key) return;
-  return latestVerifications().find(row => key === positionWhitelistKey(row.market,row.symbol) &&
+  return latestVerifications().find(row => key === instrumentKey(row) &&
     (!item.detected_at || item.detected_at === row.detected_at || Date.parse(item.detected_at) === Date.parse(row.detected_at)));
 }
 
@@ -2120,9 +2126,12 @@ function overviewPortfolioVisible(book) {
 }
 
 function holdingMatcher(positions) {
-  const key = item => `${item.market}:${normalizeStockSymbol(item.symbol)}`;
-  const keys = new Set(positions.map(key));
-  return item => keys.has(key(item));
+  const keys = new Set(positions.map(instrumentKey).filter(Boolean));
+  return item => keys.has(instrumentKey(item));
+}
+
+function riskBelongsToBook(item, book) {
+  return item.portfolio_id ? item.portfolio_id === book?.id : !item.portfolio_name || item.portfolio_name === book?.name;
 }
 
 function overviewAlertsForBook(alerts, book) {
@@ -2130,8 +2139,7 @@ function overviewAlertsForBook(alerts, book) {
     return alerts.filter(item => !item.is_portfolio_risk || overviewPortfolioVisible({name:item.portfolio_name}));
   }
   const held = holdingMatcher(book.positions || []);
-  return alerts.filter(item => held(item) && (!item.is_portfolio_risk ||
-    (item.portfolio_id ? item.portfolio_id === book.id : !item.portfolio_name || item.portfolio_name === book.name)));
+  return alerts.filter(item => held(item) && (!item.is_portfolio_risk || riskBelongsToBook(item, book)));
 }
 
 function overviewEvents(items, positions) {
@@ -2265,7 +2273,8 @@ function openDetail(item) {
   const researchButton = document.getElementById("detail-research");
   researchButton.onclick = () => {
     dialog.close();
-    const watch = state.dashboard?.watchlist?.find(row => row.market === item.market && normalizeStockSymbol(row.symbol) === normalizeStockSymbol(item.symbol));
+    const target = instrumentKey(item);
+    const watch = target && state.dashboard?.watchlist?.find(row => instrumentKey(row) === target);
     openStrategyEditor({name:watch?.name || item.symbol,target:`${item.market}:${item.symbol}`,kind:"stock",horizon:item.horizon,
       data_as_of:(item.published_at || "").slice(0,10),fundamentals:newsDetailSummary(item),risks:(item.risk_flags || []).join("\n"),
       evidence:/^https?:\/\//i.test(item.url || "") ? [{url:item.url,excerpt:item.analysis_metadata?.evidence_text || item.news_summary || item.title,role:Number(item.score)<0 ? "counter":"support",as_of:(item.published_at || "").slice(0,10)}] : []});
@@ -2629,6 +2638,7 @@ function updatePositionFormMarket(market) {
 function positionWhitelistKey(market, rawSymbol) {
   market = String(market || "").trim().toUpperCase();
   let symbol = String(rawSymbol || "").trim().toUpperCase();
+  if (market === "CN" && (symbol === "GC007" || symbol === "204007")) return "CN:204007.SS";
   if (market === "US") return /^[A-Z][A-Z0-9.-]{0,23}$/.test(symbol) ? `${market}:${symbol}` : "";
   const match = symbol.match(/^(\d{1,6})(?:\.([A-Z]{2}))?$/);
   if (!match || !Number(match[1])) return "";

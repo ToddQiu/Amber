@@ -82,7 +82,7 @@ class CollectionSensitivityTests(unittest.TestCase):
         now=utc_now()
         def fetched(asset,timeout,**kwargs):
             return [{"title":"US Dollar Index falls","summary":"USD drops","url":"https://example.com/dollar","source":"FXStreet","published_at":now,"relevance_reason":"宏观间接关联"}]
-        with patch("quant_news_monitor.asset_monitor._fetch_asset_news",side_effect=fetched):
+        with patch("quant_news_monitor.asset_signals._fetch_asset_news",side_effect=fetched):
             news,_=_collect_and_analyze_news(RuleAnalyzer(),1)
         self.assertTrue(all(row["probability_eligible"] is False and row["impact_score"]==0 for row in news))
         self.assertEqual(_aggregate_news("GOLD",news),(0.,0))
@@ -139,7 +139,7 @@ class CollectionSensitivityTests(unittest.TestCase):
     def test_macro_news_is_labeled_and_downweighted_not_unrelated_noise(self):
         rows=[{"title":title,"summary":"","published_at":iso_utc(utc_now()),"url":f"https://fxstreet.com/news/{index}"}
               for index,title in enumerate(("Fed cuts interest rates","FedEx opens new warehouse","Weekend weather forecast","Gold rises"))]
-        with patch("quant_news_monitor.asset_monitor._fetch_rss",return_value=rows):
+        with patch("quant_news_monitor.asset_signals._fetch_rss",return_value=rows):
             articles=_fetch_direct_feed_news("BTC",("FXStreet 新闻","FXStreet","https://fxstreet.com/rss",1.),1)
         self.assertEqual(len(articles),1)
         self.assertEqual(articles[0]["relevance_reason"],"宏观间接关联")
@@ -159,7 +159,7 @@ class CollectionSensitivityTests(unittest.TestCase):
         analyzer.analyze=calls
         def fetched(asset,timeout,**kwargs):
             return [{"title":f"{asset} news {i}","summary":"rate cut","source":"test","url":f"https://example.com/{asset}/{i}","published_at":now} for i in range(35)]
-        with patch("quant_news_monitor.asset_monitor._fetch_asset_news",side_effect=fetched):
+        with patch("quant_news_monitor.asset_signals._fetch_asset_news",side_effect=fetched):
             first,errors=_collect_and_analyze_news(analyzer,1)
             second,_=_collect_and_analyze_news(analyzer,1,first)
         self.assertEqual(errors,[])
@@ -171,7 +171,7 @@ class CollectionSensitivityTests(unittest.TestCase):
         def fetched(asset,timeout,*,warnings):
             warnings.append(f"{asset} provider temporarily unavailable")
             return []
-        with patch("quant_news_monitor.asset_monitor._fetch_asset_news",side_effect=fetched):
+        with patch("quant_news_monitor.asset_signals._fetch_asset_news",side_effect=fetched):
             news,errors=_collect_and_analyze_news(RuleAnalyzer(),1)
         self.assertEqual(news,[])
         self.assertEqual(len(errors),4)

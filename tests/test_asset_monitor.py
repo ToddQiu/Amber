@@ -45,7 +45,8 @@ class CrossAssetProbabilityTests(unittest.TestCase):
                 monitor._market_data = {key: live}
                 monitor._probabilities = _build_probabilities({key: live}, [], {})
                 self.assertTrue(all(row["available"] for row in monitor._probabilities))
-                with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now + timedelta(seconds=121)):
+                with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now + timedelta(seconds=121)) as clock, \
+                        patch("quant_news_monitor.asset_signals.utc_now", clock), patch("quant_news_monitor.asset_quotes.utc_now", clock):
                     snapshot = monitor.snapshot()
                     self.assertEqual(snapshot["assets"][0]["quote_status"], "stale")
                     self.assertFalse(snapshot["assets"][0]["anomaly"]["triggered"])
@@ -62,8 +63,8 @@ class CrossAssetProbabilityTests(unittest.TestCase):
     def test_btc_rejects_nonfinite_nonpositive_stale_and_future_tickers(self) -> None:
         now = datetime.now(timezone.utc)
         for price, offset in (("nan", 0), ("inf", 0), ("0", 0), ("-1", 0), ("100", -121), ("100", 1)):
-            with self.subTest(price=price, offset=offset), patch("quant_news_monitor.asset_monitor.utc_now", return_value=now), patch(
-                "quant_news_monitor.asset_monitor._read_json",
+            with self.subTest(price=price, offset=offset), patch("quant_news_monitor.asset_quotes.utc_now", return_value=now), patch(
+                "quant_news_monitor.asset_quotes._read_json",
                 return_value={"price": price, "time": (now + timedelta(seconds=offset)).isoformat()},
             ) as request:
                 with self.assertRaisesRegex(ValueError, "BTC 报价无效或已过期"):
@@ -161,7 +162,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
                 bars=bars,
             )
 
-        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now + timedelta(seconds=2)):
+        with patch("quant_news_monitor.asset_signals.utc_now", return_value=now + timedelta(seconds=2)):
             gold = _asset_alert_candidate(market("GOLD", 100.1, 2), market("GOLD", 100.0, 0))
             btc = _asset_alert_candidate(market("BTC", 100.1, 2), market("BTC", 100.0, 0))
 
@@ -210,7 +211,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
         previous = {"GOLD": market(100.0, 0)}
         refreshed = {"GOLD": market(100.1, 2)}
 
-        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now + timedelta(seconds=2)):
+        with patch("quant_news_monitor.asset_signals.utc_now", return_value=now + timedelta(seconds=2)):
             monitor._emit_system_alerts(previous, refreshed)
             monitor._emit_system_alerts(previous, refreshed)
 
@@ -310,7 +311,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
                 }
             ]
 
-        with patch("quant_news_monitor.asset_monitor._fetch_asset_news", side_effect=fetched):
+        with patch("quant_news_monitor.asset_signals._fetch_asset_news", side_effect=fetched):
             news, errors = _collect_and_analyze_news(CacheOnlyAnalyzer(), 5, cached)
 
         self.assertEqual(errors, [])
@@ -480,7 +481,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
         }
 
         with patch(
-            "quant_news_monitor.asset_monitor._read_json",
+            "quant_news_monitor.asset_quotes._read_json",
             side_effect=[live_quote, futures_history],
         ):
             market = _fetch_gold_market_data(5)
@@ -522,7 +523,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
         }
 
         with patch(
-            "quant_news_monitor.asset_monitor._read_json",
+            "quant_news_monitor.asset_quotes._read_json",
             return_value=ticker,
         ) as read_json:
             market = _fetch_btc_market_data(5, previous, refresh_history=False)
@@ -575,7 +576,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
 
         with (
             patch(
-                "quant_news_monitor.asset_monitor.urllib.request.urlopen",
+                "quant_news_monitor.asset_signals.urllib.request.urlopen",
                 side_effect=OSError("Bing unavailable"),
             ),
             patch(
@@ -583,7 +584,7 @@ class CrossAssetProbabilityTests(unittest.TestCase):
                 return_value=None,
             ),
             patch(
-                "quant_news_monitor.asset_monitor._fetch_nation_gold_policy_news",
+                "quant_news_monitor.asset_signals._fetch_nation_gold_policy_news",
                 return_value=[nation_article],
             ),
         ):

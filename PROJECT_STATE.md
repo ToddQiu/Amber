@@ -6,15 +6,19 @@
 
 | 工作方向 | 入口 | 当前约定 |
 | --- | --- | --- |
+| 系统结构 | [结构图](docs/system-architecture.svg) · [运行与数据流](docs/system-architecture.md) | 本机和网站分别运行。结构回归覆盖包内显式导入和桌面资源清单 |
 | 主线与持仓 | [桌面服务](desktop/server_entry.py) · [网站](src/quant_news_monitor/hosted.py) · [界面](src/quant_news_monitor/ui/) | 桌面读写本机工作区。网站独立校验账号、空间和组合 |
 | 行情与数据 | [共享行情服务](src/quant_news_monitor/shared_services.py) · [资产报价](src/quant_news_monitor/asset_quotes.py) | 复用公共行情，用户账本按空间隔离 |
 | 研究与估值 | [研究缓存](src/quant_news_monitor/research_ledger.py) · [PE‑TTM](src/quant_news_monitor/portfolio_valuation.py) | 查发布日期、指标口径和证据覆盖，保留缺失原因 |
-| 运维与桌面 | [工作区](desktop/portable-backend.cjs) · [桌面壳](desktop/main.cjs) · [安装包](scripts/build_desktop_package.py) | 桌面只监听 127.0.0.1；网站共用服务已对齐同版代码，安装包由 GitHub Releases 独立分发 |
+| 运维与桌面 | [工作区](desktop/portable-backend.cjs) · [桌面壳](desktop/main.cjs) · [安装包](scripts/build_desktop_package.py) | 桌面只监听 127.0.0.1；网站部署版本与本地分支分开核验，安装包由 GitHub Releases 独立分发 |
 | 小程序 | [云端候选](miniprogram-cloud/README.md) · [历史分支](legacy/README.md) | 新开发从云端候选开始，旧直连版已归档 |
 
 ## 版本与核对方法
 
-- 12 月 30 日，独立分支 `codex/quote-freshness-131` 已合入 GitHub 主线 `0247c87`。桌面快捷方式经 `start_desktop_app.ps1` 启动本地 Electron 和工作区后端。复查时只监听 `127.0.0.1`，服务和界面指纹均匹配源码。账本清理前有本机备份，保留组合已逐项对照，未上传业务数据。未推送主线、发包或部署网站。
+- 12 月 30 日架构自查以 `c583faf` 为基线，在独立分支 `codex/architecture-review-1230` 完成。主线核对至 `0247c87`。127 个 Python 模块的显式导入图已无环，含函数内导入。修复工作台快照、标的匹配、切换组合、工作区退役及 ETF 原始披露写回问题。详见[结构与测试边界](docs/system-architecture.md)。
+- 最终在 Windows 上分两组运行全部 172 个 Python 测试文件。1,699 项通过，另有 1,527 个子测试通过，2 项 Linux / POSIX 专用检查跳过，123 条警告。Node 当前套件 748 项及归档页 7 项全部通过。使用临时配置和模拟业务响应的隐藏 Electron 复测了本地启动、首页、走势、事件新闻联动和早晚报阅读。测试未操作日常账本，未重启用户的常用实例。新增测试已列入两套工作流，本轮未触发主线构建、安装或网站部署。
+
+- 12 月 30 日上一轮，独立分支 `codex/quote-freshness-131` 已纳入 GitHub 主线 `0247c87` 的改动。桌面快捷方式经 `start_desktop_app.ps1` 启动本地 Electron 和工作区后端。复查时只监听 `127.0.0.1`，服务和界面指纹均匹配源码。账本清理前有本机备份，保留组合已逐项对照，未上传业务数据。未推送主线、发包或部署网站。
 - 最终本机复查连续五轮读取持仓、跨资产、新闻和异动。美股常规盘及 WTI 流式差价合约均有实时报价。五年美债两条备用链路均取得过参考值，曾有源端断连。新闻限流后可自行恢复，远程模型失败改用有标识的本地规则。个别报价请求可能短时失败，按原始时间标记时效，不保证行情全天连续。
 - Node 全部 743 项通过，隐藏 Electron 已验证默认持仓、重点告警、走势对比、异动与新闻双向定位、早晚报全文及历史切换，未调用 PDF 下载。抽查两份部分数据缺失的报告，证据未越过截稿时间。Python 首轮 1678 项通过、2 项平台跳过、3 项失败。修复交易日历预热断言、空报价加载及静态请求头模拟后，覆盖全部失败项的 392 项复测及 255 个子测试通过。未在修复后重复全套 Python 测试。
 - 12 月 28 日晚，报价修复以已核对的用户更新 `fc0ea49` 为基线，单独保存在 `codex/quote-freshness-131`。保留该提交中的现金、行业敞口、新闻、翻译及数据库整理改动。桌面仍读本地目录，只监听 `127.0.0.1`。已有进程需完全退出再打开才会加载新后端。未同步真实账本、未部署服务器、未改主线、安装包或标签。

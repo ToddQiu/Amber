@@ -1,68 +1,25 @@
+"""HTTP dispatch and the explicit desktop asset allowlist."""
 from __future__ import annotations
 
-import argparse
-import copy
 import gzip
 import hashlib
 import json
-import math
-import os
-import re
-import socket
-import sys
-import threading
-import time
-import traceback
-import webbrowser
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from .assistant import Assistant
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from .analyzers import select_analyzer
-from .adr_monitor import HynixAdrMonitor
-from .asset_monitor import CrossAssetMonitor, build_asset_outlooks
-from contextvars import copy_context
-from .config import credential_config_path, load_config
-from .config_store import ConfigStore
-from .fund_data import FUND_SOURCE_NAME, search_china_funds
-from .korea_stock_monitor import KoreaStockMonitor
-from .index_monitor import IndexMonitor
-from .market_scanner import MarketMovementScanner, MovementRunSummary
-from .models import iso_utc, news_event_key, parse_datetime, utc_now
-from .monitor import NewsMonitor, RunSummary
-from .portfolio_monitor import PortfolioMonitor, build_portfolio_analysis
-from .portfolio_book import get_portfolio, portfolios, all_positions
-from .startup_cache import SnapshotStore
-from .read_snapshot import ReadSnapshotTimeout
-from .us_sessions import build_extended_monitor
-from .portfolio_chart import CHART_MODES, DEFAULT_PERIODS, chart_session_status, fetch_portfolio_chart, build_technical_analysis, normalize_chart_interval, resample_intraday_chart
-from .short_term import analyze_short_term, forecast_duration_minutes
-from .short_term_research import MinuteResearch, target_key
-from .short_term_signals import STRATEGIES, DEFAULT_BENCHMARKS
-from .short_term_models import MODELS
-from .runtime import build_sources
-from .storage import NewsStore
-from .news_translation import NewsTranslator, is_chinese_headline
-from .stock_mentions import matches_stock
-from .social_sentiment import SocialSentimentMonitor
-from .research_ledger import ResearchLedger
-from .etf_research import import_payload
 from . import investment
+from .etf_research import import_payload
 from .etf_sources import cached_etf
-from .company_landscape import load_company_landscape, seed_company_research
-from .fundamentals import FundamentalMonitor
-from .earnings_calendar import EarningsCalendar
-from .forward_monitor import ForwardMonitor
-from .briefing import BriefingMonitor
-from .trump_monitor import (
-    TrumpMonitor,
-    apply_trump_factor_to_asset_snapshot,
-    build_trump_factor,
-)
+from .models import iso_utc, utc_now
+from .portfolio_book import get_portfolio
+from .read_snapshot import ReadSnapshotTimeout
+from .short_term import analyze_short_term, forecast_duration_minutes
+from .short_term_models import MODELS
+from .short_term_research import target_key
+from .short_term_signals import STRATEGIES, DEFAULT_BENCHMARKS
 
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
@@ -76,26 +33,31 @@ STATIC_TYPES = {
     ".ico": "image/x-icon",
 }
 
-MOVEMENT_MARKET_ORDER = ("CN", "HK", "US", "KR")
-MOVEMENT_CORE_STOCKS = (
-    {"market": "KR", "symbol": "005930.KS", "name": "三星电子"},
-    {"market": "KR", "symbol": "000660.KS", "name": "SK 海力士"},
-)
+# Keep hosted-only assets out of the desktop route table.
+STATIC_ROUTES = {"/" + name: name for name in (
+    "index.html", "styles.css", "app.js", "portfolio_chart.js",
+    "korea_stocks.js", "assets_view.js", "settings_view.js", "market_mood.js",
+    "sentimentrader.js", "sentimentrader.css", "watchlist.js", "chart_tools.js",
+    "chart_tools.css", "startup_memory.js", "social.js", "research.js",
+    "earnings.js", "workbench.js", "workbench.css", "briefing.js",
+    "briefing.css", "briefing_deck.js", "briefing_deck.css", "briefing_reader.js",
+    "briefing_reader.css", "analysis_skills.js", "analysis_skills.css", "annotations.js",
+    "annotations.css", "indices.js", "market_overlay.js", "market_overlay.css",
+    "indices.css", "investment_core.js", "investment.js", "valuation_core.js",
+    "valuation.js", "valuation.css", "short_term.js", "short_term.css",
+    "portfolio_research.js", "portfolio_daily.js", "movement_investigation.js", "portfolio_research_core.js",
+    "portfolio_research.css", "portfolio_workspace.js", "portfolio_pending.js", "portfolio_records.js",
+    "portfolio_workspace.css", "portfolio_trades.js", "portfolio_trades.css", "portfolio_dividends.js",
+    "portfolio_dividends.css", "backtest_core.js", "backtest.js", "backtest_learning.js",
+    "options_core.js", "options_learning.js", "options.js", "options.css",
+    "assistant.js", "assistant.css", "backtest.css", "portfolio_books.js",
+    "portfolio_books.css", "investment.css", "logo.svg", "trash.svg",
+    "icons.svg",
+)}
+STATIC_ROUTES.update({"/": "index.html", "/favicon.ico": "logo.svg"})
 
-
-import sys as _sys
-
-def _wa(name: str, default=None):
-    mod = _sys.modules.get("quant_news_monitor.webapp")
-    return getattr(mod, name, default) if mod is not None else default
-from .webapp_signals import *  # noqa: F401,F403
 
 class DashboardRoutesMixin:
-
-    def _local_assistant(self) -> bool:
-        return (type(self.server) is _wa("DashboardServer")
-                and self.server.server_address[0] in {"127.0.0.1", "::1"}
-                and self.client_address[0] in {"127.0.0.1", "::1"})
 
     def _account_analysis_allowed(self) -> bool:
         return self._local_assistant()
@@ -160,7 +122,7 @@ class DashboardRoutesMixin:
             query = parse_qs(parsed.query)
             portfolio_id = (query.get("portfolio_id") or ["default"])[0]
             try:
-                _wa("get_portfolio", get_portfolio)(self.server.app_state.config_store.read(), portfolio_id)
+                get_portfolio(self.server.app_state.config_store.read(), portfolio_id)
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
@@ -195,7 +157,7 @@ class DashboardRoutesMixin:
                     symbol = value("symbol", "").strip().upper()
                     if hasattr(state, "targets") and not state.visible_funds({symbol: True}, state.targets()):
                         raise ValueError("ETF须为当前共享组合或配置方案中的标的")
-                    result = _wa("cached_etf", cached_etf)(state.portfolio_ledger, symbol)
+                    result = cached_etf(state.portfolio_ledger, symbol)
                 elif parsed.path == "/api/research/cards":
                     result = state.research_ledger.cards(search=value("search", ""), stance=value("stance", "all"), offset=int(value("offset", 0)))
                 elif parsed.path == "/api/research/valuations":
@@ -215,7 +177,7 @@ class DashboardRoutesMixin:
                 elif parsed.path in {"/api/research","/api/research/export"}:
                     if parsed.path.endswith("/export") and value("type","") == "inputs":
                         inputs = state.research_ledger.inputs(value("kind","all"),limit=200)
-                        result = {"schema_version":1,"exported_at":_wa("iso_utc", iso_utc)(_wa("utc_now", utc_now)()),"total_matching":inputs["total"],
+                        result = {"schema_version":1,"exported_at":iso_utc(utc_now()),"total_matching":inputs["total"],
                                   "exported_count":len(inputs["items"]),"truncated":inputs["total"]>len(inputs["items"]),
                                   # Shared row IDs belong to another database, rolling rows have no version ID.
                                   "inputs":[{**row, "versions": [], "analyses": []}
@@ -228,7 +190,7 @@ class DashboardRoutesMixin:
                     result = state.forward_monitor.snapshot(**filters,offset=int(value("offset",0)))
                     if parsed.path.endswith("/export"):
                         records,total = state.research_ledger.forecasts(**filters,limit=1000)
-                        result = {"schema_version":1,"exported_at":_wa("iso_utc", iso_utc)(_wa("utc_now", utc_now)()),"total_matching":total,
+                        result = {"schema_version":1,"exported_at":iso_utc(utc_now()),"total_matching":total,
                                   "exported_count":len(records),"truncated":total>len(records),
                                   "records":[state.research_ledger.detail(row["id"]) for row in records]}
                         self._send_json(result,download_name="quantify-forward-records.json")
@@ -345,7 +307,7 @@ class DashboardRoutesMixin:
                 from . import dividend_announcements
                 query = parse_qs(parsed.query)
                 identifier = (query.get("portfolio_id") or ["default"])[0]
-                account = _wa("get_portfolio", get_portfolio)(self.server.app_state.config_store.read(), identifier)
+                account = get_portfolio(self.server.app_state.config_store.read(), identifier)
                 market = (query.get("market") or [""])[0]
                 symbol = (query.get("symbol") or [""])[0]
                 if not any(p["market"] == market and p["symbol"] == symbol for p in account.get("positions", [])):
@@ -512,7 +474,7 @@ class DashboardRoutesMixin:
                 if mode == 'forecast':
                     forecast_duration_minutes(**duration)
                 chart = self.server.app_state.portfolio_chart(market, symbol, "1d", "intraday")
-                self._send_json(_wa("analyze_short_term", analyze_short_term)(chart, market, symbol, mode, **duration))
+                self._send_json(analyze_short_term(chart, market, symbol, mode, **duration))
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             except (OSError, RuntimeError, json.JSONDecodeError) as exc:
@@ -607,13 +569,13 @@ class DashboardRoutesMixin:
                 requested = (parse_qs(parsed.query).get("portfolio_id") or [identifier])[0]
                 if not isinstance(identifier, str) or requested != identifier:
                     raise ValueError("导出组合编号不一致，请重新导出")
-                account = _wa("get_portfolio", get_portfolio)(self.server.app_state.config_store.read(), identifier)
+                account = get_portfolio(self.server.app_state.config_store.read(), identifier)
                 if parsed.path.endswith('.pdf'):
                     from .portfolio_analysis_pdf import build_analysis_pdf
-                    filename, content = build_analysis_pdf(account, payload, captured_at=_wa("utc_now", utc_now)())
+                    filename, content = build_analysis_pdf(account, payload, captured_at=utc_now())
                     self._send_attachment(filename, content, 'application/pdf', 'STock-portfolio-analysis.pdf')
                 else:
-                    filename, content = build_analysis_workbook(account, payload, captured_at=_wa("utc_now", utc_now)())
+                    filename, content = build_analysis_workbook(account, payload, captured_at=utc_now())
                     self._send_xlsx(filename, content)
                 return
             if parsed.path in {"/api/briefings/settings", "/api/briefings/run", "/api/briefings/export"}:
@@ -663,7 +625,7 @@ class DashboardRoutesMixin:
                 return
             if parsed.path.startswith(("/api/portfolio/", "/api/investment/")):
                 portfolio_id = (parse_qs(parsed.query).get("portfolio_id") or [payload.get("portfolio_id", "default")])[0]
-                _wa("get_portfolio", get_portfolio)(self.server.app_state.config_store.read(), portfolio_id)
+                get_portfolio(self.server.app_state.config_store.read(), portfolio_id)
                 payload["portfolio_id"] = portfolio_id
             if parsed.path == "/api/indices/settings":
                 self._send_json(self.server.app_state.index_monitor.configure(payload.get("selected_ids")))
@@ -689,7 +651,7 @@ class DashboardRoutesMixin:
                                 status=HTTPStatus.ACCEPTED if accepted else HTTPStatus.CONFLICT)
                 return
             if parsed.path == "/api/research/etf/import":
-                self._send_json(_wa("import_payload", import_payload)(self.server.app_state.research_ledger, payload), status=HTTPStatus.CREATED)
+                self._send_json(import_payload(self.server.app_state.research_ledger, payload), status=HTTPStatus.CREATED)
                 return
             if parsed.path == "/api/features/restore":
                 self._send_json(self.server.app_state.restore_features())
@@ -917,7 +879,7 @@ class DashboardRoutesMixin:
             if len(parts) == 3 and parts[:2] == ["api", "portfolios"]:
                 if self._read_json().get("confirmed") is not True:
                     raise ValueError("删除组合需要明确确认")
-                _wa("get_portfolio", get_portfolio)(self.server.app_state.config_store.read(), parts[2])
+                get_portfolio(self.server.app_state.config_store.read(), parts[2])
                 research = self.server.app_state._portfolio_researches.get(parts[2])
                 if research and research.busy:
                     raise ValueError("组合研究正在更新，不能删除")
@@ -1041,84 +1003,11 @@ class DashboardRoutesMixin:
         self.wfile.write(payload)
 
     def _serve_static(self, request_path: str) -> None:
-        routes = {
-            "/": "index.html",
-            "/index.html": "index.html",
-            "/styles.css": "styles.css",
-            "/app.js": "app.js",
-            "/portfolio_chart.js": "portfolio_chart.js",
-            "/korea_stocks.js": "korea_stocks.js",
-            "/assets_view.js": "assets_view.js",
-            "/settings_view.js": "settings_view.js",
-            "/market_mood.js": "market_mood.js",
-            "/sentimentrader.js": "sentimentrader.js",
-            "/sentimentrader.css": "sentimentrader.css",
-            "/watchlist.js": "watchlist.js",
-            "/chart_tools.js": "chart_tools.js",
-            "/chart_tools.css": "chart_tools.css",
-            "/startup_memory.js": "startup_memory.js",
-            "/social.js": "social.js",
-            "/research.js": "research.js",
-            "/earnings.js": "earnings.js",
-            "/workbench.js": "workbench.js",
-            "/workbench.css": "workbench.css",
-            "/briefing.js": "briefing.js",
-            "/briefing.css": "briefing.css",
-            "/briefing_deck.js": "briefing_deck.js",
-            "/briefing_deck.css": "briefing_deck.css",
-            "/briefing_reader.js": "briefing_reader.js",
-            "/briefing_reader.css": "briefing_reader.css",
-            "/analysis_skills.js": "analysis_skills.js",
-            "/analysis_skills.css": "analysis_skills.css",
-            "/annotations.js": "annotations.js",
-            "/annotations.css": "annotations.css",
-            "/indices.js": "indices.js",
-            "/market_overlay.js": "market_overlay.js",
-            "/market_overlay.css": "market_overlay.css",
-            "/indices.css": "indices.css",
-            "/investment_core.js": "investment_core.js",
-            "/investment.js": "investment.js",
-            "/valuation_core.js": "valuation_core.js",
-            "/valuation.js": "valuation.js",
-            "/valuation.css": "valuation.css",
-            "/short_term.js": "short_term.js",
-            "/short_term.css": "short_term.css",
-            "/portfolio_research.js": "portfolio_research.js",
-            "/portfolio_daily.js": "portfolio_daily.js",
-            "/movement_investigation.js": "movement_investigation.js",
-            "/portfolio_research_core.js": "portfolio_research_core.js",
-            "/portfolio_research.css": "portfolio_research.css",
-            "/portfolio_workspace.js": "portfolio_workspace.js",
-            "/portfolio_pending.js": "portfolio_pending.js",
-            "/portfolio_records.js": "portfolio_records.js",
-            "/portfolio_workspace.css": "portfolio_workspace.css",
-            "/portfolio_trades.js": "portfolio_trades.js",
-            "/portfolio_trades.css": "portfolio_trades.css",
-            "/portfolio_dividends.js": "portfolio_dividends.js",
-            "/portfolio_dividends.css": "portfolio_dividends.css",
-            "/backtest_core.js": "backtest_core.js",
-            "/backtest.js": "backtest.js",
-            "/backtest_learning.js": "backtest_learning.js",
-            "/options_core.js": "options_core.js",
-            "/options_learning.js": "options_learning.js",
-            "/options.js": "options.js",
-            "/options.css": "options.css",
-            "/assistant.js": "assistant.js",
-            "/assistant.css": "assistant.css",
-            "/backtest.css": "backtest.css",
-            "/portfolio_books.js": "portfolio_books.js",
-            "/portfolio_books.css": "portfolio_books.css",
-            "/investment.css": "investment.css",
-            "/logo.svg": "logo.svg",
-            "/trash.svg": "trash.svg",
-            "/icons.svg": "icons.svg",
-            "/favicon.ico": "logo.svg",
-        }
-        filename = routes.get(request_path)
+        filename = STATIC_ROUTES.get(request_path)
         if filename is None:
             self.send_error(HTTPStatus.NOT_FOUND.value)
             return
-        path = _wa("UI_DIR", UI_DIR) / filename
+        path = UI_DIR / filename
         try:
             stat = path.stat()
             payload = path.read_bytes()

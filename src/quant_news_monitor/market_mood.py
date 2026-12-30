@@ -12,7 +12,8 @@ from contextlib import closing
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .index_monitor import INDEX_CATALOG, _fetch_index_quote
+from .index_catalog import INDEX_CATALOG
+from .index_monitor import _fetch_index_quote
 from .index_references import fetch_index_reference, evaluate_reference
 from .market_sessions import MARKETS, SessionCalendar, CalendarUnavailable
 from .public_quotes import fetch_tencent_quote

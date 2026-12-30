@@ -6,10 +6,8 @@ import os
 import re
 import threading
 from datetime import datetime
-from html import escape
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from reportlab.lib import colors
@@ -20,6 +18,8 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Table, TableStyle
+
+from .briefing_pdf_text import _font_markup, _linked
 
 
 _RENDER_LOCK = threading.Lock()  # ReportLab font subsetting uses shared font objects.
@@ -80,38 +80,6 @@ def _number(value, *, percent=False):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return "暂无"
     return f"{value:+.2f}%" if percent else f"{value:,.4f}".rstrip("0").rstrip(".")
-
-
-def _font_markup(value, fonts, unsupported):
-    value = "暂无" if value is None or value == "" else str(value)
-    face = fonts[0][0]
-    parts, current, buffer = [], face, []
-    for char in value.replace("\r\n", "\n").replace("\r", "\n"):
-        if char == "\n":
-            name = current
-        else:
-            name = next((name for name, cmap in fonts if ord(char) in cmap), None)
-            if name is None:
-                if char.isspace():
-                    char, name = " ", face
-                else:
-                    unsupported.add(ord(char))
-                    char, name = f"[U+{ord(char):04X}]", face
-        if name != current:
-            parts.append(f'<font name="{current}">{escape("".join(buffer)).replace(chr(10), "<br/>")}</font>')
-            buffer, current = [], name
-        buffer.append(char)
-    parts.append(f'<font name="{current}">{escape("".join(buffer)).replace(chr(10), "<br/>")}</font>')
-    return "".join(parts)
-
-
-def _linked(markup, url):
-    try:
-        valid = urlsplit(str(url or ""))
-        safe = valid.scheme in {"http", "https"} and bool(valid.netloc)
-    except ValueError:
-        safe = False
-    return f'<link href="{escape(str(url), quote=True)}" color="#285bb3">{markup}</link>' if safe else markup
 
 
 def render_instrument_analysis_pdf(name, target, analysis, *, previous=False):

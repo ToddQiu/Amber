@@ -34,7 +34,7 @@ def test_cutoff_rejects_future_old_and_delayed_ticks_and_keeps_real_zero_change(
 def test_oil_fund_reference_keeps_its_own_identity_and_time():
     quote = dict(symbol="USO",currency="USD",status="live",price_kind="market_quote",quote_time=CUTOFF.isoformat(),
                  price=106,change_pct=2,source="fixture",source_url="https://example.test/USO")
-    with patch("quant_news_monitor.asset_monitor.utc_now",return_value=CUTOFF), patch(
+    with patch("quant_news_monitor.asset_quotes.utc_now",return_value=CUTOFF), patch(
         "quant_news_monitor.portfolio_monitor._fetch_position_quote",return_value=quote
     ):
         ref = _uso_reference(1)
@@ -70,7 +70,7 @@ def test_perpetual_reference_keeps_venue_trade_identity_and_age(symbol,age,usabl
             return io.BytesIO(json.dumps(trades).encode())
         assert request_body == {"type":"metaAndAssetCtxs", "dex":"xyz"}
         return io.BytesIO(json.dumps(contexts).encode())
-    with patch("quant_news_monitor.asset_monitor.utc_now",return_value=CUTOFF), patch(
+    with patch("quant_news_monitor.asset_quotes.utc_now",return_value=CUTOFF), patch(
         "urllib.request.urlopen",side_effect=response):
         ref = _oil_perpetual_reference(1)
     if not usable:
@@ -99,7 +99,7 @@ def test_treasury_uses_yield_basis_points_and_wti_feed_declaring_delay_is_reject
            "last_time":CUTOFF.isoformat(), "last":"4.899%", "previous_day_closing":"4.902%"}
     def response():
         return io.BytesIO(json.dumps({"FormattedQuoteResult":{"FormattedQuote":[row]}}).encode())
-    with patch("quant_news_monitor.asset_monitor.utc_now", return_value=CUTOFF), patch(
+    with patch("quant_news_monitor.asset_quotes.utc_now", return_value=CUTOFF), patch(
         "quant_news_monitor.public_quotes.urlopen", side_effect=lambda *args, **kwargs:response()
     ):
         assert _cnbc_live_asset("US5Y", 1)["change_bps"] == pytest.approx(-.3)

@@ -1,0 +1,201 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="1632" viewBox="0 0 1640 1632" role="img" aria-labelledby="title desc">
+<title id="title">STock 系统结构与数据流</title>
+<desc id="desc">桌面版监听本机回环地址，网站按权限选择工作区。两端分开运行同一套业务代码。下方展示行情、组合、研究、新闻和早晚报的读写路径。</desc>
+<style>text{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif}</style>
+<rect x="0" y="0" width="1640" height="1632" rx="0" fill="#f3f6fa" stroke="none" stroke-width="1.4"/>
+<rect x="0" y="0" width="1640" height="117" rx="0" fill="#102941" stroke="none" stroke-width="1.4"/>
+<text x="48" y="60" font-size="40" font-weight="700" fill="#ffffff">STock</text>
+<text x="211" y="58" font-size="34" font-weight="700" fill="#ffffff">系统结构与数据流</text>
+<text x="50" y="91" font-size="19" font-weight="400" fill="#c4d7e7">桌面与网站分开运行，复用业务代码。桌面账本留在本机，行情和新闻按配置访问外部来源。</text>
+<text x="1320" y="52" font-size="24" font-weight="700" fill="#ffffff">2026.12.30</text>
+<text x="1320" y="86" font-size="17" font-weight="400" fill="#c4d7e7">源码审计  /  127 个 Python 模块</text>
+<text x="48" y="162" font-size="22" font-weight="700" fill="#1c57bd">01</text>
+<text x="98" y="162" font-size="24" font-weight="700" fill="#102941">入口与工作区</text>
+<text x="388" y="162" font-size="18" font-weight="400" fill="#576f84">箭头表示调用或数据传递。蓝色为桌面路径，绿色为网站路径，每个工作区各自维护状态。</text>
+<rect x="48" y="185" width="760" height="221" rx="16" fill="#fff" stroke="#d4dfea" stroke-width="1.4"/>
+<rect x="49" y="186" width="758" height="54" rx="14" fill="#e6efff" stroke="none" stroke-width="1.4"/>
+<rect x="49" y="216" width="758" height="24" rx="0" fill="#e6efff" stroke="none" stroke-width="1.4"/>
+<text x="70" y="222" font-size="23" font-weight="700" fill="#1c57bd">桌面版  /  Windows</text>
+<text x="468" y="221" font-size="18" font-weight="400" fill="#1c57bd">本地工作区   ·   127.0.0.1</text>
+<rect x="66" y="256" width="225" height="89" rx="10" fill="#f8fafc" stroke="#dbe5ed" stroke-width="1.4"/>
+<text x="79" y="291" font-size="20" font-weight="700" fill="#18334f">本机启动脚本</text>
+<text x="79" y="321" font-size="17" font-weight="400" fill="#415c73">Electron · main.cjs</text>
+<polyline points="290,301 306,301" stroke="#1c57bd" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M304 294 v14 l10 -7Z" fill="#1c57bd"/>
+<rect x="314" y="256" width="225" height="89" rx="10" fill="#f8fafc" stroke="#dbe5ed" stroke-width="1.4"/>
+<text x="327" y="291" font-size="20" font-weight="700" fill="#18334f">本地子进程</text>
+<text x="327" y="321" font-size="17" font-weight="400" fill="#415c73">server_entry.py</text>
+<polyline points="538,301 554,301" stroke="#1c57bd" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M552 294 v14 l10 -7Z" fill="#1c57bd"/>
+<rect x="562" y="256" width="225" height="89" rx="10" fill="#f8fafc" stroke="#dbe5ed" stroke-width="1.4"/>
+<text x="575" y="291" font-size="20" font-weight="700" fill="#18334f">工作台服务</text>
+<text x="575" y="321" font-size="17" font-weight="400" fill="#415c73">DashboardServer</text>
+<text x="69" y="383" font-size="18" font-weight="400" fill="#415c73">工作区目录保存账本与配置。桌面退出时关闭子进程，系统提醒与本地助手仅在本机启用。</text>
+<polyline points="428,406 428,429" stroke="#1c57bd" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M421 427 h14 l-7 10Z" fill="#1c57bd"/>
+<rect x="832" y="185" width="760" height="221" rx="16" fill="#fff" stroke="#d4dfea" stroke-width="1.4"/>
+<rect x="833" y="186" width="758" height="54" rx="14" fill="#dcf4ee" stroke="none" stroke-width="1.4"/>
+<rect x="833" y="216" width="758" height="24" rx="0" fill="#dcf4ee" stroke="none" stroke-width="1.4"/>
+<text x="854" y="222" font-size="23" font-weight="700" fill="#007866">网站  /  小程序候选</text>
+<text x="1252" y="221" font-size="18" font-weight="400" fill="#007866">账号数据库   ·   accounts.sqlite3</text>
+<rect x="850" y="256" width="225" height="89" rx="10" fill="#f8fafc" stroke="#dbe5ed" stroke-width="1.4"/>
+<text x="863" y="291" font-size="20" font-weight="700" fill="#18334f">网站或小程序</text>
+<text x="863" y="321" font-size="17" font-weight="400" fill="#415c73">Cookie 或独立令牌</text>
+<polyline points="1074,301 1090,301" stroke="#007866" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M1088 294 v14 l10 -7Z" fill="#007866"/>
+<rect x="1098" y="256" width="225" height="89" rx="10" fill="#f8fafc" stroke="#dbe5ed" stroke-width="1.4"/>
+<text x="1111" y="291" font-size="20" font-weight="700" fill="#18334f">登录与授权</text>
+<text x="1111" y="321" font-size="17" font-weight="400" fill="#415c73">HostedServer</text>
+<polyline points="1322,301 1338,301" stroke="#007866" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M1336 294 v14 l10 -7Z" fill="#007866"/>
+<rect x="1346" y="256" width="225" height="89" rx="10" fill="#f8fafc" stroke="#dbe5ed" stroke-width="1.4"/>
+<text x="1359" y="291" font-size="20" font-weight="700" fill="#18334f">工作区选择</text>
+<text x="1359" y="321" font-size="17" font-weight="400" fill="#415c73">管理员 / MH / 个人</text>
+<text x="853" y="383" font-size="18" font-weight="400" fill="#415c73">共享组合按授权指向所有者账本。网站成员复用公共行情和翻译，私有配置按工作区隔离。</text>
+<polyline points="1212,406 1212,429" stroke="#007866" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M1205 427 h14 l-7 10Z" fill="#007866"/>
+<rect x="48" y="437" width="1544" height="103" rx="14" fill="#ffffff" stroke="#cbdbe9" stroke-width="1.4"/>
+<polyline points="809,450 809,526" stroke="#d4e0eb" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+<text x="70" y="476" font-size="24" font-weight="700" fill="#1c57bd">DashboardHandler   →   AppState</text>
+<text x="70" y="511" font-size="19" font-weight="400" fill="#415c73">工作台页面与本地 API，桌面资源按清单提供</text>
+<text x="858" y="476" font-size="23" font-weight="700" fill="#007866">HostedHandler   →   HostedState  /  SharedPortfolioState</text>
+<text x="858" y="511" font-size="19" font-weight="400" fill="#415c73">按账号和组合校验访问权。停用、转组或删除群组时回收对应视图和订阅</text>
+<text x="48" y="588" font-size="22" font-weight="700" fill="#1c57bd">02</text>
+<text x="98" y="588" font-size="24" font-weight="700" fill="#102941">共用业务代码</text>
+<text x="388" y="588" font-size="18" font-weight="400" fill="#576f84">两条路径各自实例化下列模块。路由负责分发，工作区负责调度、缓存和服务生命周期。</text>
+<rect x="48" y="610" width="1544" height="64" rx="12" fill="#102941" stroke="none" stroke-width="1.4"/>
+<text x="70" y="651" font-size="22" font-weight="700" fill="#fff">界面与接口</text>
+<text x="254" y="650" font-size="19" font-weight="400" fill="#e5f0fc">ui/*.js  ·  主页、组合、监测、研究、回测、期权与设置</text>
+<text x="928" y="650" font-size="20" font-weight="400" fill="#e5f0fc">webapp_routes  →  AppState  →  工作区服务</text>
+<polyline points="196,674 196,696" stroke="#8199ac" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M189 694 h14 l-7 10Z" fill="#8199ac"/>
+<rect x="48" y="704" width="296" height="244" rx="13" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="65" y="745" font-size="23" font-weight="700" fill="#1c57bd">行情与市场</text>
+<text x="65" y="776" font-size="17" font-weight="400" fill="#576f84">行情适配 → 监测 → 信号</text>
+<polyline points="65,794 327,794" stroke="#d8e2eb" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+<text x="65" y="827" font-size="19" font-weight="400" fill="#18334f">个股、基金、汇率与指数</text>
+<text x="65" y="860" font-size="19" font-weight="400" fill="#18334f">黄金、BTC、原油与美债</text>
+<text x="65" y="893" font-size="19" font-weight="400" fill="#18334f">按来源记录报价时间与状态</text>
+<text x="65" y="928" font-size="16" font-weight="700" fill="#1c57bd">asset_quotes · index_catalog</text>
+<polyline points="508,674 508,696" stroke="#8199ac" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M501 694 h14 l-7 10Z" fill="#8199ac"/>
+<rect x="360" y="704" width="296" height="244" rx="13" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="377" y="745" font-size="23" font-weight="700" fill="#007866">持仓与账本</text>
+<text x="377" y="776" font-size="17" font-weight="400" fill="#576f84">按组合读取和记账</text>
+<polyline points="377,794 639,794" stroke="#d8e2eb" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+<text x="377" y="827" font-size="19" font-weight="400" fill="#18334f">持仓、待建仓与股票池</text>
+<text x="377" y="860" font-size="19" font-weight="400" fill="#18334f">交易、现金、股息与风险</text>
+<text x="377" y="893" font-size="19" font-weight="400" fill="#18334f">组合分析、走势与导出</text>
+<text x="377" y="928" font-size="16" font-weight="700" fill="#007866">portfolio_* · config_store</text>
+<polyline points="820,674 820,696" stroke="#8199ac" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M813 694 h14 l-7 10Z" fill="#8199ac"/>
+<rect x="672" y="704" width="296" height="244" rx="13" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="689" y="745" font-size="23" font-weight="700" fill="#6546a3">新闻与事件</text>
+<text x="689" y="776" font-size="17" font-weight="400" fill="#576f84">采集 → 分析 → 反推验证</text>
+<polyline points="689,794 951,794" stroke="#d8e2eb" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+<text x="689" y="827" font-size="19" font-weight="400" fill="#18334f">监测名单、翻译与告警</text>
+<text x="689" y="860" font-size="19" font-weight="400" fill="#18334f">异动证据、社交与政策</text>
+<text x="689" y="893" font-size="19" font-weight="400" fill="#18334f">市场情绪与日频指标</text>
+<text x="689" y="928" font-size="16" font-weight="700" fill="#6546a3">monitor · movement_*</text>
+<polyline points="1132,674 1132,696" stroke="#8199ac" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M1125 694 h14 l-7 10Z" fill="#8199ac"/>
+<rect x="984" y="704" width="296" height="244" rx="13" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="1001" y="745" font-size="23" font-weight="700" fill="#985212">公司研究与回测</text>
+<text x="1001" y="776" font-size="17" font-weight="400" fill="#576f84">原始披露与展示补充分开</text>
+<polyline points="1001,794 1263,794" stroke="#d8e2eb" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+<text x="1001" y="827" font-size="19" font-weight="400" fill="#18334f">公司、财报、ETF 与估值</text>
+<text x="1001" y="860" font-size="19" font-weight="400" fill="#18334f">分钟研究、前向验证</text>
+<text x="1001" y="893" font-size="19" font-weight="400" fill="#18334f">回测归档与期权学习</text>
+<text x="1001" y="928" font-size="16" font-weight="700" fill="#985212">research_ledger · short_term</text>
+<polyline points="1444,674 1444,696" stroke="#8199ac" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M1437 694 h14 l-7 10Z" fill="#8199ac"/>
+<rect x="1296" y="704" width="296" height="244" rx="13" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="1313" y="745" font-size="23" font-weight="700" fill="#1c57bd">早报与晚报</text>
+<text x="1313" y="776" font-size="17" font-weight="400" fill="#576f84">按截稿时间冻结证据</text>
+<polyline points="1313,794 1575,794" stroke="#d8e2eb" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+<text x="1313" y="827" font-size="19" font-weight="400" fill="#18334f">晨间要点与收盘复盘</text>
+<text x="1313" y="860" font-size="19" font-weight="400" fill="#18334f">组合、行情与异动反证</text>
+<text x="1313" y="893" font-size="19" font-weight="400" fill="#18334f">历史全文、PDF 与演示稿</text>
+<text x="1313" y="928" font-size="16" font-weight="700" fill="#1c57bd">briefing_* · briefing.db</text>
+<text x="48" y="993" font-size="22" font-weight="700" fill="#1c57bd">03</text>
+<text x="98" y="993" font-size="24" font-weight="700" fill="#102941">数据怎样到达页面</text>
+<text x="388" y="993" font-size="18" font-weight="400" fill="#576f84">工作台先筛选、去重，再截取展示页。报告单独取材，按截稿时间筛选，复用相同的标的与证据规则。</text>
+<rect x="48" y="1015" width="362" height="82" rx="10" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="64" y="1049" font-size="20" font-weight="700" fill="#6546a3">新闻源、异动扫描与本地录入</text>
+<text x="64" y="1078" font-size="17" font-weight="400" fill="#415c73">保留来源、市场、代码与时间</text>
+<polyline points="413,1056 429,1056" stroke="#6546a3" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M427 1049 v14 l10 -7Z" fill="#6546a3"/>
+<rect x="442" y="1015" width="362" height="82" rx="10" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="458" y="1049" font-size="20" font-weight="700" fill="#6546a3">NewsStore  ·  读取事务</text>
+<text x="458" y="1078" font-size="17" font-weight="400" fill="#415c73">新闻、告警、异动与总数同一版本</text>
+<polyline points="807,1056 823,1056" stroke="#6546a3" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M821 1049 v14 l10 -7Z" fill="#6546a3"/>
+<rect x="836" y="1015" width="362" height="82" rx="10" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="852" y="1049" font-size="20" font-weight="700" fill="#6546a3">ReadSnapshot  ·  按需缓存</text>
+<text x="852" y="1078" font-size="17" font-weight="400" fill="#415c73">按配置复用，保留过期和刷新状态</text>
+<polyline points="1201,1056 1217,1056" stroke="#6546a3" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M1215 1049 v14 l10 -7Z" fill="#6546a3"/>
+<rect x="1230" y="1015" width="362" height="82" rx="10" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="1246" y="1049" font-size="20" font-weight="700" fill="#6546a3">webapp_signals  ·  工作台</text>
+<text x="1246" y="1078" font-size="17" font-weight="400" fill="#415c73">按名单、交易所和时间窗筛选</text>
+<rect x="48" y="1110" width="362" height="82" rx="10" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="64" y="1144" font-size="20" font-weight="700" fill="#007866">简报调度或手动生成</text>
+<text x="64" y="1173" font-size="17" font-weight="400" fill="#415c73">独立读取新闻、异动、行情和财报</text>
+<polyline points="413,1151 429,1151" stroke="#007866" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M427 1144 v14 l10 -7Z" fill="#007866"/>
+<rect x="442" y="1110" width="362" height="82" rx="10" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="458" y="1144" font-size="20" font-weight="700" fill="#007866">briefing_evidence  ·  截稿</text>
+<text x="458" y="1173" font-size="17" font-weight="400" fill="#415c73">限制时间与范围，区分事前和事后</text>
+<polyline points="807,1151 823,1151" stroke="#007866" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M821 1144 v14 l10 -7Z" fill="#007866"/>
+<rect x="836" y="1110" width="362" height="82" rx="10" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="852" y="1144" font-size="20" font-weight="700" fill="#007866">movement_assessment</text>
+<text x="852" y="1173" font-size="17" font-weight="400" fill="#415c73">与事件中心共用证据和反推规则</text>
+<polyline points="1201,1151 1217,1151" stroke="#007866" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+<path d="M1215 1144 v14 l10 -7Z" fill="#007866"/>
+<rect x="1230" y="1110" width="362" height="82" rx="10" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="1246" y="1144" font-size="20" font-weight="700" fill="#007866">BriefingMonitor  ·  定稿</text>
+<text x="1246" y="1173" font-size="17" font-weight="400" fill="#415c73">历史版本供阅读和导出</text>
+<text x="48" y="1237" font-size="22" font-weight="700" fill="#1c57bd">04</text>
+<text x="98" y="1237" font-size="24" font-weight="700" fill="#102941">工作区内存储</text>
+<text x="388" y="1237" font-size="18" font-weight="400" fill="#576f84">以下为逻辑分区。每个工作区有自己的根目录，配置可指定路径，网站还可按授权复用公共数据。</text>
+<rect x="48" y="1259" width="374" height="135" rx="12" fill="#e6eef6" stroke="none" stroke-width="1.4"/>
+<text x="65" y="1295" font-size="21" font-weight="700" fill="#102941">配置与账本</text>
+<text x="65" y="1323" font-size="17" font-weight="400" fill="#415c73">config.json  ·  ConfigStore</text>
+<text x="65" y="1349" font-size="17" font-weight="400" fill="#415c73">组合、流水、权限范围内的配置</text>
+<text x="65" y="1375" font-size="17" font-weight="400" fill="#415c73">凭据按本机和服务端策略另行保存</text>
+<rect x="438" y="1259" width="374" height="135" rx="12" fill="#e6eef6" stroke="none" stroke-width="1.4"/>
+<text x="455" y="1295" font-size="21" font-weight="700" fill="#102941">新闻与运行快照</text>
+<text x="455" y="1323" font-size="17" font-weight="400" fill="#415c73">monitor.db  ·  SQLite</text>
+<text x="455" y="1349" font-size="17" font-weight="400" fill="#415c73">NewsStore / SnapshotStore</text>
+<text x="455" y="1375" font-size="17" font-weight="400" fill="#415c73">新闻、告警、异动、财报日历</text>
+<rect x="828" y="1259" width="374" height="135" rx="12" fill="#e6eef6" stroke="none" stroke-width="1.4"/>
+<text x="845" y="1295" font-size="21" font-weight="700" fill="#102941">研究与报告</text>
+<text x="845" y="1323" font-size="17" font-weight="400" fill="#415c73">research.db  ·  minute-research.db</text>
+<text x="845" y="1349" font-size="17" font-weight="400" fill="#415c73">briefing.db  ·  reports/</text>
+<text x="845" y="1375" font-size="17" font-weight="400" fill="#415c73">研究输入版本、简报与导出文件</text>
+<rect x="1218" y="1259" width="374" height="135" rx="12" fill="#e6eef6" stroke="none" stroke-width="1.4"/>
+<text x="1235" y="1295" font-size="21" font-weight="700" fill="#102941">情绪与翻译</text>
+<text x="1235" y="1323" font-size="17" font-weight="400" fill="#415c73">daily_sentiment.db  ·  smart_money.db</text>
+<text x="1235" y="1349" font-size="17" font-weight="400" fill="#415c73">market_mood.db  ·  社交数据</text>
+<text x="1235" y="1375" font-size="17" font-weight="400" fill="#415c73">news_translations.db  ·  译文缓存</text>
+<text x="48" y="1441" font-size="22" font-weight="700" fill="#1c57bd">05</text>
+<text x="98" y="1441" font-size="24" font-weight="700" fill="#102941">其他入口与可选组件</text>
+<text x="388" y="1441" font-size="18" font-weight="400" fill="#576f84">这些组件分别按需启用。小程序候选直接访问网站业务接口。</text>
+<rect x="48" y="1464" width="1544" height="130" rx="13" fill="#fff" stroke="#d6e1eb" stroke-width="1.4"/>
+<text x="68" y="1501" font-size="20" font-weight="700" fill="#38546d">命令行与独立服务</text>
+<text x="68" y="1536" font-size="17" font-weight="400" fill="#415c73">news-monitor  →  NewsMonitor</text>
+<text x="68" y="1564" font-size="17" font-weight="400" fill="#415c73">news-monitor-ui  →  本地 HTTP</text>
+<polyline points="435,1484 435,1574" stroke="#d4e0eb" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+<text x="456" y="1501" font-size="20" font-weight="700" fill="#38546d">私有只读网关</text>
+<text x="456" y="1536" font-size="17" font-weight="400" fill="#415c73">mini_gateway  →  回环工作台</text>
+<text x="456" y="1564" font-size="17" font-weight="400" fill="#415c73">/mini/v1/  ·  独立可选入口</text>
+<polyline points="823,1484 823,1574" stroke="#d4e0eb" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+<text x="844" y="1501" font-size="20" font-weight="700" fill="#38546d">公开只读网关</text>
+<text x="844" y="1536" font-size="17" font-weight="400" fill="#415c73">public_gateway  →  脱敏快照</text>
+<text x="844" y="1564" font-size="17" font-weight="400" fill="#415c73">/public/v1/  ·  仅读取 JSON</text>
+<polyline points="1211,1484 1211,1574" stroke="#d4e0eb" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+<text x="1232" y="1501" font-size="20" font-weight="700" fill="#38546d">静态研究页与归档</text>
+<text x="1232" y="1536" font-size="17" font-weight="400" fill="#415c73">docs/  ·  静态页面及配套数据</text>
+<text x="1232" y="1564" font-size="17" font-weight="400" fill="#415c73">legacy/  ·  历史版本，独立保留</text>
+</svg>

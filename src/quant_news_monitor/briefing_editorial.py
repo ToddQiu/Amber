@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from .briefing import _number, _time
+from .briefing_evidence import _number, _time
 from .briefing_narrative import _evidence
 from .market_sessions import MARKETS
 

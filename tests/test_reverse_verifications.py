@@ -21,6 +21,59 @@ def article(key, hours=-1, **fields):
                    evidence_status='supported', impact_reason='公司下调盈利预期。'), **fields}
 
 
+def test_briefing_and_event_centre_share_symbol_and_direction_boundaries():
+    from quant_news_monitor.briefing import select_news, focus_signals, verified_events
+
+    start = AT - timedelta(hours=4)
+    target = dict(MOVE, symbol='0700.HK')
+    verified = article('verified', event_type='earnings', analysis_summary='盈利预期下修',
+                       discovered_at=AT.isoformat(), analyzed_at=AT.isoformat())
+    context = {'events': [MOVE], 'news': [
+        verified, dict(verified, symbol='700'),
+        dict(verified, fingerprint='ineligible', title='ineligible', direction_eligible=False,
+             url='https://example.com/ineligible', score=.5),
+        dict(verified, fingerprint='metadata', title='metadata', analysis_metadata={'direction_eligible': False},
+             url='https://example.com/metadata', score=.5),
+    ]}
+    selected, total = select_news(context['news'], 'HK', start, AT, [target])
+    assert total == 3 and all(row['related'] for row in selected)
+    assert [r['signal'] for r in selected] == ['bearish', 'unknown', 'unknown']
+    focus, = focus_signals([target], selected)
+    assert focus['signal'] == 'bearish' and focus['news_count'] == 1
+    _, (check,) = verified_events(context, ('HK',), start, AT)
+    assert check['status'] == 'supporting' and check['support_count'] == 1
+
+
+def test_investigation_and_briefing_rank_by_instant_and_reject_bad_links():
+    from types import SimpleNamespace
+    from quant_news_monitor.briefing import select_news
+    from quant_news_monitor.movement_investigation import current_movement
+
+    older = dict(MOVE, detected_at='2026-12-28T23:55:00+08:00', price=30)
+    app = SimpleNamespace(_news_inputs=lambda _: {'value': {'movements': [older, MOVE]}})
+    assert current_movement(app, 'unused', 'HK', '0700.HK') == MOVE
+    news = [article('earlier', published_at=older['detected_at'], discovered_at=AT.isoformat(),
+                    url='https://[invalid'), article('latest', hours=0, discovered_at=AT.isoformat(),
+                                                    url='https://private:password@example.com/test')]
+    rows, _ = select_news(news, 'HK', AT - timedelta(hours=1), AT, [], limit=1)
+    assert rows[0]['title'] == 'latest' and rows[0]['url'] == ''
+
+
+def test_close_review_uses_market_and_exchange_instead_of_raw_display_code():
+    from quant_news_monitor.briefing import review_morning
+    from quant_news_monitor.evidence_scope import target_key
+
+    assert target_key({'market': 'US'}) is target_key({'symbol': 'AAPL'}) is None
+    assert target_key({'market': 'KR', 'symbol': '700.KQ'}) != target_key({'market': 'KR', 'symbol': '000700.KS'})
+    assert target_key({'market': 'CN', 'symbol': '600000.SZ'}) != target_key({'market': 'CN', 'symbol': '600000.SS'})
+    day = '2026-12-28'
+    morning = dict(is_preopen=True, session_date=day, focus=[dict(MOVE, signal='bearish')])
+    closing = dict(MOVE, symbol='00700.HK', session_date=day, status='ready')
+    result = review_morning(morning, [closing], day, targets=[dict(MOVE, symbol='0700.HK')])
+    assert result['checked'] == result['matched'] == 1
+    assert review_morning(morning, [dict(closing, market='KR', symbol='000700.KS')], day)['checked'] == 0
+
+
 def test_matching_is_scoped_and_prior_evidence_is_not_counted_twice():
     news = [
         article('negative'), article('reprint', url='https://example.com/negative?utm_source=copy'),

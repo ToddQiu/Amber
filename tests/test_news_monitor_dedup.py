@@ -85,7 +85,7 @@ class MonitorDedupTests(unittest.TestCase):
                  "url":f"https://example.com/{i}", "published_at":now} for i in range(2)]
         remote = Mock(analysis_id="test-provider", watchlist=())
         remote.analyze.side_effect = ModelRequestError("provider error")
-        with patch("quant_news_monitor.asset_monitor._fetch_asset_news",
+        with patch("quant_news_monitor.asset_signals._fetch_asset_news",
                    side_effect=lambda key, *a, **kw: rows if key == "GOLD" else []):
             first, errors = _collect_and_analyze_news(remote, 1)
             second, _ = _collect_and_analyze_news(remote, 1, first)

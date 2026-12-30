@@ -15,9 +15,12 @@ class CompanySharedResearchTests(unittest.TestCase):
 
     def test_shared_company_research_forwards_target_and_keeps_book_scoping(self):
         target = 'CN:600177.SS'
-        for symbol in ('600177.SS', '518850.SS'):
-            self.state.config_store.add_position({'portfolio_id': self.book, 'market': 'CN',
-                                                 'symbol': symbol, 'quantity': 1, 'average_cost': 10})
+        # This exercises authenticated research scoping, independently of live quote availability.
+        with patch('quant_news_monitor.security_master.resolve', side_effect=lambda market, symbol: {
+                'market': market, 'symbol': symbol, 'name': symbol, 'asset_type': 'etf' if symbol == '518850.SS' else 'stock'}):
+            for symbol in ('600177.SS', '518850.SS'):
+                self.state.config_store.add_position({'portfolio_id': self.book, 'market': 'CN',
+                                                     'symbol': symbol, 'quantity': 1, 'average_cost': 10})
         research = self.state.get_portfolio_research(self.book)
         research.data.update(target=target, funds={
             '518850': {'name': '本组合黄金基金'}, 'SPY': {'name': '其他组合ETF资料'},

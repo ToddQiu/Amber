@@ -7,7 +7,7 @@ from urllib.parse import quote
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
-from .briefing import _iso, _link, _number, _time
+from .briefing_evidence import _iso, _link, _number, _time
 from .market_sessions import CalendarUnavailable
 from .news_transport import news_http
 from .sources import _parse_entry

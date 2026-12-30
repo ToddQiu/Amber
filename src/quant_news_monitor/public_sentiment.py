@@ -1,13 +1,33 @@
-"""Read the same anonymous daily series displayed on SentimenTrader's homepage."""
-from datetime import timedelta
+"""Validate public sentiment observations and fetch the SentimenTrader daily series."""
+from datetime import datetime, timedelta, timezone
 import json
+import math
 import re
 from urllib.request import Request, urlopen
 
-from .daily_sentiment import number, stamp
 from .news_transport import news_http
 
 PAGE = "https://sentimentrader.com/"
+
+
+def number(value, score=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError("数值无效")
+    if score and not 0 <= value <= 100:
+        raise ValueError("分数超出0–100")
+    return value
+
+
+def stamp(value, now):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        result = datetime.fromtimestamp(number(value) / 1000, timezone.utc)
+    elif isinstance(value, str):
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    else:
+        raise ValueError("来源时间缺失")
+    if result.tzinfo is None or result > now + timedelta(minutes=2) or result.year < 2000:
+        raise ValueError("来源时间无效")
+    return result.astimezone(timezone.utc).isoformat()
 
 
 def homepage_action(html, fetch_script):

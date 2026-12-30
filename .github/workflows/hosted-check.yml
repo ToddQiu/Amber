@@ -34,6 +34,7 @@ jobs:
           .venv/bin/python -m pytest -q tests/test_portfolio*.py tests/test_etf*.py tests/test_us_sessions.py \
             tests/test_dividend_cost_basis.py tests/test_fund_data.py tests/test_fund_nav_status.py \
             tests/test_read_snapshot.py tests/test_shared_layer.py tests/test_shared_services_and_perf.py \
+            tests/test_system_architecture.py tests/test_workbench_inputs.py tests/test_reverse_verifications.py tests/test_company_shared_research.py \
             tests/test_config_concurrency.py tests/test_forecast_storage.py tests/test_research_ledger.py \
             tests/test_webapp.py::DashboardServerTests::test_research_detail_export_and_future_only_settings \
             tests/test_webapp.py::DashboardServerTests::test_research_export_respects_shared_input_origin \

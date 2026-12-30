@@ -1,45 +1,19 @@
+"""Cross-asset quote sources, source timestamps and bar calculations."""
 from __future__ import annotations
 
-import copy
 import json
 import math
-import re
-import statistics
-import threading
 import time
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from difflib import SequenceMatcher
 from html.parser import HTMLParser
-from pathlib import Path
 from typing import Any
 
-from .analyzers import Analyzer, select_analyzer
-from .config import load_config
-from .market_scanner import (
-    _child_text,
-    _direct_news_url,
-    _feed_datetime,
-    _looks_like_article,
-    _source_from_url,
-)
-from .models import NewsItem, iso_utc, news_event_key, utc_now
-from .sources import _fetch_rss, _parse_feed_datetime
-from .system_notifier import WindowsSystemNotifier
-from .research_ledger import ResearchLedger, RecordingAnalyzer
+from .models import iso_utc, utc_now
 from .news_transport import news_http
-from .startup_cache import SnapshotStore
 
-
-import sys as _sys
-
-def _am(name: str, default=None):
-    mod = _sys.modules.get("quant_news_monitor.asset_monitor")
-    return getattr(mod, name, default) if mod is not None else default
 
 PRICE_INTERVAL_SECONDS = 1
 OIL_PRICE_INTERVAL_SECONDS = 60
@@ -252,7 +226,7 @@ GENERAL_NEGATIVE = (
 
 def _trade_age(stamp: datetime) -> float:
     """Wait out subsecond clock skew on the worker, never rewrite the trade timestamp."""
-    now = _am("utc_now", utc_now)
+    now = utc_now
     age = (now() - stamp).total_seconds()
     if -1 < age < 0:
         time.sleep(-age)
@@ -270,7 +244,7 @@ def _fetch_btc_market_data(
         "Cache-Control": "no-cache",
         "Accept": "application/json",
     }
-    ticker = _am("_read_json", _read_json)(
+    ticker = _read_json(
         "https://api.exchange.coinbase.com/products/BTC-USD/ticker",
         headers,
         timeout_seconds,
@@ -306,7 +280,7 @@ def _fetch_btc_market_data(
 
 
 def _btc_candles(headers: dict[str, str], timeout_seconds: int) -> list[PriceBar]:
-    candles = _am("_read_json", _read_json)(
+    candles = _read_json(
         "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=300",
         headers,
         timeout_seconds,
@@ -344,17 +318,17 @@ def _fetch_gold_market_data(
         "Accept": "application/json",
     }
     try:
-        live_quote = _am("_read_json", _read_json)("https://api.gold-api.com/price/XAU", headers, min(timeout_seconds, 5))
+        live_quote = _read_json("https://api.gold-api.com/price/XAU", headers, min(timeout_seconds, 5))
         if not isinstance(live_quote, dict) or live_quote.get("symbol", "XAU") != "XAU" or live_quote.get("currency", "USD") != "USD":
             raise ValueError("黄金即时现货标的或币种异常")
         price = float(live_quote["price"])
         price_time = _parse_iso_datetime(str(live_quote["updatedAt"]), strict=True)
-        age = (_am("utc_now", utc_now)() - price_time).total_seconds()
+        age = (utc_now() - price_time).total_seconds()
         if not math.isfinite(price) or price <= 0 or not 0 <= age <= MAX_LIVE_QUOTE_AGE_SECONDS:
             raise ValueError("黄金即时现货报价已过期")
         source, source_url = "Gold API 即时现货", "https://gold-api.com/"
     except (OSError, ValueError, KeyError, TypeError):
-        tick = _am("_cnbc_live_asset", _cnbc_live_asset)("GOLD", min(timeout_seconds, 5))
+        tick = _cnbc_live_asset("GOLD", min(timeout_seconds, 5))
         if tick is None:
             raise
         price, price_time = tick["price"], datetime.fromisoformat(tick["price_time"])
@@ -377,10 +351,10 @@ def _fetch_gold_market_data(
         )
 
     # Gold API 提供即时现货，COMEX 分钟线只用于补足技术走势的历史形状。
-    symbol = _am("urllib", urllib).parse.quote("GC=F", safe="")
+    symbol = urllib.parse.quote("GC=F", safe="")
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=5m&range=5d"
     try:
-        parsed = _am("_read_json", _read_json)(url, {"User-Agent": "Mozilla/5.0"}, timeout_seconds)
+        parsed = _read_json(url, {"User-Agent": "Mozilla/5.0"}, timeout_seconds)
     except OSError:
         if previous is None:
             raise
@@ -462,7 +436,7 @@ def _cnbc_live_asset(key, timeout, *, allow_previous=False):
     if key == "GOLD" and row.get("currencyCode") != "USD":
         return None
     stamp = _parse_iso_datetime(str(row["last_time"]), strict=True)
-    age = (_am("utc_now", utc_now)() - stamp).total_seconds()
+    age = (utc_now() - stamp).total_seconds()
     if not 0 <= age <= (TREASURY_LAST_SECONDS if key == "US5Y" and allow_previous else MAX_LIVE_QUOTE_AGE_SECONDS):
         return None
     if key == "US5Y" and not all(str(row[k]).endswith("%") for k in ("last", "previous_day_closing")):
@@ -479,7 +453,7 @@ def _cnbc_live_asset(key, timeout, *, allow_previous=False):
 def _eastmoney_treasury_reference(timeout):
     """An independent, timestamped US5Y reference. Never use as a live tick or an FVX bar."""
     source_url = "https://quote.eastmoney.com/stock/171.US5Y.html"
-    raw = _am("_read_json", _read_json)(
+    raw = _read_json(
         "https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=171.US5Y&ndays=1"
         "&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58",
         {"User-Agent": "Mozilla/5.0", "Referer": source_url}, timeout)
@@ -493,7 +467,7 @@ def _eastmoney_treasury_reference(timeout):
         return None
     # The minute label is the end of the interval in Beijing time, not the update time.
     stamp = datetime.fromtimestamp(int(row["time"]), timezone.utc)
-    if not 0 <= (_am("utc_now", utc_now)() - stamp).total_seconds() <= 1800:
+    if not 0 <= (utc_now() - stamp).total_seconds() <= 1800:
         return None
     fields = trends[-1].split(",")
     if len(fields) < 3:
@@ -511,7 +485,7 @@ def _eastmoney_treasury_reference(timeout):
 
 
 def _tvc_treasury_reference(timeout):
-    row = _am("_read_json", _read_json)(
+    row = _read_json(
         "https://scanner.tradingview.com/symbol?symbol=TVC%3AUS05Y&fields=name,exchange,"
         "type,country_code,update_mode,close,change_abs,last_bar_update_time",
         {"User-Agent":"Mozilla/5.0", "Accept":"application/json"}, timeout)
@@ -519,7 +493,7 @@ def _tvc_treasury_reference(timeout):
             or row.get("type") != "bond" or row.get("country_code") != "US" or row.get("update_mode") != "streaming"):
         return None
     stamp = datetime.fromtimestamp(int(row["last_bar_update_time"]), timezone.utc)
-    age = (_am("utc_now", utc_now)() - stamp).total_seconds()
+    age = (utc_now() - stamp).total_seconds()
     price, change = float(row["close"]), float(row["change_abs"])
     if not 0 <= age <= 1800 or not math.isfinite(price) or price <= 0 or not math.isfinite(change):
         return None
@@ -541,7 +515,7 @@ def _treasury_reference(timeout):
             continue
         if quote and (not latest or quote["price_time"] > latest["price_time"]):
             latest = quote
-            if (_am("utc_now", utc_now)() - datetime.fromisoformat(quote["price_time"])).total_seconds() <= MAX_LIVE_QUOTE_AGE_SECONDS:
+            if (utc_now() - datetime.fromisoformat(quote["price_time"])).total_seconds() <= MAX_LIVE_QUOTE_AGE_SECONDS:
                 break
     return latest
 
@@ -550,7 +524,7 @@ def _wti_streaming_quote(timeout):
     """WTI CFD ticks only. Never splice these into the NYMEX futures history."""
     for venue in ("TVC", "FX"):
         try:
-            row = _am("_read_json", _read_json)(
+            row = _read_json(
                 f"https://scanner.tradingview.com/symbol?symbol={venue}%3AUSOIL&fields=name,exchange,"
                 "type,currency,update_mode,close,change_abs,last_bar_update_time",
                 {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout)
@@ -559,7 +533,7 @@ def _wti_streaming_quote(timeout):
                     or row.get("update_mode") != "streaming"):
                 continue
             stamp = datetime.fromtimestamp(int(row["last_bar_update_time"]), timezone.utc)
-            age = (_am("utc_now", utc_now)() - stamp).total_seconds()
+            age = (utc_now() - stamp).total_seconds()
             price = float(row["close"])
             previous = price - float(row["change_abs"])
             if not 0 <= age <= MAX_LIVE_QUOTE_AGE_SECONDS or not all(
@@ -581,7 +555,7 @@ def _uso_reference(timeout):
     if (row.get("symbol") != "USO" or row.get("currency") != "USD" or row.get("status") != "live"
             or row.get("price_kind") != "market_quote" or not row.get("quote_time")):
         return None
-    if not 0 <= (_am("utc_now", utc_now)() - datetime.fromisoformat(row["quote_time"])).total_seconds() <= 120:
+    if not 0 <= (utc_now() - datetime.fromisoformat(row["quote_time"])).total_seconds() <= 120:
         return None
     return {"symbol":"USO", "name":"USO 原油基金", "price":row["price"], "unit":"USD/份",
             "quote_status":"live", "price_time":row["quote_time"], "change_pct":row.get("change_pct"),
@@ -590,10 +564,10 @@ def _uso_reference(timeout):
 
 def _oil_perpetual_reference(timeout):
     symbol = "xyz:CL"
-    request = _am("urllib", urllib).request.Request("https://api.hyperliquid.xyz/info",
+    request = urllib.request.Request("https://api.hyperliquid.xyz/info",
         data=json.dumps({"type":"recentTrades", "coin":symbol}).encode(),
         headers={"Content-Type":"application/json"})
-    with _am("urllib", urllib).request.urlopen(request, timeout=timeout) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         trades = json.load(response)
     trade = max((t for t in trades if t.get("coin") == symbol), key=lambda t: t["time"], default=None)
     if not trade:
@@ -606,11 +580,11 @@ def _oil_perpetual_reference(timeout):
              "quote_status":"live", "price_time":iso_utc(stamp), "source":"trade.xyz / Hyperliquid",
              "source_url":"https://app.hyperliquid.xyz/trade/xyz:CL"}
     # Use the same perpetual's rolling baseline, independent of NYMEX futures or USO.
-    context_request = _am("urllib", urllib).request.Request(request.full_url,
+    context_request = urllib.request.Request(request.full_url,
         data=json.dumps({"type": "metaAndAssetCtxs", "dex": "xyz"}).encode(),
         headers={"Content-Type": "application/json"})
     try:
-        with _am("urllib", urllib).request.urlopen(context_request, timeout=timeout) as response:
+        with urllib.request.urlopen(context_request, timeout=timeout) as response:
             metadata, contexts = json.load(response)
         universe = metadata["universe"]
         if len(universe) == len(contexts):
@@ -628,18 +602,18 @@ def _oil_perpetual_reference(timeout):
 
 
 def _fetch_oil_market_data(timeout_seconds: int) -> AssetMarketData:
-    return _am("_fetch_delayed_market_data", _fetch_delayed_market_data)("OIL", timeout_seconds)
+    return _fetch_delayed_market_data("OIL", timeout_seconds)
 
 
 def _fetch_treasury_market_data(timeout_seconds: int) -> AssetMarketData:
-    return _am("_fetch_delayed_market_data", _fetch_delayed_market_data)("US5Y", timeout_seconds)
+    return _fetch_delayed_market_data("US5Y", timeout_seconds)
 
 
 def _fetch_delayed_market_data(key: str, timeout_seconds: int) -> AssetMarketData:
     definition = ASSET_DEFINITIONS[key]
-    symbol = _am("urllib", urllib).parse.quote(definition["symbol"], safe="")
+    symbol = urllib.parse.quote(definition["symbol"], safe="")
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=5m&range=5d"
-    payload = _am("_read_json", _read_json)(url, {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout_seconds)
+    payload = _read_json(url, {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout_seconds)
     try:
         result = payload["chart"]["result"][0]
         meta = result["meta"]
@@ -652,7 +626,7 @@ def _fetch_delayed_market_data(key: str, timeout_seconds: int) -> AssetMarketDat
         quote = result["indicators"]["quote"][0]
     except (KeyError, IndexError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{definition['name']}缺少有效报价和时间") from exc
-    if not math.isfinite(price) or price <= 0 or price_time > _am("utc_now", utc_now)() + timedelta(seconds=60):
+    if not math.isfinite(price) or price <= 0 or price_time > utc_now() + timedelta(seconds=60):
         raise ValueError(f"{definition['name']}报价或报价时间异常")
 
     by_time: dict[int, PriceBar] = {}
@@ -704,7 +678,7 @@ def _fetch_delayed_market_data(key: str, timeout_seconds: int) -> AssetMarketDat
 
 
 def _delayed_quote_status(data: AssetMarketData) -> str:
-    current = _am("utc_now", utc_now)()
+    current = utc_now()
     age = (current - data.price_time).total_seconds()
     now = current.timestamp()
     if age < -60 or age > 3 * 86400:
@@ -838,8 +812,8 @@ def _read_json(url: str, headers: dict[str, str], timeout_seconds: int) -> Any:
     if url == "https://api.gold-api.com/price/XAU":
         # This public feed updates every 30s; all accounts share one request.
         return json.loads(news_http.fetch(url, timeout=timeout_seconds, ttl=30, headers=headers))
-    request = _am("urllib", urllib).request.Request(url, headers=headers)
-    with _am("urllib", urllib).request.urlopen(request, timeout=timeout_seconds) as response:
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
         raw = response.read(4_000_001)
     if len(raw) > 4_000_000:
         raise ValueError("行情响应过大")

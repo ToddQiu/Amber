@@ -52,11 +52,11 @@ class QuoteSourceSessionTests(unittest.TestCase):
             0, 84, 82, 1, "Yahoo Finance", "", True, (),
             session_start=int(datetime(2026, 11, 29, 5, tzinfo=timezone.utc).timestamp()),
             session_end=int(datetime(2026, 11, 30, 4, 59, tzinfo=timezone.utc).timestamp()))
-        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now):
+        with patch("quant_news_monitor.asset_quotes.utc_now", return_value=now):
             self.assertEqual(_delayed_quote_status(data), "closed")
             self.assertEqual(_delayed_quote_status(replace(data, price_time=data.price_time - timedelta(days=7))), "stale")
         # Once Sunday trading restarts, the Friday quote must still be stale.
-        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=now + timedelta(hours=8)):
+        with patch("quant_news_monitor.asset_quotes.utc_now", return_value=now + timedelta(hours=8)):
             self.assertEqual(_delayed_quote_status(data), "stale")
 
     def test_old_treasury_session_cannot_keep_a_quote_closed_indefinitely(self):
@@ -64,11 +64,11 @@ class QuoteSourceSessionTests(unittest.TestCase):
         data = AssetMarketData("US5Y", "^FVX", "US5Y", "", 4.7, "%", friday,
             0, 4.8, 4.6, 1, "Yahoo Finance", "", True, (),
             session_start=int((friday - timedelta(hours=7)).timestamp()), session_end=int(friday.timestamp()))
-        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=friday + timedelta(hours=44)):
+        with patch("quant_news_monitor.asset_quotes.utc_now", return_value=friday + timedelta(hours=44)):
             self.assertEqual(_delayed_quote_status(data), "closed")
-        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=datetime(2026, 11, 30, 16, tzinfo=timezone.utc)):
+        with patch("quant_news_monitor.asset_quotes.utc_now", return_value=datetime(2026, 11, 30, 16, tzinfo=timezone.utc)):
             self.assertEqual(_delayed_quote_status(data), "stale")
-        with patch("quant_news_monitor.asset_monitor.utc_now", return_value=friday + timedelta(days=8)):
+        with patch("quant_news_monitor.asset_quotes.utc_now", return_value=friday + timedelta(days=8)):
             self.assertEqual(_delayed_quote_status(data), "stale")
 
 

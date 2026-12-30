@@ -4,7 +4,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from .index_monitor import INDEX_DEFINITIONS
+from .index_catalog import INDEX_DEFINITIONS, index_selection
 
 
 class _SharedNoopLifecycleProxy:
@@ -41,22 +41,27 @@ class _WorkspaceTranslatorView:
         self._config_store = config_store
         self._consumer_key = consumer_key
         self._lock = threading.Lock()
+        self._closed = False
         self.enabled = bool(config_store.read().get("news_translation_enabled", False))
         shared.set_consumer_enabled(consumer_key, self.enabled)
 
     def start(self) -> None:
-        shared_setter = getattr(self._shared, "set_consumer_enabled", None)
-        if shared_setter is not None:
-            shared_setter(self._consumer_key, self.enabled)
+        with self._lock:
+            if not self._closed:
+                self._shared.set_consumer_enabled(self._consumer_key, self.enabled)
 
     def set_enabled(self, enabled: bool) -> None:
-        flag = bool(enabled)
         with self._lock:
-            self.enabled = flag
-        self._shared.set_consumer_enabled(self._consumer_key, flag)
+            if not self._closed:
+                self.enabled = bool(enabled)
+                self._shared.set_consumer_enabled(self._consumer_key, self.enabled)
 
     def shutdown(self) -> None:
-        self._shared.set_consumer_enabled(self._consumer_key, False)
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self.enabled = False
+                self._shared.set_consumer_enabled(self._consumer_key, False)
 
     def status(self) -> dict[str, Any]:
         base = dict(self._shared.status())
@@ -117,6 +122,7 @@ class _WorkspaceIndexView:
         self._config_store = config_store
         self._workspace_key = workspace_key
         self._lock = threading.Lock()
+        self._closed = False
         default_ids = [d["id"] for d in INDEX_DEFINITIONS]
         raw_ids = config_store.read().get("index_watchlist", default_ids)
         try:
@@ -130,16 +136,20 @@ class _WorkspaceIndexView:
         return None
 
     def shutdown(self) -> None:
-        self._shared.unwatch_extra(self._workspace_key)
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._shared.unwatch_extra(self._workspace_key)
 
     def configure(self, ids: Any) -> dict[str, Any]:
-        from .index_monitor import index_selection
-        index_selection(ids)
-        self._config_store.set_value("index_watchlist", list(ids))
+        selected = [row["id"] for row in index_selection(ids)]
         with self._lock:
-            self._ids = list(ids)
-        self._shared.watch_extra(self._workspace_key, self._ids)
-        return self.snapshot()
+            if self._closed:
+                raise ValueError("工作空间已关闭，请重新载入工作台")
+            self._config_store.set_value("index_watchlist", selected)
+            self._shared.watch_extra(self._workspace_key, selected)
+            self._ids = selected
+        return self._shared.snapshot_for(selected)
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:

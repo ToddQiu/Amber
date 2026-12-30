@@ -4,7 +4,7 @@ import json
 import math
 import sqlite3
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator
@@ -188,6 +188,10 @@ class NewsStore:
                     analysis_summary='旧版判断待重新核实，暂不计入利多利空信号。', risk_flags='[]',
                     analysis_metadata=? WHERE fingerprint=?""", (json.dumps(metadata, ensure_ascii=False), row["fingerprint"]))
                 connection.execute("DELETE FROM alerts WHERE fingerprint=?", (row["fingerprint"],))
+
+    def _read_session(self, existing: sqlite3.Connection | None):
+        # The caller owns an existing transaction and is responsible for closing it.
+        return nullcontext(existing) if existing is not None else self._session()
 
     @contextmanager
     def _session(self) -> Iterator[sqlite3.Connection]:
@@ -399,13 +403,25 @@ class NewsStore:
                 connection.execute("UPDATE alerts SET score = ?, polarity = ?, level = ? WHERE fingerprint = ?",
                                    (score, "bullish" if score > 0 else "bearish", "high" if abs(score) >= .65 else "medium", fingerprint))
 
-    def count_news(self) -> int:
-        with self._session() as connection:
+    def dashboard_inputs(self, *, published_since: str) -> dict:
+        """Keep a single SQLite read version even if a scan commits between queries."""
+        with self._session() as conn:
+            conn.execute("BEGIN")
+            return {
+                "news": self.recent_news(10000, published_since=published_since, _connection=conn),
+                "alerts": self.recent_alerts(10000, published_since=published_since, _connection=conn),
+                "movements": self.latest_market_movements(200, _connection=conn),
+                "total_news": self.count_news(_connection=conn),
+                "as_of": iso_utc(utc_now()),
+            }
+
+    def count_news(self, *, _connection=None) -> int:
+        with self._read_session(_connection) as connection:
             return int(connection.execute("SELECT COUNT(*) FROM news_items").fetchone()[0])
 
     def recent_news(self, limit: int = 100, *, language: str = "all", market: str | None = None,
-                    symbol: str | None = None, published_since: str = "") -> list[dict[str, object]]:
-        with self._session() as connection:
+                    symbol: str | None = None, published_since: str = "", _connection=None) -> list[dict[str, object]]:
+        with self._read_session(_connection) as connection:
             rows = connection.execute(
                 """
                 SELECT
@@ -428,8 +444,8 @@ class NewsStore:
             ).fetchall()
         return [_serialize_news_row(row) for row in rows]
 
-    def recent_alerts(self, limit: int = 50, *, published_since: str = "") -> list[dict[str, object]]:
-        with self._session() as connection:
+    def recent_alerts(self, limit: int = 50, *, published_since: str = "", _connection=None) -> list[dict[str, object]]:
+        with self._read_session(_connection) as connection:
             rows = connection.execute(
                 """
                 SELECT
@@ -468,6 +484,10 @@ class NewsStore:
                     """,
                     (cutoff,),
                 ).fetchall()
+        return self.summarize_sentiment(rows, now=now)
+
+    @staticmethod
+    def summarize_sentiment(rows, *, now: datetime) -> list[dict[str, object]]:
         grouped: dict[tuple[str, str], dict[str, object]] = {}
         counted_news = set()
         directional_events = set()
@@ -582,8 +602,8 @@ class NewsStore:
             connection.execute("DELETE FROM market_movements WHERE detected_at < ?", (cutoff,))
         return saved
 
-    def latest_market_movements(self, limit: int = 100) -> list[dict[str, object]]:
-        with self._session() as connection:
+    def latest_market_movements(self, limit: int = 100, *, _connection=None) -> list[dict[str, object]]:
+        with self._read_session(_connection) as connection:
             rows = connection.execute(
                 """
                 SELECT movement.*

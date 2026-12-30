@@ -149,7 +149,7 @@ class Credentials:
             if self.hosted:
                 raw = self._cipher().decrypt(raw)
             else:
-                from .trump_monitor import _unprotect_windows
+                from .windows_dpapi import _unprotect_windows
                 raw = _unprotect_windows(raw)
             return json.loads(raw)
         except Exception:
@@ -160,7 +160,7 @@ class Credentials:
         if self.hosted:
             raw = self._cipher(create=True).encrypt(raw)
         else:
-            from .trump_monitor import _protect_windows
+            from .windows_dpapi import _protect_windows
             raw = _protect_windows(raw)
         _write_private(self.path, raw)
 

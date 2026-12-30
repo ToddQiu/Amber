@@ -125,6 +125,35 @@ test('非当前本地组合按目录 ID 单独读取，个别日线缺失仍展�
   assert.equal(p.get('.ov-result').hidden,false);
 });
 
+test('同名组合换 ID 时新请求不被旧请求阻塞，旧错误不覆盖新结果',async()=>{
+  const first=todd(held('GS'),held('MS'));
+  const p=setup({...first,portfolio:{id:'other'}});
+  const old=p.defer();
+  p.open();
+  const next={id:'fresh',name:'Todd',positions:[held('NVDA'),held('AAPL')]};
+  p.respond(path=>path.includes('/snapshot')?{portfolio:next}:chart(22));
+  await p.sync({portfolio:{id:'other'},portfolios:[next]});
+  await tick();
+  assert.deepEqual(p.symbols(),['NVDA','AAPL']);
+  old.reject(Error('已删除的组合'));
+  await tick();
+  assert.doesNotMatch(p.get('.ov-status').textContent,/已删除/);
+  assert.match(p.get('.ov-legend').innerHTML,/NVDA.*AAPL/);
+});
+
+test('重访非当前组合先确认实仓，避免旧曲线请求压掉新持仓的图',async()=>{
+  const first=todd(held('GS'),held('MS')), next=todd(held('GS'),held('AAPL'));
+  const p=setup({...first,portfolio:{id:'other'}});
+  p.respond(path=>path.includes('/snapshot')?first:chart(22));
+  p.open();await tick();
+  p.advance(300001);
+  p.respond(path=>path.includes('/snapshot')?next:chart(22));
+  p.open();await tick();
+  assert.deepEqual(p.symbols(),['GS','AAPL']);
+  assert.match(p.get('.ov-legend').innerHTML,/GS.*AAPL/);
+  assert.equal(p.calls(),6);
+});
+
 test('异步读取期间用户已输入，返回的默认持仓不能覆盖',async()=>{
   const d=todd(held('GS'),held('MS'));
   const p=setup({...d,portfolio:{id:'other'}});

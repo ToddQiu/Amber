@@ -1,6 +1,26 @@
 """Original-currency cash balances, including legacy single-currency accounts."""
 
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+
+
+MONEY_STEP = Decimal("0.00000001")
+
+
+def amount(value):
+    with localcontext() as context:
+        context.prec = 50
+        return float(value.quantize(MONEY_STEP, rounding=ROUND_HALF_UP))
+
+
+def trade_cash_change(row):
+    """Signed cash flow in trade currency. Unknown fees stay unknown."""
+    fee, gross, action = row.get("fee"), row.get("gross_amount"), row["action"]
+    if fee is None or gross is None or action not in {"buy", "sell"}:
+        return None
+    movement = Decimal(str(gross))
+    if action == "buy":
+        movement = -movement
+    return amount(movement - Decimal(str(fee)))
 
 
 def balances(account):
@@ -31,54 +51,37 @@ def normalize_balances(value, *, label="库存现金"):
 
 
 def settle_sale(account, trade):
-    """Post an actual sale to manual cash, or just its delta on fee completion."""
-    from .portfolio_trades import trade_details
-
-    if mode(account) != "manual" or trade["origin"] != "adjust" or trade["action"] != "sell":
-        return
-    # The estimate already releases the sold cost plus realized P&L in auto mode.
-    movement = trade_details(trade)["cash_change"]
-    if movement is None:
-        trade["cash_posted"] = None  # Legacy submission without an explicit selling fee.
-        return
-    currency = trade["currency"]
-    posted = Decimal(str(trade.get("cash_posted") or 0))
-    proceeds = Decimal(str(movement)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    amounts = balances(account)
-    amounts[currency] = Decimal(str(amounts.get(currency, 0))) + proceeds - posted
-    amounts = normalize_balances(amounts)
-    if "cash_balances" not in account and len(amounts) == 1:
-        account["cash"] = amounts[currency]
-    else:
-        account["cash_balances"] = amounts
-        account.pop("cash", None)
-        account.pop("cash_currency", None)
-    trade["cash_posted"] = float(proceeds)
+    """Post actual sale proceeds, or just their delta on fee completion."""
+    if mode(account) == "manual" and trade["origin"] == "adjust" and trade["action"] == "sell":
+        _post_cash(account, trade)
 
 
 def settle_buy(account, trade):
-    """Post an actual purchase to manual cash, mirroring settle_sale."""
-    from .portfolio_trades import trade_details
+    """An opening or additional purchase can draw on margin."""
+    if mode(account) == "manual" and trade["origin"] in {"opening", "adjust"} and trade["action"] == "buy":
+        _post_cash(account, trade)
 
-    if mode(account) != "manual" or trade["origin"] not in {"opening", "adjust"} or trade["action"] != "buy":
-        return
-    movement = trade_details(trade)["cash_change"]
+
+def _post_cash(account, trade):
+    movement = trade_cash_change(trade)
     if movement is None:
-        trade["cash_posted"] = None  # Legacy submission without an explicit buying fee.
+        trade["cash_posted"] = None
         return
     currency = trade["currency"]
     posted = Decimal(str(trade.get("cash_posted") or 0))
-    outflow = Decimal(str(movement)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    change = Decimal(str(movement)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     amounts = balances(account)
-    amounts[currency] = Decimal(str(amounts.get(currency, 0))) + outflow - posted
-    # A purchase may take manual cash negative (margin); keep two decimals
-    # instead of normalize_balances, which rejects negative manual input.
-    amounts = {key: float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-               for key, value in amounts.items()}
+    amounts[currency] = Decimal(str(amounts.get(currency, 0))) + change - posted
+    if trade["action"] == "buy":
+        # Purchases can take manual balances negative. Preserve the original margin policy.
+        amounts = {key: float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+                   for key, value in amounts.items()}
+    else:
+        amounts = normalize_balances(amounts)
     if "cash_balances" not in account and len(amounts) == 1:
         account["cash"] = amounts[currency]
     else:
         account["cash_balances"] = amounts
         account.pop("cash", None)
         account.pop("cash_currency", None)
-    trade["cash_posted"] = float(outflow)
+    trade["cash_posted"] = float(change)

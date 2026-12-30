@@ -68,7 +68,7 @@ class ModelCredentials:
                     return self._hosted_cipher().decrypt(self.path.read_bytes()).decode()
                 except InvalidToken:
                     raise ValueError("账号密钥无法读取") from None
-            from .trump_monitor import _unprotect_windows
+            from .windows_dpapi import _unprotect_windows
             return _unprotect_windows(self.path.read_bytes()).decode("utf-8")
 
     def available_key(self):
@@ -96,7 +96,7 @@ class ModelCredentials:
             if self.hosted:
                 encrypted = self._hosted_cipher(create=True).encrypt(value.encode())
             else:
-                from .trump_monitor import _protect_windows
+                from .windows_dpapi import _protect_windows
                 encrypted = _protect_windows(value.encode("utf-8"))
             _write_private(self.path, encrypted)
 

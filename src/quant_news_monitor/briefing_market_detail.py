@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from .briefing import _iso, _number, _time
+from .briefing_evidence import _iso, _number, _time
 from .market_scanner import MARKET_RULES
 from .market_sessions import MARKETS
 from .portfolio_chart import fetch_portfolio_chart

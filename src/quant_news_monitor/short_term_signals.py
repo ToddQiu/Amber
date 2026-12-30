@@ -5,7 +5,9 @@ import math
 from statistics import mean, pstdev
 from zoneinfo import ZoneInfo
 
-from .short_term import SESSIONS, ZONES
+ZONES = {"US": "America/New_York", "CN": "Asia/Shanghai", "HK": "Asia/Hong_Kong", "KR": "Asia/Seoul"}
+SESSIONS = {"US": ((570, 960),), "CN": ((570, 690), (780, 900)),
+            "HK": ((570, 720), (780, 960)), "KR": ((540, 930),)}
 
 STRATEGIES = {
     'vwap_reversion': {'name':'VWAP 回归','principle':'价格明显偏离当日成交量加权均价，且开始向均价回转时，检验回归假设。不是跌得多就买。',

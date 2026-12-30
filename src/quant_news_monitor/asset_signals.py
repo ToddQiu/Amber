@@ -1,3 +1,4 @@
+"""Cross-asset news and analysis. Quote collection stays in asset_quotes."""
 from __future__ import annotations
 
 import copy
@@ -5,51 +6,27 @@ import json
 import math
 import re
 import statistics
-import threading
-import time
 import urllib.parse
-import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from difflib import SequenceMatcher
-from html.parser import HTMLParser
-from pathlib import Path
 from typing import Any
 
-from .analyzers import Analyzer, NewsAnalysisBatch, RuleAnalyzer, select_analyzer
-from .config import load_config
-from .market_scanner import (
-    _child_text,
-    _direct_news_url,
-    _feed_datetime,
-    _looks_like_article,
-    _source_from_url,
-)
-from .models import NewsItem, iso_utc, news_event_key, utc_now
-from .sources import _fetch_rss, _parse_feed_datetime
-from .system_notifier import WindowsSystemNotifier
-from .research_ledger import ResearchLedger, RecordingAnalyzer
-from .news_transport import news_http
-from .startup_cache import SnapshotStore
-
-
-import sys as _sys
-
-def _am(name: str, default=None):
-    mod = _sys.modules.get("quant_news_monitor.asset_monitor")
-    return getattr(mod, name, default) if mod is not None else default
+from .analyzers import Analyzer, NewsAnalysisBatch, RuleAnalyzer
 from .asset_quotes import (
-    ASSET_ANALYSIS_VERSION, ASSET_ALERT_COOLDOWN_SECONDS, ASSET_ANOMALY_RULES,
-    ASSET_DEFINITIONS, ASSET_QUOTE_JUMP_RULES, AssetMarketData, DIRECT_NEWS_FEEDS,
-    EVENT_PATTERNS, GENERAL_NEGATIVE, GENERAL_POSITIVE, HISTORY_INTERVAL_SECONDS,
-    MAX_LIVE_QUOTE_AGE_SECONDS, MAX_NEWS_PER_ASSET, NEWS_INTERVAL_SECONDS,
-    NEWS_LOOKBACK_HOURS, OIL_PRICE_INTERVAL_SECONDS, POLICY_NEWS_LOOKBACK_HOURS,
-    PRICE_INTERVAL_SECONDS, PriceBar, SLOW_ASSET_INTERVALS, _NextDataParser, _bar_at_or_before,
-    _clamp, _delayed_analysis_unavailable, _delayed_quote_status, _parse_iso_datetime,
-    _percent_change, _read_json, _return_for_minutes,
+    ASSET_ANALYSIS_VERSION, ASSET_ANOMALY_RULES, ASSET_DEFINITIONS, ASSET_QUOTE_JUMP_RULES,
+    AssetMarketData, DIRECT_NEWS_FEEDS, EVENT_PATTERNS, GENERAL_NEGATIVE, GENERAL_POSITIVE,
+    MAX_LIVE_QUOTE_AGE_SECONDS, MAX_NEWS_PER_ASSET, NEWS_LOOKBACK_HOURS, POLICY_NEWS_LOOKBACK_HOURS,
+    SLOW_ASSET_INTERVALS, _NextDataParser, _bar_at_or_before, _clamp, _delayed_analysis_unavailable,
+    _delayed_quote_status, _parse_iso_datetime, _percent_change, _return_for_minutes,
 )
+from .market_scanner import _child_text, _direct_news_url, _feed_datetime, _looks_like_article, _source_from_url
+from .models import NewsItem, iso_utc, news_event_key, utc_now
+from .news_transport import news_http
+from .research_ledger import RecordingAnalyzer
+from .sources import _fetch_rss, _parse_feed_datetime
+
 
 def _collect_and_analyze_news(
     analyzer: Analyzer,
@@ -69,7 +46,7 @@ def _collect_and_analyze_news(
     warnings_by_asset = {key:[] for key in ASSET_DEFINITIONS}
     with ThreadPoolExecutor(max_workers=len(ASSET_DEFINITIONS)) as executor:
         futures = {
-            executor.submit(_am("_fetch_asset_news", _fetch_asset_news), key, timeout_seconds,warnings=warnings_by_asset[key]): key
+            executor.submit(_fetch_asset_news, key, timeout_seconds,warnings=warnings_by_asset[key]): key
             for key in ASSET_DEFINITIONS
         }
         for future in as_completed(futures):
@@ -253,7 +230,7 @@ def _fetch_asset_news(asset: str, timeout_seconds: int, *, warnings: list[str] |
         for feed in DIRECT_NEWS_FEEDS.get(asset, ())
     )
     if asset == "GOLD":
-        jobs.append(("The Nation", _am("_fetch_nation_gold_policy_news", _fetch_nation_gold_policy_news), (timeout_seconds,)))
+        jobs.append(("The Nation", _fetch_nation_gold_policy_news, (timeout_seconds,)))
 
     with ThreadPoolExecutor(max_workers=min(8, len(jobs))) as executor:
         futures = {
@@ -268,7 +245,7 @@ def _fetch_asset_news(asset: str, timeout_seconds: int, *, warnings: list[str] |
     if warnings is not None:
         warnings.extend(f"{asset} / {error}" for error in source_errors)
     terms = definition["terms"]
-    now = _am("utc_now", utc_now)()
+    now = utc_now()
     articles = [item for item in articles if item["published_at"] <= now and
                 (_contains_asset_term(f"{item['title']} {item.get('summary','')}",terms) or item.get("relevance_reason")=="宏观间接关联")]
     if asset == "US5Y":
@@ -287,12 +264,12 @@ def _fetch_bing_asset_news(
     lookback_hours: int,
     timeout_seconds: int,
 ) -> list[dict[str, Any]]:
-    params = _am("urllib", urllib).parse.urlencode({"q": query, "format": "rss", "setlang": language})
-    raw = _am("news_http", news_http).fetch(f"https://www.bing.com/news/search?{params}",timeout=timeout_seconds,
+    params = urllib.parse.urlencode({"q": query, "format": "rss", "setlang": language})
+    raw = news_http.fetch(f"https://www.bing.com/news/search?{params}",timeout=timeout_seconds,
                          ttl=300 if lookback_hours>NEWS_LOOKBACK_HOURS else 60,headers={"User-Agent":"Mozilla/5.0"})
 
     root = ET.fromstring(raw)
-    cutoff = _am("utc_now", utc_now)() - timedelta(hours=lookback_hours)
+    cutoff = utc_now() - timedelta(hours=lookback_hours)
     priority = 1 if lookback_hours > NEWS_LOOKBACK_HOURS else 0
     articles: list[dict[str, Any]] = []
     for entry in root.findall(".//item")[:60]:
@@ -325,8 +302,8 @@ def _fetch_direct_feed_news(
     timeout_seconds: int,
 ) -> list[dict[str, Any]]:
     channel, fixed_publisher, url, base_weight = feed
-    rows = _am("_fetch_rss", _fetch_rss)(url, channel, timeout_seconds, cache_seconds=300)
-    cutoff = _am("utc_now", utc_now)() - timedelta(hours=NEWS_LOOKBACK_HOURS)
+    rows = _fetch_rss(url, channel, timeout_seconds, cache_seconds=300)
+    cutoff = utc_now() - timedelta(hours=NEWS_LOOKBACK_HOURS)
     terms = ASSET_DEFINITIONS[asset]["terms"]
     articles: list[dict[str, Any]] = []
     for row in rows[:80]:
@@ -339,7 +316,7 @@ def _fetch_direct_feed_news(
             continue
         published_at = _parse_feed_datetime(str(row.get("published_at") or ""))
         article_url = _clean_article_url(_direct_news_url(str(row.get("url") or "")))
-        if published_at < cutoff or published_at>_am("utc_now", utc_now)() or not article_url:
+        if published_at < cutoff or published_at>utc_now() or not article_url:
             continue
         raw_source = str(row.get("source") or "").strip()
         source = fixed_publisher or (
@@ -401,7 +378,7 @@ def _clean_article_url(url: str) -> str:
     if not url:
         return ""
     try:
-        parsed = _am("urllib", urllib).parse.urlsplit(url)
+        parsed = urllib.parse.urlsplit(url)
     except ValueError:
         return ""
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -409,16 +386,16 @@ def _clean_article_url(url: str) -> str:
     tracking = {"oc", ".tsrc", "ref", "ref_src", "source", "campaign"}
     query = [
         (key, value)
-        for key, value in _am("urllib", urllib).parse.parse_qsl(parsed.query, keep_blank_values=True)
+        for key, value in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
         if not key.casefold().startswith("utm_") and key.casefold() not in tracking
     ]
-    return _am("urllib", urllib).parse.urlunsplit(
-        (parsed.scheme, parsed.netloc, parsed.path, _am("urllib", urllib).parse.urlencode(query), "")
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(query), "")
     )
 
 
 def _publisher_weight(url: str, base_weight: float) -> float:
-    hostname = (_am("urllib", urllib).parse.urlsplit(url).hostname or "").casefold().removeprefix("www.")
+    hostname = (urllib.parse.urlsplit(url).hostname or "").casefold().removeprefix("www.")
     if hostname.endswith(("federalreserve.gov", "sec.gov", "cftc.gov", "gold.org")):
         return 1.15
     if hostname.endswith(("reuters.com", "bloomberg.com", "ft.com", "wsj.com", "cnbc.com")):
@@ -496,8 +473,8 @@ def _headline_actions(title: str) -> tuple[bool,bool]:
 
 def _canonical_url_key(url: str) -> str:
     cleaned = _clean_article_url(url)
-    parsed = _am("urllib", urllib).parse.urlsplit(cleaned)
-    query = _am("urllib", urllib).parse.urlencode(sorted(_am("urllib", urllib).parse.parse_qsl(parsed.query,keep_blank_values=True)))
+    parsed = urllib.parse.urlsplit(cleaned)
+    query = urllib.parse.urlencode(sorted(urllib.parse.parse_qsl(parsed.query,keep_blank_values=True)))
     return f"{(parsed.hostname or '').casefold().removeprefix('www.')}{parsed.path.rstrip('/')}" + (f"?{query}" if query else "")
 
 
@@ -525,7 +502,7 @@ def _select_asset_articles(
         reverse=True,
     )[:min(2,limit)]
     macro = sorted((item for item in articles if item.get("relevance_reason")=="宏观间接关联" and
-                    item["published_at"]>=_am("utc_now", utc_now)()-timedelta(hours=24)),key=lambda item:item["published_at"],reverse=True)[:min(4,max(0,limit-len(priority)))]
+                    item["published_at"]>=utc_now()-timedelta(hours=24)),key=lambda item:item["published_at"],reverse=True)[:min(4,max(0,limit-len(priority)))]
     priority.extend(item for item in macro if item not in priority)
     selected_ids = {id(item) for item in priority}
     regular = [item for item in articles if id(item) not in selected_ids]
@@ -567,7 +544,7 @@ def _select_asset_articles(
 
 def _fetch_nation_gold_policy_news(timeout_seconds: int) -> list[dict[str, Any]]:
     search_url = "https://www.nationthailand.com/search?q=gold%20tax"
-    raw = _am("news_http", news_http).fetch(search_url,timeout=timeout_seconds,ttl=300,headers={"User-Agent":"Mozilla/5.0"})
+    raw = news_http.fetch(search_url,timeout=timeout_seconds,ttl=300,headers={"User-Agent":"Mozilla/5.0"})
     return _parse_nation_gold_policy_page(raw.decode("utf-8", errors="replace"))
 
 
@@ -584,7 +561,7 @@ def _parse_nation_gold_policy_page(page: str) -> list[dict[str, Any]]:
     if not isinstance(rows, list):
         raise ValueError("The Nation 搜索结果格式异常")
 
-    cutoff = _am("utc_now", utc_now)() - timedelta(hours=POLICY_NEWS_LOOKBACK_HOURS)
+    cutoff = utc_now() - timedelta(hours=POLICY_NEWS_LOOKBACK_HOURS)
     articles: list[dict[str, Any]] = []
     for row in rows:
         if not isinstance(row, dict):
@@ -611,7 +588,7 @@ def _parse_nation_gold_policy_page(page: str) -> list[dict[str, Any]]:
                 "title": title,
                 "summary": summary,
                 "source": "The Nation Thailand",
-                "url": _am("urllib", urllib).parse.urljoin("https://www.nationthailand.com", link),
+                "url": urllib.parse.urljoin("https://www.nationthailand.com", link),
                 "published_at": published_at,
                 "channel": "The Nation 搜索",
                 "source_weight": 1.0,
@@ -623,7 +600,7 @@ def _parse_nation_gold_policy_page(page: str) -> list[dict[str, Any]]:
 
 
 def _live_analysis_unavailable(data: AssetMarketData) -> str:
-    age = (_am("utc_now", utc_now)() - data.price_time).total_seconds()
+    age = (utc_now() - data.price_time).total_seconds()
     if not math.isfinite(data.price) or data.price <= 0 or age < 0:
         return "报价价格或时间异常，暂停预测与提醒"
     if age > MAX_LIVE_QUOTE_AGE_SECONDS:
@@ -730,7 +707,7 @@ def build_asset_outlooks(
     news: list[dict[str, Any]],
     probabilities: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    now = _am("utc_now", utc_now)()
+    now = utc_now()
     cutoff = now - timedelta(hours=24)
     assets_by_key = {str(item.get("key")): item for item in assets}
     probabilities_by_asset = {
@@ -916,7 +893,7 @@ def build_asset_outlooks(
 
 def _serialize_market_data(data: AssetMarketData) -> dict[str, Any]:
     points = [[bar.timestamp * 1000, round(bar.close, 4)] for bar in data.bars[-96:]]
-    age_seconds = max(0, int((_am("utc_now", utc_now)() - data.price_time).total_seconds()))
+    age_seconds = max(0, int((utc_now() - data.price_time).total_seconds()))
     return {
         "key": data.key,
         "symbol": data.symbol,
@@ -1142,7 +1119,7 @@ def _momentum_scale(asset: str, horizon: str) -> float:
 
 
 def _aggregate_news(asset: str, news: list[dict[str, Any]]) -> tuple[float, int]:
-    now = _am("utc_now", utc_now)()
+    now = utc_now()
     weighted = 0.0
     total_weight = 0.0
     count = 0

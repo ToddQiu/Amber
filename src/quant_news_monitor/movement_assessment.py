@@ -7,9 +7,10 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import math
 import re
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
+from .evidence_scope import direction_allowed, evidence_time as stamp, public_link, target_key
 from .models import canonical_news_url, iso_utc, news_event_key, utc_now
 from .market_sessions import CalendarUnavailable, SessionCalendar
 from .movement_reason import legacy_movement_reason
@@ -25,14 +26,6 @@ _CALENDAR = SessionCalendar()
 
 def number(value):
     return value if isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value) else None
-
-
-def stamp(value):
-    try:
-        result = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        return result if result.tzinfo else None
-    except (TypeError, ValueError):
-        return None
 
 
 def _source(identifier, title, source, url='', published_at=None, scope='quote'):
@@ -153,37 +146,21 @@ def calculations(movement, *, ordinary_equity=False):
     return rows
 
 
-def _target(row):
-    if not row.get('symbol'):
-        return None
-    try:
-        return normalize(row.get('market'), row['symbol'])
-    except ValueError:
-        return None
-
-
 def _public_url(row):
-    url = str(row.get('url') or '')
-    try:
-        parts = urlsplit(url)
-        if parts.scheme in {'http', 'https'} and parts.hostname and not parts.username and not parts.password:
-            return url
-    except ValueError:
-        pass
-    return ''
+    return public_link(row.get('url'))
 
 
 def matching_feed(movement, rows, cutoff):
     """Only material available by the cutoff, with the earliest copy of a story first."""
     detected = stamp(movement.get('detected_at'))
-    target = _target(movement)
+    target = target_key(movement)
     if not target or not detected or detected > cutoff:
         return []
     eligible = []
     for row in rows:
         published = stamp(row.get('published_at'))
         if (not row.get('title') or not published or not detected - timedelta(hours=72) <= published <= cutoff
-                or _target(row) != target):
+                or target_key(row) != target):
             continue
         if any(row.get(k) and (not (observed := stamp(row[k])) or observed > cutoff)
                for k in ('discovered_at', 'analyzed_at')):
@@ -221,8 +198,7 @@ def _feed_evidence(row, detected, change):
     elif row.get('scanner_relation') in {'aligned', 'opposed'} and detail and _public_url(row):
         kind = 'supporting' if row['scanner_relation'] == 'aligned' else 'contrary'
         reason = str(detail)[:220]
-    elif (status == 'supported' and row.get('direction_eligible') is not False
-          and metadata.get('direction_eligible') is not False and score and abs(score) > .04 and detail):
+    elif status == 'supported' and direction_allowed(row) and score and abs(score) > .04 and detail:
         kind = 'supporting' if change * score > 0 else 'contrary'
         reason = ('与涨跌同向。' if kind == 'supporting' else '与涨跌反向。') + str(detail)[:220]
     elif status == 'mixed':
@@ -240,7 +216,7 @@ def reverse_verifications(movements, news, *, cutoff):
         raise ValueError('反推验证需要带时区的截止时间')
     latest, grouped = {}, {}
     for move in movements:
-        target, detected = _target(move), stamp(move.get('detected_at'))
+        target, detected = target_key(move), stamp(move.get('detected_at'))
         if not target or target[0] not in ZONES or not detected or detected > cutoff:
             continue
         if target not in latest or detected > latest[target][0]:
@@ -248,7 +224,7 @@ def reverse_verifications(movements, news, *, cutoff):
     if not latest:
         return []
     for row in news:
-        target = _target(row)
+        target = target_key(row)
         if target in latest:
             grouped.setdefault(target, []).append(row)
     results = []

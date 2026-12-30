@@ -4,13 +4,14 @@ from datetime import datetime, timedelta, timezone
 import copy
 import json
 import logging
-import math
 from pathlib import Path
 import sqlite3
 import threading
 from zoneinfo import ZoneInfo
 
+from . import public_sentiment
 from .news_transport import news_http
+from .public_sentiment import number, stamp
 
 PAGE = "https://edition.cnn.com/markets/fear-and-greed"
 # Public data-data-url used by PAGE's charts; no account, API key or subscription.
@@ -28,26 +29,6 @@ PARTS = (
 )
 RATINGS = {"extreme fear": "极度恐惧", "fear": "恐惧", "neutral": "中性",
            "greed": "贪婪", "extreme greed": "极度贪婪"}
-
-
-def number(value, score=False):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError("数值无效")
-    if score and not 0 <= value <= 100:
-        raise ValueError("分数超出0–100")
-    return value
-
-
-def stamp(value, now):
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        result = datetime.fromtimestamp(number(value) / 1000, timezone.utc)
-    elif isinstance(value, str):
-        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    else:
-        raise ValueError("来源时间缺失")
-    if result.tzinfo is None or result > now + timedelta(minutes=2) or result.year < 2000:
-        raise ValueError("来源时间无效")
-    return result.astimezone(timezone.utc).isoformat()
 
 
 def parse_cnn(payload, now):
@@ -161,8 +142,7 @@ class DailySentiment:
         slot, next_day = daily_slot(now)
         try:
             if self.source == "smart_money":
-                from .public_sentiment import fetch_smart_money
-                cnn, error = fetch_smart_money(now), None
+                cnn, error = public_sentiment.fetch_smart_money(now), None
             else:
                 cnn, error = fetch_cnn(now), None
         except Exception:

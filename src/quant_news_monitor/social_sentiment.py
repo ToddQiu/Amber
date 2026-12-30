@@ -27,7 +27,8 @@ from .public_discussions import WEB_SOURCES, PublicDiscussionClient, WebSourceEr
 from .social_discovery import SocialDiscoveryCatalog
 from .social_opinions import analyze_opinion
 from functools import lru_cache
-from .trump_monitor import XCredentialStore, _unprotect_windows, build_trump_factor
+from .trump_monitor import XCredentialStore, build_trump_factor
+from .windows_dpapi import _unprotect_windows
 
 
 PLATFORMS = {

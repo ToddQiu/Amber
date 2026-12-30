@@ -2,58 +2,50 @@ from __future__ import annotations
 
 import argparse
 import copy
-import gzip
 import json
 import math
 import os
-import re
 import socket
 import sys
 import threading
 import time
 import traceback
 import webbrowser
-from datetime import datetime, timedelta
-from http import HTTPStatus
+from contextvars import copy_context
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from .assistant import Assistant
-from .build_identity import runtime_build_ids
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import urlparse
 
 from .analyzers import select_analyzer
 from .adr_monitor import HynixAdrMonitor
-from .asset_monitor import CrossAssetMonitor, build_asset_outlooks
-from contextvars import copy_context
+from .asset_monitor import CrossAssetMonitor
+from .asset_signals import build_asset_outlooks
+from .assistant import Assistant
+from .build_identity import runtime_build_ids
 from .config import credential_config_path, load_config
 from .config_store import ConfigStore
 from .fund_data import FUND_SOURCE_NAME, search_china_funds
 from .korea_stock_monitor import KoreaStockMonitor
 from .index_monitor import IndexMonitor
-from .market_scanner import MarketMovementScanner, MovementRunSummary
+from .market_scanner import MarketMovementScanner
 from .market_sessions import start_calendar_warmup
-from .models import iso_utc, news_event_key, parse_datetime, utc_now
-from .monitor import NewsMonitor, RunSummary
+from .models import iso_utc, utc_now
+from .evidence_scope import target_key
+from .monitor import NewsMonitor
 from .portfolio_monitor import PortfolioMonitor, build_portfolio_analysis
 from .portfolio_book import get_portfolio, portfolios, all_positions
 from .startup_cache import SnapshotStore
 from .read_snapshot import ReadSnapshot
 from .us_sessions import build_extended_monitor
 from .portfolio_chart import CHART_MODES, DEFAULT_PERIODS, chart_session_status, fetch_portfolio_chart, build_technical_analysis, normalize_chart_interval, resample_intraday_chart
-from .short_term import analyze_short_term, forecast_duration_minutes
-from .short_term_research import MinuteResearch, target_key
-from .short_term_signals import STRATEGIES, DEFAULT_BENCHMARKS
-from .short_term_models import MODELS
+from .short_term_research import MinuteResearch
 from .runtime import build_sources
 from .storage import NewsStore
 from .news_translation import NewsTranslator, is_chinese_headline
-from .stock_mentions import matches_stock
 from .social_sentiment import SocialSentimentMonitor
 from .research_ledger import ResearchLedger
-from .etf_research import import_payload
-from . import investment
-from .etf_sources import cached_etf
 from .company_landscape import load_company_landscape, seed_company_research
 from .fundamentals import FundamentalMonitor
 from .earnings_calendar import EarningsCalendar
@@ -67,42 +59,13 @@ from .trump_monitor import (
 )
 
 
-UI_DIR = Path(__file__).resolve().parent / "ui"
-STATIC_TYPES = {
-    ".html": "text/html; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
-    ".js": "text/javascript; charset=utf-8",
-    ".json": "application/json; charset=utf-8",
-    ".svg": "image/svg+xml",
-    ".png": "image/png",
-    ".ico": "image/x-icon",
-}
-
-MOVEMENT_MARKET_ORDER = ("CN", "HK", "US", "KR")
-MOVEMENT_CORE_STOCKS = (
-    {"market": "KR", "symbol": "005930.KS", "name": "三星电子"},
-    {"market": "KR", "symbol": "000660.KS", "name": "SK 海力士"},
+from .webapp_routes import DashboardRoutesMixin, UI_DIR
+from .webapp_signals import (
+    _attach_trump_factors, _attach_trump_to_movements, _build_movement_scope,
+    _combine_sentiment_with_trump, _deduplicate_records, _movement_focus_symbols,
+    _scoped_movements, _serialize_movement_run, _serialize_run, _watch_news_factors,
+    watch_index, watched_records,
 )
-
-
-from .webapp_signals import *  # noqa: F401,F403
-from .webapp_signals import (_attach_trump_factors, _attach_trump_to_movements, _build_movement_scope, _clamp, _combine_sentiment_with_trump, _deduplicate_records, _link_rank, _movement_focus_symbols, _news_copy_rank, _normalized_stock_symbol, _record_is_watched, _serialize_movement_run, _serialize_run, _watch_news_factors, _zero_trump_factor)
-from .webapp_routes import DashboardRoutesMixin
-
-
-def _scoped_movements(rows, scope, extended_symbols=()):
-    targets = {(item['market'], _normalized_stock_symbol(item['symbol'])): item for item in scope['items']}
-    result = []
-    for row in rows:
-        market = row.get('market')
-        item = targets.get((market, _normalized_stock_symbol(row.get('symbol'))))
-        if not item and (scope['mode'] != 'all' or market not in {'CN', 'HK', 'US'}):
-            continue
-        if market == 'US' and row.get('symbol') in extended_symbols:
-            continue
-        result.append({**row, 'monitor_source': item['source'] if item else 'market',
-                       'monitor_source_label': item['source_label'] if item else '市场发现'})
-    return result
 
 
 class AppState:
@@ -304,19 +267,19 @@ class AppState:
             events.extend(view.get("risk", {}).get("events", []))
         return {"portfolios": rows, "portfolio_risk_events": events}
 
-    def _news_inputs(self, database):
-        hours = load_config(self.config_path).lookback_hours
-        def load():
-            store = NewsStore(database)
-            cutoff = iso_utc(utc_now() - timedelta(hours=hours))
-            return {"news": store.recent_news(10000, published_since=cutoff), "alerts": store.recent_alerts(10000, published_since=cutoff),
-                    "movements": store.latest_market_movements(200),
-                    "total_news": store.count_news(), "as_of": iso_utc(utc_now())}
+    @staticmethod
+    def _read_news_window(database, hours):
+        cutoff = iso_utc(utc_now() - timedelta(hours=hours))
+        return NewsStore(database).dashboard_inputs(published_since=cutoff)
+
+    def _news_inputs(self, database, *, hours=None):
+        if hours is None:
+            hours = load_config(self.config_path).lookback_hours
         with self._lock:
             if getattr(self, "_news_read_path", None) != database or getattr(self, "_news_read_hours", None) != hours:
                 self._news_read_path = database
                 self._news_read_hours = hours
-                self._news_read_cache = ReadSnapshot(load)
+                self._news_read_cache = ReadSnapshot(lambda: self._read_news_window(database, hours))
             cache = self._news_read_cache
         return cache.get()
 
@@ -380,9 +343,8 @@ class AppState:
         if scoped_news is None:
             scoped_news, watchlist = self._holding_signals(account)
         portfolio_id = account.get("id", "default")
-        portfolio_positions = list(account.get("positions") or [])
         portfolio = build_portfolio_analysis(
-            portfolio_positions,
+            list(account.get("positions") or []),
             portfolio_snapshot,
             scoped_news,
             watchlist,
@@ -421,9 +383,9 @@ class AppState:
 
     def _holding_signals(self, account):
         config = load_config(self.config_path)
-        held = {(row['market'], _normalized_stock_symbol(row['symbol'])) for row in account.get('positions', [])}
-        watches = {(w.market, _normalized_stock_symbol(w.symbol)): w for w in config.watchlist if (w.market, _normalized_stock_symbol(w.symbol)) in held}
-        news_bundle = self._news_inputs(config.storage.database)
+        held = {target_key(row) for row in account.get("positions", [])}
+        watches = {key: w for key, w in watch_index(config.watchlist).items() if key in held}
+        news_bundle = self._news_inputs(config.storage.database, hours=config.lookback_hours)
         trump = self.trump_monitor.snapshot()
         trump_posts = trump['posts']
         portfolio_id = account.get('id', 'default')
@@ -438,15 +400,7 @@ class AppState:
             cached = self._holding_signals_cache.get(portfolio_id)
             if cached and cached[0] > now_mono and cached[1] == cache_key:
                 return copy.deepcopy(cached[2]), copy.deepcopy(cached[3])
-        now = utc_now()
-        records = news_bundle['value']['news']
-        news = []
-        for row in records:
-            watch = watches.get((str(row.get('market')), _normalized_stock_symbol(row.get('symbol'))))
-            if (watch and now - timedelta(hours=config.lookback_hours) <= parse_datetime(str(row.get('published_at') or '')) <= now + timedelta(minutes=5)
-                    and (row.get('source') in {'manual', 'local-inbox'} or matches_stock(f"{row.get('title','')} {row.get('news_summary','')}", watch))):
-                news.append(row)
-        deduped = _deduplicate_records(news, limit=10000)
+        deduped = watched_records(news_bundle["value"]["news"], watches, now=utc_now(), hours=config.lookback_hours)
         factors = [{'market':w.market, 'symbol':w.symbol, 'trump_factor':build_trump_factor(trump_posts, market=w.market,
                     symbol=w.symbol, name=w.name, aliases=w.aliases, include_evidence=False)} for w in watches.values()]
         with self._lock:
@@ -462,20 +416,14 @@ class AppState:
         return {'portfolio':portfolio, **self.portfolio_directory(raw, portfolio)}
 
     def dashboard(self, portfolio_id="default", *, compact=False) -> dict[str, Any]:
-        news_as_of = iso_utc(utc_now())
         config = load_config(self.config_path)
         raw = self.config_store.read()
         account = get_portfolio(raw, portfolio_id)
-        portfolio_positions = list(account.get("positions") or [])
         movement_scope = _build_movement_scope(all_positions(raw), mode=raw.get("movement_scope", "portfolio"))
-        watched_keys = {
-            (item.market, _normalized_stock_symbol(item.symbol))
-            for item in config.watchlist
-        }
-        store = NewsStore(config.storage.database)
-        cached_news = self._news_inputs(config.storage.database) if compact else None
-        if cached_news:
-            news_as_of = cached_news["value"]["as_of"]
+        watches = watch_index(config.watchlist)
+        cached_news = self._news_inputs(config.storage.database, hours=config.lookback_hours) if compact else None
+        inputs = cached_news["value"] if cached_news else self._read_news_window(config.storage.database, config.lookback_hours)
+        news_as_of = inputs["as_of"]
         trump = self.trump_monitor.snapshot()
         trump_posts = trump["posts"]
         adr_premium = self.hynix_adr_monitor.snapshot()
@@ -505,8 +453,7 @@ class AppState:
                     ),
                     "adr_premium": (
                         copy.deepcopy(adr_premium)
-                        if item.market == "KR"
-                        and _normalized_stock_symbol(item.symbol) == "000660"
+                        if target_key({"market": item.market, "symbol": item.symbol}) == ("KR", "000660.KS")
                         else None
                     ),
                 }
@@ -519,41 +466,20 @@ class AppState:
                 "last_run": self.last_run,
                 "last_movement_run": self.last_movement_run,
             }
-        cutoff = utc_now() - timedelta(hours=config.lookback_hours)
-        watches = {(w.market, _normalized_stock_symbol(w.symbol)): w for w in config.watchlist}
-        def relevant_record(item: dict) -> bool:
-            watch = watches.get((str(item.get("market")), _normalized_stock_symbol(item.get("symbol"))))
-            return bool(watch and (item.get("source") in {"manual", "local-inbox"}
-                                  or matches_stock(f"{item.get('title', '')} {item.get('news_summary', '')}", watch)))
-        scoped_news = [
-            item
-            for item in (cached_news["value"]["news"] if cached_news else store.recent_news(10000))
-            if _record_is_watched(item, watched_keys)
-            and parse_datetime(str(item.get("published_at") or "")) >= cutoff
-            and parse_datetime(str(item.get("published_at") or "")) <= utc_now() + timedelta(minutes=5)
-            and relevant_record(item)
-        ]
-        scoped_news = _deduplicate_records(scoped_news, limit=10000)
+        now = utc_now()
+        scoped_news = watched_records(inputs["news"], watches, now=now, hours=config.lookback_hours)
         watch_factors = _watch_news_factors(scoped_news)
         for watch in watchlist:
             watch["news_factors"] = self.translator.decorate(watch_factors.get(
-                (watch["market"], _normalized_stock_symbol(watch["symbol"])),
+                target_key(watch),
                 {"bullish": [], "bearish": [], "bullish_count": 0, "bearish_count": 0}))
             watch["news_factors"]["window_hours"] = config.lookback_hours
-        scoped_alerts = [
-            item
-            for item in (cached_news["value"]["alerts"] if cached_news else store.recent_alerts(10000))
-            if _record_is_watched(item, watched_keys)
-            and parse_datetime(str(item.get("alert_created_at") or "")) >= cutoff
-            and parse_datetime(str(item.get("published_at") or "")) >= cutoff
-            and abs(float(item.get("score") or 0)) >= config.alert_threshold
-            and relevant_record(item)
-        ]
-        scoped_alerts = _deduplicate_records(scoped_alerts, limit=10000)
+        scoped_alerts = watched_records(inputs["alerts"], watches, now=now, hours=config.lookback_hours,
+                                        alert_threshold=config.alert_threshold)
         direction_threshold = 0.04
         stats = {
             "window_hours": config.lookback_hours,
-            "total_news": cached_news["value"]["total_news"] if cached_news else store.count_news(),
+            "total_news": inputs["total_news"],
             "news_count": len(scoped_news),
             "bullish": sum(
                 1
@@ -577,20 +503,8 @@ class AppState:
                 default=None,
             ),
         }
-        news = _attach_trump_factors(
-            _deduplicate_records(
-                scoped_news,
-                limit=160,
-            ),
-            trump_factors,
-        )
-        alerts = _attach_trump_factors(
-            _deduplicate_records(
-                scoped_alerts,
-                limit=80,
-            ),
-            trump_factors,
-        )
+        news = _attach_trump_factors(scoped_news[:160], trump_factors)
+        alerts = _attach_trump_factors(scoped_alerts[:80], trump_factors)
         portfolio_snapshot = self.portfolio_monitor.snapshot(portfolio_id)
         portfolio = self._portfolio_view(account, portfolio_snapshot, scoped_news, watchlist, compact=compact)
         from .stock_profile import watch_quote
@@ -599,7 +513,7 @@ class AppState:
         directory = self.portfolio_directory(raw, portfolio)
         extended_monitor = build_extended_monitor(portfolio["positions"])
         extended_symbols = {row["symbol"] for row in extended_monitor["rows"] if row["market_session"] in {"pre", "post", "closed"}}
-        rows = cached_news["value"]["movements"] if cached_news else store.latest_market_movements(200)
+        rows = inputs["movements"]
         scoped_movements = _scoped_movements(rows, movement_scope, extended_symbols)
         movements = _attach_trump_to_movements(scoped_movements + extended_monitor["events"], trump_posts, include_evidence=not compact)
         movements.sort(key=lambda item: item["intensity_score"], reverse=True)
@@ -630,7 +544,7 @@ class AppState:
             ],
         }
         sentiment = _combine_sentiment_with_trump(
-            store.sentiment_by_symbol(hours=config.lookback_hours, records=scoped_news),
+            NewsStore.summarize_sentiment(scoped_news, now=now),
             watchlist,
         )
         trump["factors"] = sorted(
@@ -669,7 +583,7 @@ class AppState:
             "translation": self.translator.status(),
             "alerts": self.translator.decorate(self._compact_news_payload(alerts)),
             "movements": self.translator.decorate(movements),
-            "reverse_verifications": reverse_verifications(movements, news, cutoff=utc_now()),
+            "reverse_verifications": reverse_verifications(movements, scoped_news, cutoff=now),
             "movement_stats": movement_stats,
             "extended_monitor": extended_monitor,
             "movement_scope": movement_scope,
@@ -725,17 +639,14 @@ class AppState:
     def instrument_news_snapshot(self, market: str, symbol: str) -> dict[str, Any]:
         """Use the same full news window and relevance rules as holding news_count."""
         config = load_config(self.config_path)
-        market, symbol = str(market).upper(), _normalized_stock_symbol(symbol)
-        watch = next((w for w in config.watchlist if w.market == market and _normalized_stock_symbol(w.symbol) == symbol), None)
+        key = target_key({"market": market, "symbol": symbol})
+        watch = watch_index(config.watchlist).get(key)
         if watch is None:
             raise ValueError("该标的不在新闻监测范围内")
-        now = utc_now()
-        snapshot = self._news_inputs(config.storage.database)
-        records = [row for row in snapshot['value']['news']
-            if str(row.get('market')) == market and _normalized_stock_symbol(row.get('symbol')) == symbol
-            and now - timedelta(hours=config.lookback_hours) <= parse_datetime(str(row.get('published_at') or '')) <= now + timedelta(minutes=5)
-            and (row.get('source') in {'manual', 'local-inbox'} or matches_stock(f"{row.get('title','')} {row.get('news_summary','')}", watch))]
-        news = self.translator.decorate(_deduplicate_records(records, limit=10000))
+        market, symbol = key
+        snapshot = self._news_inputs(config.storage.database, hours=config.lookback_hours)
+        news = self.translator.decorate(watched_records(
+            snapshot["value"]["news"], {key: watch}, now=utc_now(), hours=config.lookback_hours))
         return {'market': market, 'symbol': symbol, 'news': news, 'count': len(news),
                 'generated_at': snapshot['value']['as_of'], 'lookback_hours': config.lookback_hours,
                 'news_refresh': {key: snapshot[key] for key in ('stale', 'refreshing', 'error')}}
@@ -743,28 +654,16 @@ class AppState:
     def news_snapshot(self, *, language: str = "all", cached=False) -> dict[str, Any]:
         if language not in {"zh", "all"}:
             raise ValueError("不支持的新闻语言")
-        generated_at = iso_utc(utc_now())
         config = load_config(self.config_path)
+        snapshot = self._news_inputs(config.storage.database, hours=config.lookback_hours) if cached else None
+        inputs = snapshot["value"] if snapshot else self._read_news_window(config.storage.database, config.lookback_hours)
+        generated_at = inputs["as_of"]
         now = utc_now()
-        watches = {(w.market, _normalized_stock_symbol(w.symbol)): w for w in config.watchlist}
-        records = []
-        source_language = "all" if self.translator.enabled else language
-        snapshot = self._news_inputs(config.storage.database) if cached and source_language == "all" else None
-        if snapshot:
-            generated_at = snapshot["value"]["as_of"]
-        store = None if snapshot else NewsStore(config.storage.database)
-        for item in (snapshot["value"]["news"][:400] if snapshot else store.recent_news(400, language=source_language)):
-            if language == "zh" and not self.translator.enabled and not is_chinese_headline(str(item.get("title", "")), str(item.get("source", ""))):
-                continue
-            watch = watches.get((str(item.get("market")), _normalized_stock_symbol(item.get("symbol"))))
-            if not watch or not now - timedelta(hours=config.lookback_hours) <= parse_datetime(item.get("published_at")) <= now + timedelta(minutes=5):
-                continue
-            if item.get("source") not in {"manual", "local-inbox"} and not matches_stock(f"{item.get('title', '')} {item.get('news_summary', '')}", watch):
-                continue
-            records.append(item)
-            if len(records) >= 800:
-                break
-        news = _deduplicate_records(records, limit=160)
+        scoped_news = watched_records(inputs["news"], watch_index(config.watchlist), now=now, hours=config.lookback_hours)
+        news = scoped_news
+        if language == "zh" and not self.translator.enabled:
+            news = [r for r in news if is_chinese_headline(str(r.get("title", "")), str(r.get("source", "")))]
+        news = news[:160]
         posts = self.trump_monitor.snapshot()["posts"]
         factors = {(w.market, w.symbol): build_trump_factor(posts, market=w.market, symbol=w.symbol, name=w.name, aliases=w.aliases, include_evidence=not cached)
                    for w in config.watchlist}
@@ -774,9 +673,9 @@ class AppState:
                           or item.get("title_translation_status") == "translated"]
         raw = self.config_store.read()
         scope = _build_movement_scope(all_positions(raw), mode=raw.get("movement_scope", "portfolio"))
-        rows = snapshot["value"]["movements"] if snapshot else store.latest_market_movements(200)
+        rows = inputs["movements"]
         return {"generated_at": generated_at, "language": language, "news": self._compact_news_payload(translated),
-                "reverse_verifications": reverse_verifications(_scoped_movements(rows, scope), translated, cutoff=now),
+                "reverse_verifications": reverse_verifications(_scoped_movements(rows, scope), scoped_news, cutoff=now),
                 "news_refresh": {key: snapshot[key] for key in ("stale", "refreshing", "error")} if snapshot else {},
                 "translation": self.translator.status(),
                 "runtime": {"auto_enabled": self.auto_enabled, "scan_in_progress": self.scan_in_progress,
@@ -1372,6 +1271,11 @@ class DashboardServer(ThreadingHTTPServer):
 
 class DashboardHandler(DashboardRoutesMixin, BaseHTTPRequestHandler):
     server: DashboardServer
+
+    def _local_assistant(self) -> bool:
+        return (type(self.server) is DashboardServer
+                and self.server.server_address[0] in {"127.0.0.1", "::1"}
+                and self.client_address[0] in {"127.0.0.1", "::1"})
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -1,19 +1,19 @@
 """On-demand, evidence-bound investigation of a server-observed price move."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import timedelta
 import hashlib
 import json
-import math
 import re
 from threading import RLock
 from urllib.parse import urlsplit
 
 from .config import load_config
+from .evidence_scope import evidence_time as _time, public_link, target_key
 from .instrument_analysis import _error_message
 from .market_scanner import _classify_event, _looks_like_article
 from .models import WatchItem, canonical_news_url, iso_utc, news_event_key, utc_now
-from .movement_assessment import (VERSION as AUTOMATIC_VERSION, automatic_assessment,
+from .movement_assessment import (VERSION as AUTOMATIC_VERSION, automatic_assessment, number as _number,
                                   collect_market_context, matching_feed, _feed_evidence)
 from .movement_reason import company_search_name
 from .portfolio_book import all_positions
@@ -52,36 +52,16 @@ hypotheses：只写能用不同数据区分的候选解释，最多3个；证据
 scope=title_summary意味着仅有标题摘要，不能写成已核验公告全文；scope=title_only只能说明有此报道标题。没有直接新闻证据时，必须明确“未找到直接消息证据”，候选原因用“若…则…”条件句，不能替空白证据编故事。不能用未来预测或目标价替代验证。每条事实引用提供的编号，禁止自创来源或链接。"""
 
 
-def _number(value):
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
-
-
 def _text(value, limit=1200):
     return value.strip()[:limit] if isinstance(value, str) else ''
 
 
-def _time(value):
-    try:
-        stamp = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        return stamp if stamp.tzinfo else None
-    except (ValueError, TypeError):
-        return None
-
-
 def _url(value):
-    value = _text(value, 2000)
-    try:
-        parsed = urlsplit(value)
-        return value if parsed.scheme in {'http', 'https'} and parsed.hostname and not parsed.username and not parsed.password else ''
-    except ValueError:
-        return ''
+    return public_link(_text(value, 2000))
 
 
 def _same_target(row, market, symbol):
-    try:
-        return normalize(row.get('market', ''), row.get('symbol', '')) == (market, symbol)
-    except ValueError:
-        return False
+    return target_key(row) == (market, symbol)
 
 
 def current_movement(app, database, market, symbol):
@@ -100,8 +80,9 @@ def current_movement(app, database, market, symbol):
         rows.extend(build_extended_monitor(quotes)['events'])
     if not rows:
         raise ValueError('当前异动记录不存在，请刷新异动列表后重试。')
-    row = max(rows, key=lambda value: str(value.get('detected_at') or ''))
-    if _number(row.get('price')) is None or _number(row.get('change_pct')) is None or not _time(row.get('detected_at')):
+    timed = ((_time(row.get('detected_at')), row) for row in rows)
+    _, row = max((pair for pair in timed if pair[0]), key=lambda pair: pair[0], default=(None, None))
+    if not row or _number(row.get('price')) is None or _number(row.get('change_pct')) is None:
         raise ValueError('异动行情或时间缺失，暂不能深入核实。')
     return row
 

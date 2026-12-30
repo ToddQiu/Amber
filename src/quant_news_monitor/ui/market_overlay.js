@@ -234,27 +234,32 @@
       return;
     }
     const book=localBook(d);
+    if (pendingBook && (pendingBook.id!==book?.id || d.portfolio?.id===book.id)) pendingBook=null;
     let list;
     if (book) {
       let portfolio=d.portfolio;
       if (portfolio?.id!==book.id) {
         if (pendingBook || (!reopen && sourceId===book.id)) return;
         if (!selectionKey) status.textContent='正在读取持仓…';
-        pendingBook=book.id;
+        const request=pendingBook={id:book.id};
         try {
           portfolio=(await api(bookPath(book))).portfolio;
+          if (pendingBook!==request) return;
           if (portfolio?.id!==book.id) throw Error('组合已变更');
         } catch(e) {
-          if (!edited) status.textContent='持仓读取失败 · '+e.message;
+          if (pendingBook===request && !edited) status.textContent='持仓读取失败 · '+e.message;
           return;
-        } finally {pendingBook=null;}
+        } finally {if (pendingBook===request) pendingBook=null;}
         if (edited || get('#ov-dialog').open || localBook(state.dashboard||{})?.id!==book.id ||
             state.dashboard.portfolio?.id===book.id) return;
       }
       list=choices((portfolio.positions||[]).filter(x=>!x.pending && Number(x.quantity)>0));
     } else list=[instrument('SPY'),instrument('QQQ')];
     const key=JSON.stringify([book?.id,list.map(x=>x.symbol)]);
-    if (key===selectionKey) return;
+    if (key===selectionKey) {
+      if (reopen) refreshStaleChart();
+      return;
+    }
     selectionKey=key;
     sourceId=book?.id;
     get('header span').textContent=book?book.name+' 实仓 · '+list.length+' 个可对比标的':inputHint;
@@ -649,11 +654,16 @@
     };
     select(cursor);
   }
+  function refreshStaleChart(){
+    if (!get('.ov-result').hidden && Date.now()-loadedAt>300000) run();
+  }
   function open(){
     if (get('form')) {
       suggest();
-      sync(true);
-      if (!get('.ov-result').hidden && Date.now()-loadedAt>300000) run();
+      // A background refresh disables the form. Resolve the default book before
+      // starting it, or the new selection can be left paired with the old chart.
+      if (edited) refreshStaleChart();
+      else sync(true);
       return;
     }
     root.innerHTML=`

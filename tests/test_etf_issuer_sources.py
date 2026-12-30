@@ -203,6 +203,25 @@ class IssuerSourceTests(unittest.TestCase):
         self.assertEqual(holdings[0]['industry'], 'Motor Vehicles')
         self.assertNotIn('industry', fund['holdings'][0])
 
+    def test_saving_another_fund_does_not_enrich_or_rewrite_existing_disclosure(self):
+        original = {'as_of': TODAY, 'holdings': [
+            {'key': 'US:TEST', 'type': 'stock', 'weight': 99}]}
+        with TemporaryDirectory() as path, \
+                patch('quant_news_monitor.security_master.cached_identity',
+                      return_value={'industry': 'Industrial'}) as lookup, \
+                patch('quant_news_monitor.security_profiles.fetch_profiles') as fetch:
+            ledger = ResearchLedger(Path(path) / 'research.db')
+            save_holdings(ledger, {'AAA': original}, today=TODAY)
+            shown = latest_holdings(ledger)['payload']['funds']['AAA']
+            self.assertEqual(shown['holdings'][0]['industry'], 'Industrial')
+            lookup.reset_mock()
+            save_holdings(ledger, {'BBB': {'as_of': TODAY, 'holdings': []}}, today=TODAY)
+            stored = latest_holdings(ledger, enrich=False)['payload']['funds']
+            self.assertEqual(stored['AAA'], original)
+            self.assertNotIn('industry', stored['AAA']['holdings'][0])
+            lookup.assert_not_called()
+            fetch.assert_not_called()
+
     def test_loader_retains_old_snapshot_on_invalid_date_and_keeps_basis(self):
         with TemporaryDirectory() as path:
             ledger = ResearchLedger(Path(path) / 'research.db')

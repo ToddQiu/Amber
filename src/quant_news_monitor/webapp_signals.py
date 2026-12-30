@@ -1,80 +1,21 @@
+"""Presentation-independent scope, matching and summaries for workbench reads."""
 from __future__ import annotations
 
-import argparse
 import copy
-import gzip
-import hashlib
-import json
 import math
-import os
 import re
-import socket
-import sys
-import threading
-import time
-import traceback
-import webbrowser
 from datetime import datetime, timedelta
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from typing import Any
-from .assistant import Assistant
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from typing import TYPE_CHECKING, Any
 
-from .analyzers import select_analyzer
-from .adr_monitor import HynixAdrMonitor
-from .asset_monitor import CrossAssetMonitor, build_asset_outlooks
-from contextvars import copy_context
-from .config import credential_config_path, load_config
-from .config_store import ConfigStore
-from .fund_data import FUND_SOURCE_NAME, search_china_funds
-from .korea_stock_monitor import KoreaStockMonitor
-from .index_monitor import IndexMonitor
-from .market_scanner import MarketMovementScanner, MovementRunSummary
-from .models import iso_utc, news_event_key, parse_datetime, utc_now
-from .monitor import NewsMonitor, RunSummary
-from .portfolio_monitor import PortfolioMonitor, build_portfolio_analysis
-from .portfolio_book import get_portfolio, portfolios, all_positions
-from .startup_cache import SnapshotStore
-from .read_snapshot import ReadSnapshot
-from .us_sessions import build_extended_monitor
-from .portfolio_chart import CHART_MODES, DEFAULT_PERIODS, chart_session_status, fetch_portfolio_chart, build_technical_analysis, normalize_chart_interval, resample_intraday_chart
-from .short_term import analyze_short_term, forecast_duration_minutes
-from .short_term_research import MinuteResearch, target_key
-from .short_term_signals import STRATEGIES, DEFAULT_BENCHMARKS
-from .short_term_models import MODELS
-from .runtime import build_sources
-from .storage import NewsStore
-from .news_translation import NewsTranslator, is_chinese_headline
+from .evidence_scope import direction_allowed, evidence_time, target_key
+from .models import iso_utc, news_event_key, utc_now
 from .stock_mentions import matches_stock
-from .social_sentiment import SocialSentimentMonitor
-from .research_ledger import ResearchLedger
-from .etf_research import import_payload
-from . import investment
-from .etf_sources import cached_etf
-from .company_landscape import load_company_landscape, seed_company_research
-from .fundamentals import FundamentalMonitor
-from .earnings_calendar import EarningsCalendar
-from .forward_monitor import ForwardMonitor
-from .briefing import BriefingMonitor
-from .trump_monitor import (
-    TrumpMonitor,
-    apply_trump_factor_to_asset_snapshot,
-    build_trump_factor,
-)
+from .trump_monitor import build_trump_factor
 
+if TYPE_CHECKING:
+    from .market_scanner import MovementRunSummary
+    from .monitor import RunSummary
 
-UI_DIR = Path(__file__).resolve().parent / "ui"
-STATIC_TYPES = {
-    ".html": "text/html; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
-    ".js": "text/javascript; charset=utf-8",
-    ".json": "application/json; charset=utf-8",
-    ".svg": "image/svg+xml",
-    ".png": "image/png",
-    ".ico": "image/x-icon",
-}
 
 MOVEMENT_MARKET_ORDER = ("CN", "HK", "US", "KR")
 MOVEMENT_CORE_STOCKS = (
@@ -84,12 +25,35 @@ MOVEMENT_CORE_STOCKS = (
 
 
 
-def _normalized_stock_symbol(symbol: object) -> str:
-    normalized = str(symbol or "").upper().rsplit(":", 1)[-1]
-    for suffix in (".KS", ".KQ", ".HK", ".SS", ".SZ"):
-        if normalized.endswith(suffix):
-            return normalized[: -len(suffix)]
-    return normalized
+def watch_index(watchlist):
+    return {key: w for w in watchlist
+            if (key := target_key({"market": w.market, "symbol": w.symbol})) is not None}
+
+
+def watched_records(records, watches, *, now, hours, alert_threshold=None):
+    """Apply one watch window before any screen-specific limits or translations."""
+    start, end = now - timedelta(hours=hours), now + timedelta(minutes=5)
+    matched = []
+    for row in records:
+        watch = watches.get(target_key(row))
+        if watch is None:
+            continue
+        published = evidence_time(row.get("published_at"))
+        if not published or not start <= published <= end:
+            continue
+        if alert_threshold is not None:
+            created = evidence_time(row.get("alert_created_at"))
+            if not created or not start <= created <= end or abs(float(row.get("score") or 0)) < alert_threshold:
+                continue
+        if row.get("source") not in {"manual", "local-inbox"} and not matches_stock(
+                f"{row.get('title', '')} {row.get('news_summary', '')}", watch):
+            continue
+        # Attribute equivalent spellings to the configured instrument without
+        # mutating the shared SQLite snapshot (also used by investigation).
+        if (row.get("market"), row.get("symbol")) != (watch.market, watch.symbol):
+            row = {**row, "market": watch.market, "symbol": watch.symbol}
+        matched.append(row)
+    return _deduplicate_records(matched, limit=10000)
 
 
 def _build_movement_scope(positions: list[dict[str, Any]], *, mode="portfolio") -> dict[str, Any]:
@@ -99,10 +63,9 @@ def _build_movement_scope(positions: list[dict[str, Any]], *, mode="portfolio") 
         if market not in MOVEMENT_MARKET_ORDER:
             continue
         symbol = str(position.get("symbol", "")).upper().strip()
-        normalized_symbol = _normalized_stock_symbol(symbol)
-        if not normalized_symbol:
+        key = target_key(position)
+        if not key:
             continue
-        key = (market, normalized_symbol)
         by_key[key] = {
             "market": market,
             "symbol": symbol,
@@ -114,7 +77,7 @@ def _build_movement_scope(positions: list[dict[str, Any]], *, mode="portfolio") 
     for core in MOVEMENT_CORE_STOCKS:
         market = str(core["market"])
         symbol = str(core["symbol"])
-        key = (market, _normalized_stock_symbol(symbol))
+        key = target_key(core)
         existing = by_key.get(key)
         if existing is not None:
             existing["is_core"] = True
@@ -172,15 +135,21 @@ def _movement_focus_symbols(scope: dict[str, Any]) -> dict[str, set[str] | None]
     return focused
 
 
-def _record_is_watched(
-    record: dict[str, Any],
-    watched_keys: set[tuple[str, str]],
-) -> bool:
-    key = (
-        str(record.get("market", "")).upper(),
-        _normalized_stock_symbol(record.get("symbol", "")),
-    )
-    return key in watched_keys
+def _scoped_movements(rows, scope, extended_symbols=()):
+    targets = {target_key(item): item for item in scope["items"]}
+    result = []
+    for row in rows:
+        key = target_key(row)
+        if not key:
+            continue
+        item = targets.get(key)
+        if not item and (scope["mode"] != "all" or key[0] not in {"CN", "HK", "US"}):
+            continue
+        if key[0] == "US" and key[1] in extended_symbols:
+            continue
+        result.append({**row, "monitor_source": item["source"] if item else "market",
+                       "monitor_source_label": item["source_label"] if item else "市场发现"})
+    return result
 
 
 def _attach_trump_factors(
@@ -233,14 +202,16 @@ def _watch_news_factors(records: list[dict]) -> dict:
     grouped = {}
     for record in sorted(records, key=lambda row: str(row.get("published_at") or ""), reverse=True):
         metadata = record.get("analysis_metadata") or {}
-        if (record.get("evidence_status") or metadata.get("evidence_status")) != "supported" or metadata.get("direction_eligible") is False:
+        if (record.get("evidence_status") or metadata.get("evidence_status")) != "supported" or not direction_allowed(record):
             continue
         score = record.get("score")
         if not isinstance(score, (int, float)) or not math.isfinite(score) or abs(score) <= 0.04:
             continue
         if not (record.get("impact_reason") or record.get("analysis_summary")):
             continue
-        key = (record.get("market"), _normalized_stock_symbol(record.get("symbol", "")))
+        key = target_key(record)
+        if key is None:
+            continue
         result = grouped.setdefault(key, {"bullish": [], "bearish": [], "bullish_count": 0, "bearish_count": 0})
         side = "bullish" if score > 0 else "bearish"
         result[side + "_count"] += 1

@@ -153,7 +153,7 @@ class PriceProjectionTests(unittest.TestCase):
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         base=f'http://127.0.0.1:{server.server_port}/api/short-term?market=US&symbol=NVDA&mode=forecast&hours='
         try:
-            with patch('quant_news_monitor.webapp.analyze_short_term', return_value={'result':'ok'}) as analyze:
+            with patch('quant_news_monitor.webapp_routes.analyze_short_term', return_value={'result':'ok'}) as analyze:
                 with urlopen(base+'54') as response:self.assertEqual(json.load(response),{'result':'ok'})
                 self.assertEqual(analyze.call_args.kwargs, {'hours':54})
                 self.assertEqual(analyze.call_args.args[3], 'forecast')

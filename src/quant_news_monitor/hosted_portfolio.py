@@ -2,6 +2,7 @@
 from . import investment
 from .config_store import ConfigStore
 from .etf_research import IDENTITY, latest_holdings
+from .evidence_scope import target_key
 from .instrument_analysis import InstrumentAnalysis
 from .portfolio_account import session_exits
 from .portfolio_book import DEFAULT_ID, get_portfolio
@@ -160,9 +161,10 @@ class SharedPortfolioState(AppState):
         return {"items": [row] if visible and offset <= 0 else [], "total": int(bool(visible))}
 
     def instrument_news_snapshot(self, market, symbol):
-        if not any(p['market'] == market and p['symbol'] == symbol for p in self.config_store.book().get('positions', [])):
+        key = target_key({"market": market, "symbol": symbol})
+        if not key or not any(target_key(p) == key for p in self.config_store.book().get('positions', [])):
             raise ValueError("该标的不在当前组合中")
-        return self.owner.instrument_news_snapshot(market, symbol)
+        return self.owner.instrument_news_snapshot(*key)
 
     def shutdown(self):
         self.instrument_analysis.shutdown()

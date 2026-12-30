@@ -5,6 +5,9 @@ import math
 from statistics import mean, stdev
 from zoneinfo import ZoneInfo
 
+from .short_term_models import MODELS, predict_log
+from .short_term_signals import SESSIONS, STRATEGIES, ZONES, signal
+
 
 VERSION = "short-term-1.7"
 _UNSET_DURATION = object()
@@ -12,9 +15,6 @@ HORIZONS = (5, 10, 20)
 TREND_WINDOW = 20
 CALIBRATION_MIN = 60
 CALIBRATION_MAX = 252
-ZONES = {"US": "America/New_York", "CN": "Asia/Shanghai", "HK": "Asia/Hong_Kong", "KR": "Asia/Seoul"}
-SESSIONS = {"US": ((570, 960),), "CN": ((570, 690), (780, 900)),
-            "HK": ((570, 720), (780, 960)), "KR": ((540, 930),)}
 
 
 def _number(value):
@@ -249,8 +249,6 @@ def project_price(rows, market, now, hours=_UNSET_DURATION, model_id='trend20', 
     if any(abs(v) > math.log(1.5) for v in returns):
         return {"available": False, "reason": "连续分钟价格存在超过50%比例的跳变，请核对行情后生成"}
     drift, volatility = 0.5 * mean(returns), stdev(returns)
-    from .short_term_models import MODELS, predict_log
-    from .short_term_signals import STRATEGIES, signal
     requested_model = model_id
     decision=None
     fallback_reason=None

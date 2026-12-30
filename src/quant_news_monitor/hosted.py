@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .webapp import AppState, DashboardHandler, UI_DIR
-from .hosted_accounts import HostedAccounts, LoginRateLimiter, login_rate_key
+from .hosted_accounts import HostedAccounts, LoginRateLimiter, login_name, login_rate_key
 from .market_sessions import warm_market_calendars
 from . import hosted_mini
 from .config import member_credentials
@@ -171,7 +171,7 @@ class HostedServer(ThreadingHTTPServer):
         self._member_states = {}
         self._group_states = {}
         self._shared_states = {}
-        self._state_lock = threading.Lock()
+        self._state_lock = threading.RLock()
         self._admin_directory_lock = threading.Lock()
         self._admin_directory_cache = None
         self._admin_directory_revision = 0
@@ -227,24 +227,25 @@ class HostedServer(ThreadingHTTPServer):
     def active_workspaces(self):
         """One entry per business workspace; MH personal archives are not live books."""
         root = self.owner_state.config_path.parent
-        groups = {g['id']: g['name'] for g in self.accounts.groups()}
-        for group, name in groups.items():
-            path = root / 'groups' / str(group) / 'config.json'
-            if name == 'MH' and path.is_file():
-                yield 'group:' + str(group), name, path
+        group = self.accounts.shared_group()
+        if group:
+            path = root / 'groups' / str(group['id']) / 'config.json'
+            if path.is_file():
+                yield 'group:' + str(group['id']), group['name'], path
         for member in self.accounts.members():
-            if groups.get(member['group_id']) != 'MH':
+            if not group or member['group_id'] != group['id']:
                 path = root / 'members' / member['id'] / 'config.json'
                 if path.is_file():
                     yield 'member:' + member['id'], member['display_name'], path
 
     def admin_workspace(self, selector):
-        if not any(key == selector for key, _, _ in self.active_workspaces()):
-            raise PermissionError('工作空间不存在或已归档')
-        kind, identity = selector.split(':', 1)
-        if kind == 'member':
-            return self.member_state(identity, include_disabled=True)
+        # A group must not disappear between directory validation and opening it.
         with self._state_lock:
+            if not any(key == selector for key, _, _ in self.active_workspaces()):
+                raise PermissionError('工作空间不存在或已归档')
+            kind, identity = selector.split(':', 1)
+            if kind == 'member':
+                return self.member_state(identity, include_disabled=True)
             return self.group_state(int(identity))
 
     def invalidate_admin_directory(self) -> None:
@@ -289,21 +290,57 @@ class HostedServer(ThreadingHTTPServer):
                 shared_services=shared_services)
         return self._group_states[group]
 
+    def _retire_workspace(self, state, *, viewer=None):
+        # Caller holds _state_lock. A workspace may own a book or view another one.
+        for key, view in list(self._shared_states.items()):
+            if key[0] == viewer or view.owner is state or view.member is state:
+                self._shared_states.pop(key).shutdown()
+        if state is not None:
+            state.shutdown()
+
+    def _retire_member(self, user):
+        self._retire_workspace(self._member_states.pop(user, None), viewer=user)
+
+    def remove_group(self, group):
+        group = int(group)
+        with self._state_lock:
+            self.accounts.remove_group(str(group))
+            self._retire_workspace(self._group_states.pop(group, None))
+            self.invalidate_admin_directory()
+
+    def set_member_group(self, name, group):
+        name, group = login_name(name), int(group) if group else None
+        with self._state_lock:
+            member = next((m for m in self.accounts.members() if m["name"] == name), None)
+            self.accounts.set_group(name, None if group is None else str(group))
+            if member and member["group_id"] != group:
+                # Entering the shared workspace archives the private state. Leaving
+                # it revokes only this viewer's bindings; other members stay active.
+                shared = self.accounts.shared_group()
+                if shared and shared["id"] == group:
+                    self._retire_member(member["id"])
+                else:
+                    self._retire_workspace(None, viewer=member["id"])
+                self.invalidate_admin_directory()
+
+    def _member_group(self, user, *, include_disabled=False):
+        membership = self.accounts.workspace_membership(user)
+        if not membership or not (membership["enabled"] or include_disabled):
+            raise PermissionError("账号已停用")
+        return membership["shared_group"]
+
     def member_state(self, user, *, include_disabled=False):
         with self._state_lock:
-            group = self.accounts.shared_workspace_group(user)
+            group = self._member_group(user, include_disabled=include_disabled)
             if group is not None:
                 root = self.owner_state.config_path.parent
                 initialize_workspace(root / "members" / user, self.template)
-                private = self._member_states.pop(user, None)
-                if private:
-                    for key in [k for k in self._shared_states if k[0] == user and k[2] == private.config_path]:
-                        self._shared_states.pop(key).shutdown()
-                    private.shutdown()
+                if user in self._member_states:
+                    self._retire_member(user)
                 return self.group_state(group)
             if user not in self._member_states:
-                if not any(row["id"]==user and (row["enabled"] or include_disabled) for row in self.accounts.members()):
-                    raise PermissionError("账号已停用")
+                # Returning from a group retires only this viewer's group-backed views.
+                self._retire_member(user)
                 root = self.owner_state.config_path.parent / "members" / user
                 config = initialize_workspace(root, self.template)
                 shared_services = self.shared_pool.for_workspace(ConfigStore(config), f'member:{user}')
@@ -320,24 +357,33 @@ class HostedServer(ThreadingHTTPServer):
     def shared_state(self, user, member_state, book, *, owner=None):
         owner = owner or self.owner_state
         with self._state_lock:
+            # A request may have resolved its viewer or owner before an admin change.
+            if (owner is not self.owner_state and owner not in self._member_states.values()
+                    and owner not in self._group_states.values()):
+                raise PermissionError("工作空间已变更，请重新载入工作台")
+            current = self.owner_state
+            if user != "stock":
+                group = self._member_group(user)
+                current = self._group_states.get(group) if group is not None else self._member_states.get(user)
+            if current is not member_state:
+                raise PermissionError("工作空间已变更，请重新载入工作台")
             key = (user, book, member_state.config_path, owner.config_path)
+            existing = self._shared_states.get(key)
+            if existing and (existing.member is not member_state or existing.owner is not owner):
+                self._shared_states.pop(key).shutdown()
             if key not in self._shared_states:
                 self._shared_states[key] = SharedPortfolioState(member_state, owner, book,
                     native_ledger=owner is not self.owner_state)
             return self._shared_states[key]
 
     def set_member_enabled(self, user, enabled):
-        self.accounts.enable(user, enabled)
-        self.invalidate_admin_directory()
-        if enabled:
-            self.member_state(user)
-        else:
-            with self._state_lock:
-                for key in [k for k in self._shared_states if k[0] == user]:
-                    self._shared_states.pop(key).shutdown()
-                state = self._member_states.pop(user, None)
-                if state:
-                    state.shutdown()
+        with self._state_lock:
+            self.accounts.enable(user, enabled)
+            self.invalidate_admin_directory()
+            if enabled:
+                self.member_state(user)
+            else:
+                self._retire_member(user)
 
     def server_close(self):
         super().server_close()
@@ -633,8 +679,11 @@ class HostedHandler(DashboardHandler):
             return
         accounts, user = self.server.accounts, self.server._request.user
         book = parse_qs(urlsplit(self.path).query).get("portfolio_id", ["default"])[0]
-        group = (next((row["id"] for row in accounts.groups() if row["name"] == "MH"), None)
-                 if user == "stock" else accounts.shared_workspace_group(user))
+        if user == "stock":
+            shared = accounts.shared_group()
+            group = shared["id"] if shared else None
+        else:
+            group = accounts.shared_workspace_group(user)
         role = accounts.group_books(group).get(book) if group is not None else None
         if (not role or self._book_workspace or book == "default"
                 or (user != "stock" and self._shared_book != book)):
@@ -841,9 +890,9 @@ class HostedHandler(DashboardHandler):
             elif post and route == "/account/group/create":
                 accounts.create_group(fields["name"])
             elif post and route == "/account/group/remove":
-                accounts.remove_group(fields["group"])
+                self.server.remove_group(fields["group"])
             elif post and route == "/account/group/member":
-                accounts.set_group(fields["name"], fields.get("group"))
+                self.server.set_member_group(fields["name"], fields.get("group"))
             elif post and route in {"/account/group/share","/account/group/unshare"}:
                 get_portfolio(owner.config_store.read(), fields["book"])
                 accounts.share_book(fields["group"], fields["book"], route.endswith("/share"), fields.get("role","view"))
