@@ -167,6 +167,11 @@ test('renderPortfolioExtendedPnl renders signed extended P&L, coverage, and non-
   assert.equal(meta.textContent, '夜盘 · 8/8');
   assert.match(val.title, /含夜盘\/盘后成交/);
 
+  render({ extended_pnl_session: 'pre', extended_pnl_us_count: 8, extended_pnl_count: 8,
+    extended_pnl_complete: true, extended_pnl_base: 348.04, extended_pnl_pct: 0.31 }, 'CNY');
+  assert.equal(meta.hidden, true);
+  assert.match(val.title, /可计 8\/8/);
+
   // Active pre-market negative loss with partial coverage
   render({
     extended_pnl_active: true,
@@ -244,7 +249,8 @@ test('portfolioExtendedPositionStat renders traded, untraded, regular, non-US, a
   assert.equal(neg.querySelector('strong').textContent, '-¥185.63');
   assert.equal(neg.querySelector('strong').classList.contains('negative'), true);
   assert.equal(neg.querySelector('small').textContent, '（-0.64%）');
-  assert.equal(neg.querySelector('.portfolio-extended-session').textContent, '盘前');
+  assert.equal(neg.querySelector('.portfolio-extended-session'), null);
+  assert.match(neg.title, /盘前/);
 
   // Untraded US holding -> neutral ¥0.00 （0.00%） + 无盘外成交 chip
   const flat = renderStat({

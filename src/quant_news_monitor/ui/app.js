@@ -1125,7 +1125,7 @@ function portfolioExtendedPositionStat(item, summary = {}, baseCurrency = "CNY")
   }
 
   const node = portfolioStat("portfolio-extended-pnl", "盘前盈亏", primary, secondary, tone);
-  if (chip) {
+  if (chip && chip !== "盘前") {
     const label = node.querySelector(".portfolio-cell-label");
     if (label) label.append(el("span", "portfolio-extended-session", chip));
   }
@@ -1157,7 +1157,7 @@ function renderPortfolioExtendedPnl(summary, baseCurrency, positions = []) {
   if (extPnl != null) {
     pctNode.textContent = pnlPercent(extPct);
     pctNode.className = extPct > 0 ? "positive" : extPct < 0 ? "negative" : "";
-    metaNode.hidden = false;
+    metaNode.hidden = sessionCode === "pre" && summary.extended_pnl_complete !== false && extCount === usCount;
     metaNode.textContent = `${sessionText} · ${extCount}/${usCount}${summary.extended_pnl_complete === false ? " 部分" : ""}`;
   } else {
     pctNode.className = "";
