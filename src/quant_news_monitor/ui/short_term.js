@@ -8,7 +8,7 @@
   const icon = name => uiIcon(name).outerHTML;
   let mode = 'forecast', data = null, sequence = 0;
   let researchState = null, researchHorizon = 30, recordData = null, researchLoading = false;
-  let selectedStrategy='vwap_reversion', plotWindow='selected', showBands=false;
+  let selectedStrategy='vwap_reversion', plotWindow='selected', showBands=false, targetTouched=false;
   const durationLabel = minutes => {
     const hours=Math.floor(minutes/60), rest=minutes%60;
     return (hours?hours+'小时':'')+(rest?rest+'分钟':'');
@@ -16,7 +16,7 @@
   const resultDuration = result => result.duration_label || durationLabel(result.duration_minutes ?? Math.round(result.hours*60));
   const time = stamp => new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(stamp*1000));
   host.innerHTML = `<div class="st-toolbar">
-    <form id="st-form"><label>市场与代码<input id="st-target" value="US:NVDA" list="st-targets" maxlength="32" required aria-label="市场与代码" title="支持 NVDA、US:NVDA 或 CN:515000.SS"><datalist id="st-targets"></datalist></label><label id="st-duration-label">预测时长<select id="st-duration" aria-label="预测时长"><option value="1">1分钟</option><option value="5" selected>5分钟</option><option value="10">10分钟</option><option value="15">15分钟</option><option value="30">30分钟</option><option value="45">45分钟</option><option value="60">1小时</option><option value="90">1小时30分钟</option><option value="120">2小时</option><option value="1440">24小时</option><option value="2880">48小时</option><option value="4320">3天</option><option value="10080">7天</option></select></label><button type="button" class="secondary-button" id="st-custom">${icon('notebook-pen')} 自定义时长</button><button class="primary-button" id="st-run" type="submit">${icon('chart-no-axes-combined')} 生成预测图</button></form>
+    <form id="st-form"><label>市场与代码<input id="st-target" value="" placeholder="持仓或市场与代码" list="st-targets" maxlength="32" required aria-label="市场与代码" title="默认当前组合持仓，也可输入 NVDA、US:NVDA 或 CN:515000.SS"><datalist id="st-targets"></datalist></label><label id="st-duration-label">预测时长<select id="st-duration" aria-label="预测时长"><option value="1">1分钟</option><option value="5" selected>5分钟</option><option value="10">10分钟</option><option value="15">15分钟</option><option value="30">30分钟</option><option value="45">45分钟</option><option value="60">1小时</option><option value="90">1小时30分钟</option><option value="120">2小时</option><option value="1440">24小时</option><option value="2880">48小时</option><option value="4320">3天</option><option value="10080">7天</option></select></label><button type="button" class="secondary-button" id="st-custom">${icon('notebook-pen')} 自定义时长</button><button class="primary-button" id="st-run" type="submit">${icon('chart-no-axes-combined')} 生成预测图</button></form>
     <div class="st-commands"><button id="st-chart" type="button" class="secondary-button">${icon('chart-no-axes-combined')} 分时 / K线</button><button id="st-export" type="button" class="icon-button" title="导出本次研判与原始数据" aria-label="导出本次研判与原始数据" disabled>${icon('download')}</button></div>
   </div>
   <div class="workspace-tabs st-tabs" role="group" aria-label="研判模式"><button type="button" data-mode="forecast" aria-pressed="true" class="active">走势预测</button><button type="button" data-mode="strategies" aria-pressed="false">策略信号</button><button type="button" data-mode="daily" aria-pressed="false">历史验证</button><button type="button" data-mode="intraday" aria-pressed="false">量价观察</button><button type="button" data-mode="research" aria-pressed="false">自动研究</button></div>
@@ -43,11 +43,17 @@
       ? '<p>候选：过去20分钟平均对数收益 × 50% × 5/10/20分钟。基准：收益为0。参数固定，区间用当时已到期的最近60至252个预测误差校准。</p><p>训练和目标窗口都必须连续，不跨午休、隔夜或缺失分钟。方向判定使用±0.1%窄幅区。MAE与区间宽度单位为百分点。未来20分钟估计仅适用于连续交易，不是跨休市预测。</p><p>这是分钟历史快照上的滚动检验，不是前向实盘验证；相邻样本会重叠。80%是区间标称水平，不是上涨胜率，也不能证明24小时或多日预测有效。</p>'
       : '<p>完整1分钟线；此前20根均量，不含当前根。放量≥1.5倍，缩量≤0.7倍；价格变动在±0.01%内记为窄幅。连续5根放量上涨或缩量下跌只记录首次事件。</p><p>只取常规时段；断档、零量、缺量及跨日重新预热。支撑/阻力取此前20根低/高点。时间是分钟起点，数据延迟未保证；目前为按需观察，不发送后台通知。</p>';
   }
+  function marketRows(rows) {
+    return (rows || []).filter(p => ['US','CN','HK','KR'].includes(p.market) && p.symbol);
+  }
   function targets() {
-    const items = [...(state.dashboard?.portfolio?.positions || []), ...(state.dashboard?.watchlist || [])];
-    q('st-targets').replaceChildren(...[...new Map(items.filter(p => ['US','CN','HK','KR'].includes(p.market)).map(p => [p.market + ':' + p.symbol, p])).entries()].map(([key,p]) => {
+    const holdings = marketRows(state.dashboard?.portfolio?.positions);
+    const items = [...holdings, ...marketRows(state.dashboard?.watchlist)];
+    q('st-targets').replaceChildren(...[...new Map(items.map(p => [p.market + ':' + p.symbol, p])).entries()].map(([key,p]) => {
       const option = el('option', '', p.name || key); option.value = key; return option;
     }));
+    const input = q('st-target');
+    if (!targetTouched && holdings.length) input.value = holdings[0].market + ':' + holdings[0].symbol;
   }
   function target() {
     let value = q('st-target').value.trim().toUpperCase();
@@ -332,7 +338,8 @@
     } catch(error){if(id===sequence){q('st-error').textContent=error.message;q('st-error').hidden=false;q('st-status').textContent='未生成本次结果';}}
     finally {if(id===sequence)q('st-run').disabled=false;}
   }
-  q('st-form').addEventListener('submit',run);q('st-target').addEventListener('input',invalidate);q('st-target').addEventListener('focus',targets);
+  q('st-form').addEventListener('submit',run);q('st-target').addEventListener('input',()=>{targetTouched=true;invalidate();});q('st-target').addEventListener('focus',targets);
+  window.addEventListener('portfolio-change',()=>{targetTouched=false;targets();});
   q('st-duration').addEventListener('change',invalidate);
   q('st-model').addEventListener('change',invalidate);
   q('st-custom').addEventListener('click',()=>{q('st-custom-minutes').value=q('st-duration').value;q('st-duration-dialog').showModal();q('st-custom-minutes').focus();});
@@ -357,5 +364,12 @@
     const link=el('a');link.href=url;link.download=`STock-${data.market}-${data.symbol}-${data.mode}-${data.generated_at.slice(0,10)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
   loadCatalog();
+  targets();
+  const waitForHoldings = setInterval(() => {
+    if (!state.dashboard) return;
+    targets();
+    clearInterval(waitForHoldings);
+  }, 200);
+  setTimeout(() => clearInterval(waitForHoldings), 15000);
   new ResizeObserver(draw).observe(host);method();
 })();

@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 
-function setup(width=1000) {
+function setup(width=1000, dashboard=null) {
   const calls=[],nodes=new Map(),events=new Map(),requests=[];
   const ctx={};
   for(const method of ['scale','clearRect','fillRect','strokeRect','beginPath','moveTo','lineTo','stroke','fill','closePath','fillText','setLineDash','arc']) {
@@ -18,7 +18,7 @@ function setup(width=1000) {
       getContext:()=>ctx,clientWidth:width,clientHeight:320,getBoundingClientRect:()=>({left:0}),setAttribute(){},insertAdjacentHTML(){}});
     return nodes.get(id);
   };
-  const context=vm.createContext({document:{getElementById:node},window:{devicePixelRatio:1},ResizeObserver:class{observe(){}},
+  const context=vm.createContext({document:{getElementById:node},window:{devicePixelRatio:1,addEventListener(){}},state:{dashboard},ResizeObserver:class{observe(){}},setTimeout(){return 0;},clearInterval(){},setInterval(){return 0;},
     uiIcon:()=>({outerHTML:'<svg></svg>'}),el:(tag,cls,text)=>({dataset:{},textContent:text}),formatDate:v=>v||'--',openPortfolioChart:(...args)=>calls.push({method:'openChart',args}),Intl,URLSearchParams,setInterval(){},api:async(url,options)=>{requests.push({url,options});return url.endsWith('/catalog')?{models:{}}:{result:{available:false,reason:'QA no quotes',history:[]}};}});
   const source=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/short_term.js'),'utf8');
   vm.runInContext(source.replace('new ResizeObserver(draw).observe(host);method();','globalThis.subject={setData(value){data=value},draw,plotPath,predictionCandles,projection,contextView,resultDuration};'),context);
@@ -201,6 +201,21 @@ test('duration labels support minute records and legacy hour records without dec
     assert.equal(subject.resultDuration({hours:minutes/60}),label);
   }
   assert.equal(subject.resultDuration({hours:24}),'24小时');
+});
+
+test('market field defaults to the first current holding and keeps a manual edit',()=>{
+  const dashboard={portfolio:{positions:[
+    {market:'HK',symbol:'0700.HK',name:'腾讯控股'},
+    {market:'US',symbol:'AAPL',name:'Apple'}
+  ]},watchlist:[{market:'US',symbol:'MSFT',name:'Microsoft'}]};
+  const {node,events}=setup(1000, dashboard);
+  assert.equal(node('st-target').value,'HK:0700.HK');
+  node('st-target').value='US:MSFT';
+  events.get('st-target:input')();
+  events.get('st-target:focus')();
+  assert.equal(node('st-target').value,'US:MSFT');
+  const source=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/short_term.js'),'utf8');
+  assert.doesNotMatch(source,/value="US:NVDA"/);
 });
 
 test('a one-minute forecast draws one finite candle and its exact end time on narrow screens',()=>{
