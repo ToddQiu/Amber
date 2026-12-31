@@ -1,5 +1,6 @@
 .nav-market > summary::after { display: none; }
-.nav-disclosure { margin-left: auto; width: 14px; height: 14px; }
+.nav-disclosure { margin-left: auto; flex: 0 0 auto; width: 16px; height: 16px; color: inherit; transition: transform .18s ease; }
+.nav-disclosure .ui-icon { width: 16px; height: 16px; flex-basis: 16px; stroke-width: 2.2; }
 .nav-market[open] > summary .nav-disclosure { transform: rotate(180deg); }
 #research-tabs { display: grid; grid-template-columns: minmax(0,1fr); }
 #research-tabs .nav-item { min-height: 40px; }
