@@ -19,6 +19,7 @@
     <form id="st-form"><label>市场与代码<input id="st-target" value="" placeholder="持仓或市场与代码" list="st-targets" maxlength="32" required aria-label="市场与代码" title="默认当前组合持仓，也可输入 NVDA、US:NVDA 或 CN:515000.SS"><datalist id="st-targets"></datalist></label><label id="st-duration-label">预测时长<select id="st-duration" aria-label="预测时长"><option value="1">1分钟</option><option value="5" selected>5分钟</option><option value="10">10分钟</option><option value="15">15分钟</option><option value="30">30分钟</option><option value="45">45分钟</option><option value="60">1小时</option><option value="90">1小时30分钟</option><option value="120">2小时</option><option value="1440">24小时</option><option value="2880">48小时</option><option value="4320">3天</option><option value="10080">7天</option></select></label><button type="button" class="secondary-button" id="st-custom">${icon('notebook-pen')} 自定义时长</button><button class="primary-button" id="st-run" type="submit">${icon('chart-no-axes-combined')} 生成预测图</button></form>
     <div class="st-commands"><button id="st-chart" type="button" class="secondary-button">${icon('chart-no-axes-combined')} 分时 / K线</button><button id="st-export" type="button" class="icon-button" title="导出本次研判与原始数据" aria-label="导出本次研判与原始数据" disabled>${icon('download')}</button></div>
   </div>
+  <div id="st-holding-list" class="st-holding-list" role="listbox" aria-label="当前持仓" hidden></div>
   <div class="workspace-tabs st-tabs" role="group" aria-label="研判模式"><button type="button" data-mode="forecast" aria-pressed="true" class="active">走势预测</button><button type="button" data-mode="strategies" aria-pressed="false">策略信号</button><button type="button" data-mode="daily" aria-pressed="false">历史验证</button><button type="button" data-mode="intraday" aria-pressed="false">量价观察</button><button type="button" data-mode="research" aria-pressed="false">自动研究</button></div>
   <p id="st-status" role="status">尚未读取行情</p><p id="st-error" role="alert" hidden></p>
   <div id="st-output"><div class="st-empty">暂无研判记录</div></div>
@@ -54,6 +55,19 @@
     }));
     const input = q('st-target');
     if (!targetTouched && holdings.length) input.value = holdings[0].market + ':' + holdings[0].symbol;
+    const list = q('st-holding-list');
+    if (!list) return;
+    const selected = input.value.trim().toUpperCase();
+    list.replaceChildren(...holdings.map(p => {
+      const key = p.market + ':' + p.symbol;
+      const button = el('button', 'st-holding-item', (p.name ? p.name + ' · ' : '') + key);
+      button.type = 'button';
+      button.dataset.holding = key;
+      button.setAttribute('role', 'option');
+      button.setAttribute('aria-selected', key === selected ? 'true' : 'false');
+      return button;
+    }));
+    list.hidden = holdings.length === 0;
   }
   function target() {
     let value = q('st-target').value.trim().toUpperCase();
@@ -233,6 +247,14 @@
     const form=event.target;researchAction(()=>post('research/settings',{fee_bps:Number(form.elements.fee_bps.value),slippage_bps:Number(form.elements.slippage_bps.value)}));
   });
   host.addEventListener('click',event=>{
+    const holding = event.target.closest?.('[data-holding]')?.dataset.holding;
+    if (holding) {
+      q('st-target').value = holding;
+      targetTouched = true;
+      invalidate();
+      targets();
+      return;
+    }
     const b=event.target.closest('button');if(!b)return;
     if(b.dataset.strategy){selectedStrategy=b.dataset.strategy;q('st-output').innerHTML=strategyView(data.result);draw();}
     if(b.id==='st-use-strategy'){host.querySelector('[data-mode="forecast"]').click();q('st-model').value=selectedStrategy;run();}

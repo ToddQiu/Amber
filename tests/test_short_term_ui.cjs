@@ -14,12 +14,12 @@ function setup(width=1000, dashboard=null) {
     if(!nodes.has(id))nodes.set(id,{value:id==='st-target'?'US:NVDA':id==='st-model'?'auto':'5',classList:{contains:()=>true},options:[],
       addEventListener:(event,fn)=>events.set(id+':'+event,fn),querySelector(s){return s==='[data-custom]'?this.options.find(o=>o.dataset.custom):node(s.slice(1));},querySelectorAll:()=>[],
       append(option){this.options.push(option);option.remove=()=>{this.options.splice(this.options.indexOf(option),1);};},
-      replaceChildren(){},showModal(){this.open=true;},close(){this.open=false;},focus(){},
+      replaceChildren(...children){this.children=children;},showModal(){this.open=true;},close(){this.open=false;},focus(){},
       getContext:()=>ctx,clientWidth:width,clientHeight:320,getBoundingClientRect:()=>({left:0}),setAttribute(){},insertAdjacentHTML(){}});
     return nodes.get(id);
   };
   const context=vm.createContext({document:{getElementById:node},window:{devicePixelRatio:1,addEventListener(){}},state:{dashboard},ResizeObserver:class{observe(){}},setTimeout(){return 0;},clearInterval(){},setInterval(){return 0;},
-    uiIcon:()=>({outerHTML:'<svg></svg>'}),el:(tag,cls,text)=>({dataset:{},textContent:text}),formatDate:v=>v||'--',openPortfolioChart:(...args)=>calls.push({method:'openChart',args}),Intl,URLSearchParams,setInterval(){},api:async(url,options)=>{requests.push({url,options});return url.endsWith('/catalog')?{models:{}}:{result:{available:false,reason:'QA no quotes',history:[]}};}});
+    uiIcon:()=>({outerHTML:'<svg></svg>'}),el:(tag,cls,text)=>({dataset:{},textContent:text,setAttribute(name,value){this[name]=value;}}),formatDate:v=>v||'--',openPortfolioChart:(...args)=>calls.push({method:'openChart',args}),Intl,URLSearchParams,setInterval(){},api:async(url,options)=>{requests.push({url,options});return url.endsWith('/catalog')?{models:{}}:{result:{available:false,reason:'QA no quotes',history:[]}};}});
   const source=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/short_term.js'),'utf8');
   vm.runInContext(source.replace('new ResizeObserver(draw).observe(host);method();','globalThis.subject={setData(value){data=value},draw,plotPath,predictionCandles,projection,contextView,resultDuration};'),context);
   return {subject:context.subject,calls,node,events,requests};
@@ -216,6 +216,17 @@ test('market field defaults to the first current holding and keeps a manual edit
   assert.equal(node('st-target').value,'US:MSFT');
   const source=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/short_term.js'),'utf8');
   assert.doesNotMatch(source,/value="US:NVDA"/);
+});
+
+test('current holdings are listed together in one column',()=>{
+  const positions=Array.from({length:8},(_,i)=>({market:'US',symbol:'H'+i,name:'Holding '+i}));
+  const {node}=setup(1000,{portfolio:{positions},watchlist:[]});
+  const items=node('st-holding-list').children||[];
+  assert.equal(items.length,8);
+  assert.equal(node('st-holding-list').hidden,false);
+  assert.deepEqual(items.map(item=>item.dataset.holding),positions.map(row=>'US:'+row.symbol));
+  const css=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/short_term.css'),'utf8');
+  assert.match(css,/\.st-holding-list \{ display: grid; grid-template-columns: minmax\(0, 260px\)/);
 });
 
 test('a one-minute forecast draws one finite candle and its exact end time on narrow screens',()=>{
