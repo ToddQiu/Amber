@@ -18,10 +18,10 @@ function setup(width=1000, dashboard=null) {
       getContext:()=>ctx,clientWidth:width,clientHeight:320,getBoundingClientRect:()=>({left:0}),setAttribute(){},insertAdjacentHTML(){}});
     return nodes.get(id);
   };
-  const context=vm.createContext({document:{getElementById:node},window:{devicePixelRatio:1,addEventListener(){}},state:{dashboard},ResizeObserver:class{observe(){}},setTimeout(){return 0;},clearInterval(){},setInterval(){return 0;},
+  const context=vm.createContext({document:{getElementById:node},window:{devicePixelRatio:1,addEventListener(){}},state:{dashboard},ResizeObserver:class{observe(){}},setTimeout(){return 0;},clearInterval(){},setInterval(){return 0;},requestAnimationFrame(fn){fn();},
     uiIcon:()=>({outerHTML:'<svg></svg>'}),el:(tag,cls,text)=>({dataset:{},textContent:text,setAttribute(name,value){this[name]=value;}}),formatDate:v=>v||'--',openPortfolioChart:(...args)=>calls.push({method:'openChart',args}),Intl,URLSearchParams,setInterval(){},api:async(url,options)=>{requests.push({url,options});return url.endsWith('/catalog')?{models:{}}:{result:{available:false,reason:'QA no quotes',history:[]}};}});
   const source=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/short_term.js'),'utf8');
-  vm.runInContext(source.replace('new ResizeObserver(draw).observe(host);method();','globalThis.subject={setData(value){data=value},draw,plotPath,predictionCandles,projection,contextView,resultDuration};'),context);
+  vm.runInContext(source.replace('new ResizeObserver(() => { draw(); drawBoard(); }).observe(host);method();','globalThis.subject={setData(value){data=value},draw,plotPath,predictionCandles,projection,contextView,resultDuration};'),context);
   return {subject:context.subject,calls,node,events,requests};
 }
 
@@ -227,6 +227,18 @@ test('current holdings are listed together in one column',()=>{
   assert.deepEqual(items.map(item=>item.dataset.holding),positions.map(row=>'US:'+row.symbol));
   const css=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/short_term.css'),'utf8');
   assert.match(css,/\.st-holding-list \{ display: grid; grid-template-columns: minmax\(0, 260px\)/);
+  assert.match(css,/\.st-holding-board \{ display: grid; grid-template-columns: minmax\(0, 1fr\)/);
+});
+
+test('forecast generates every current holding together',async()=>{
+  const positions=Array.from({length:8},(_,i)=>({market:'US',symbol:'H'+i,name:'Holding '+i}));
+  const {requests,node}=setup(1000,{portfolio:{positions},watchlist:[]});
+  await new Promise(resolve=>setImmediate(resolve));
+  const predicts=requests.filter(item=>item.url==='/api/short-term/predict');
+  assert.equal(predicts.length,8);
+  assert.deepEqual(predicts.map(item=>JSON.parse(item.options.body).symbol).sort(),positions.map(row=>row.symbol).sort());
+  assert.match(node('st-output').innerHTML||'',/st-holding-board/);
+  assert.equal((node('st-output').innerHTML.match(/st-holding-card/g)||[]).length,8);
 });
 
 test('a one-minute forecast draws one finite candle and its exact end time on narrow screens',()=>{

@@ -9,6 +9,9 @@
 .st-holding-list { display: grid; grid-template-columns: minmax(0, 260px); gap: 4px; margin: 0 0 12px; }
 .st-holding-item { min-height: 34px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 5px; background: white; color: inherit; font: inherit; text-align: left; }
 .st-holding-item[aria-selected=true] { border-color: #285bb1; background: #edf3ff; }
+.st-holding-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.st-holding-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: white; }
+.st-mini-canvas { display: block; width: 100%; height: 160px; margin-top: 8px; }
 .st-toolbar select { min-height: 38px; max-width: 100%; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 5px; background: white; font-size: 14px; }
 .st-projection-summary { display: grid; gap: 5px; padding: 10px 0; border-top: 2px solid #b8d9cd; }
 .st-projection-summary strong { font-size: 15px; font-weight: 600; }
