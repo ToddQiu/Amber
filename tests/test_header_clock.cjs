@@ -7,9 +7,12 @@ const ui = path.resolve(__dirname, '../src/quant_news_monitor/ui');
 const app = fs.readFileSync(path.join(ui, 'app.js'), 'utf8');
 const clockFunction = app.slice(app.indexOf('const clockFormatter'), app.indexOf('async function init()'));
 
-test('header clock sits beside brand and reuses the existing one-second timer', () => {
+test('header clock stays in the identity group and the brand sits at the top right', () => {
   const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
-  assert.match(html, /<svg class="brand" role="img" aria-label="STock"[^>]*>[\s\S]*?<\/svg>\s*<time id="header-clock"/);
+  const header = html.slice(html.indexOf('<header class="topbar">'), html.indexOf('</header>'));
+  assert.match(header, /<div class="window-identity">[\s\S]*<time id="header-clock"/);
+  assert.ok(header.indexOf('class="brand"') > header.indexOf('class="topbar-actions"'));
+  assert.match(fs.readFileSync(path.join(ui, 'styles.css'), 'utf8'), /\.topbar > \.brand \{ grid-column: 4;/);
   assert.equal([...html.matchAll(/id="header-clock"/g)].length, 1);
   assert.doesNotMatch(html, /id="local-clock"|id="runtime-strip"/);
   assert.equal([...app.matchAll(/setInterval\(updateClock, 1000\)/g)].length, 1);

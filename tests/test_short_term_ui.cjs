@@ -12,7 +12,7 @@ function setup(width=1000, dashboard=null) {
   }
   const node=id=>{
     if(!nodes.has(id))nodes.set(id,{value:id==='st-target'?'US:NVDA':id==='st-model'?'auto':'5',classList:{contains:()=>true},options:[],
-      addEventListener:(event,fn)=>events.set(id+':'+event,fn),querySelector(s){return s==='[data-custom]'?this.options.find(o=>o.dataset.custom):node(s.slice(1));},querySelectorAll:()=>[],
+      addEventListener:(event,fn)=>events.set(id+':'+event,fn),querySelector(s){return s==='[data-custom]'?this.options.find(o=>o.dataset.custom):s.startsWith('#')?node(s.slice(1)):null;},querySelectorAll:()=>[],
       append(option){this.options.push(option);option.remove=()=>{this.options.splice(this.options.indexOf(option),1);};},
       replaceChildren(...children){this.children=children;},showModal(){this.open=true;},close(){this.open=false;},focus(){},
       getContext:()=>ctx,clientWidth:width,clientHeight:320,getBoundingClientRect:()=>({left:0}),setAttribute(){},insertAdjacentHTML(){}});
@@ -21,7 +21,7 @@ function setup(width=1000, dashboard=null) {
   const context=vm.createContext({document:{getElementById:node},window:{devicePixelRatio:1,addEventListener(){}},state:{dashboard},ResizeObserver:class{observe(){}},setTimeout(){return 0;},clearInterval(){},setInterval(){return 0;},requestAnimationFrame(fn){fn();},
     uiIcon:()=>({outerHTML:'<svg></svg>'}),el:(tag,cls,text)=>({dataset:{},textContent:text,setAttribute(name,value){this[name]=value;}}),formatDate:v=>v||'--',openPortfolioChart:(...args)=>calls.push({method:'openChart',args}),Intl,URLSearchParams,setInterval(){},api:async(url,options)=>{requests.push({url,options});return url.endsWith('/catalog')?{models:{}}:{result:{available:false,reason:'QA no quotes',history:[]}};}});
   const source=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/short_term.js'),'utf8');
-  vm.runInContext(source.replace('new ResizeObserver(() => { draw(); drawBoard(); }).observe(host);method();','globalThis.subject={setData(value){data=value},draw,plotPath,predictionCandles,projection,contextView,resultDuration};'),context);
+  vm.runInContext(source.replace('new ResizeObserver(() => { draw(); drawBoard(); }).observe(host);method();','globalThis.subject={setData(value){data=value},draw,drawBoard,boardSeries,setBoard(rows){boardRows=rows},plotPath,predictionCandles,projection,contextView,resultDuration};'),context);
   return {subject:context.subject,calls,node,events,requests};
 }
 
@@ -218,16 +218,17 @@ test('market field defaults to the first current holding and keeps a manual edit
   assert.doesNotMatch(source,/value="US:NVDA"/);
 });
 
-test('current holdings are listed together in one column',()=>{
+test('current holdings are listed together in one row',()=>{
   const positions=Array.from({length:8},(_,i)=>({market:'US',symbol:'H'+i,name:'Holding '+i}));
   const {node}=setup(1000,{portfolio:{positions},watchlist:[]});
   const items=node('st-holding-list').children||[];
   assert.equal(items.length,8);
   assert.equal(node('st-holding-list').hidden,false);
   assert.deepEqual(items.map(item=>item.dataset.holding),positions.map(row=>'US:'+row.symbol));
+  assert.deepEqual(items.map(item=>item.textContent),positions.map(row=>'US:'+row.symbol));
   const css=fs.readFileSync(path.resolve(__dirname,'../src/quant_news_monitor/ui/short_term.css'),'utf8');
-  assert.match(css,/\.st-holding-list \{ display: grid; grid-template-columns: minmax\(0, 260px\)/);
-  assert.match(css,/\.st-holding-board \{ display: grid; grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(css,/\.st-holding-list \{ display: flex; flex-direction: row;/);
+  assert.match(css,/\.st-board-canvas \{ display: block; width: 100%;/);
 });
 
 test('forecast generates every current holding together',async()=>{
@@ -237,8 +238,25 @@ test('forecast generates every current holding together',async()=>{
   const predicts=requests.filter(item=>item.url==='/api/short-term/predict');
   assert.equal(predicts.length,8);
   assert.deepEqual(predicts.map(item=>JSON.parse(item.options.body).symbol).sort(),positions.map(row=>row.symbol).sort());
-  assert.match(node('st-output').innerHTML||'',/st-holding-board/);
-  assert.equal((node('st-output').innerHTML.match(/st-holding-card/g)||[]).length,8);
+  assert.match(node('st-output').innerHTML||'',/st-board-canvas/);
+  assert.equal((node('st-output').innerHTML.match(/st-holding-card/g)||[]).length,0);
+});
+
+test('holding forecasts share one percent chart with a time axis',()=>{
+  const {subject,calls,node}=setup();
+  const history=Array.from({length:8},(_,i)=>({timestamp:1793388000+i*60,open:100,close:100+i,high:101+i,low:99,volume:10}));
+  subject.setBoard([
+    {key:'US:AAA',result:{available:true,history,path:[{timestamp:1793388000+8*60,price:109}]}},
+    {key:'US:BBB',result:{available:true,history:history.map(point=>({...point,close:50+point.close/10})),path:[{timestamp:1793388000+8*60,price:56}]}}
+  ]);
+  node('st-target').value='US:AAA';
+  subject.drawBoard();
+  assert.ok(calls.some(call=>call.method==='lineTo'&&call.stroke==='#285bb1'));
+  assert.ok(calls.some(call=>call.method==='lineTo'&&call.stroke==='#b9384c'));
+  assert.ok(calls.some(call=>call.method==='setLineDash'&&call.args[0].length===2));
+  assert.ok(calls.some(call=>call.method==='fillText'&&String(call.args[0]).includes('%')));
+  assert.match(node('st-board-readout').textContent,/US:AAA/);
+  assert.match(node('st-board-readout').textContent,/US:BBB/);
 });
 
 test('a one-minute forecast draws one finite candle and its exact end time on narrow screens',()=>{

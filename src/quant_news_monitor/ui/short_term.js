@@ -60,8 +60,9 @@
     const selected = input.value.trim().toUpperCase();
     list.replaceChildren(...holdings.map(p => {
       const key = p.market + ':' + p.symbol;
-      const button = el('button', 'st-holding-item', (p.name ? p.name + ' · ' : '') + key);
+      const button = el('button', 'st-holding-item', key);
       button.type = 'button';
+      button.title = p.name ? p.name + ' · ' + key : key;
       button.dataset.holding = key;
       button.setAttribute('role', 'option');
       button.setAttribute('aria-selected', key === selected ? 'true' : 'false');
@@ -73,46 +74,94 @@
   function holdingKeys() {
     return marketRows(state.dashboard?.portfolio?.positions).map(p => p.market + ':' + p.symbol);
   }
+  const boardColors = ['#285bb1', '#b9384c', '#167459', '#af6316', '#6b4ea0', '#0f7c8a', '#c45c26', '#3d5a40', '#8a3d62', '#4a6fa5'];
   function boardMarkup(rows) {
-    return `<div class="st-holding-board">${rows.map(row => `<article class="st-holding-card" data-board="${esc(row.key)}"><div class="st-result-title"><h2>${esc(row.name || row.key)}</h2><span>${esc(row.key)}</span></div><p class="st-note">${esc(row.summary)}</p>${row.result?.history?.length ? `<canvas class="st-mini-canvas" data-board-chart="${esc(row.key)}" role="img" aria-label="${esc(row.key)} 1分钟K线与短线预测"></canvas><p class="st-note">左侧为最近1分钟K线，右侧空心K线为短线预测情景。</p>` : ''}</article>`).join('')}</div>`;
+    const notes = rows.filter(row => !row.result?.history?.length).map(row => `<p class="st-note">${esc(row.key)} · ${esc(row.summary)}</p>`).join('');
+    const legend = rows.map((row, index) => {
+      const series = boardSeries(row, index);
+      const latest = series ? percent(series.points.filter(point => !point.forecast).at(-1)?.pct) : '--';
+      return `<span class="st-board-c${index % boardColors.length}"><i></i>${esc(row.key)} ${esc(latest)}</span>`;
+    }).join('');
+    return `<div class="st-holding-board"><div class="st-chart-heading"><span>持仓分时对比 · 相对窗口起点涨跌幅</span><span>实线为已有走势，虚线为短线预测</span></div><canvas id="st-board-canvas" class="st-board-canvas" role="img" aria-label="当前持仓分时对比图"></canvas><p id="st-board-readout" class="st-note">横轴为时间，纵轴为相对各自窗口起点的涨跌幅。</p><div class="st-board-legend">${legend}</div>${notes ? `<div class="st-board-notes">${notes}</div>` : ''}</div>`;
   }
-  function drawMini(canvas, result) {
-    const width = canvas.clientWidth || canvas.parentElement?.clientWidth || 0, height = canvas.clientHeight || 160;
-    if (!width || !result?.history?.length) return;
+  function boardSeries(row, index) {
+    const history = (row.result?.history || []).filter(point => Number.isFinite(point.close) && point.close > 0).slice(-60);
+    if (!history.length) return null;
+    const base = history[0].close;
+    const points = history.map(point => ({timestamp: point.timestamp, pct: (point.close / base - 1) * 100, price: point.close, forecast: false}));
+    const path = row.result?.available ? (row.result.path || []) : [];
+    path.forEach(point => {
+      if (!Number.isFinite(point.price) || point.price <= 0 || point.timestamp <= points.at(-1).timestamp) return;
+      points.push({timestamp: point.timestamp, pct: (point.price / base - 1) * 100, price: point.price, forecast: true});
+    });
+    return {key: row.key, color: boardColors[index % boardColors.length], points, base};
+  }
+  function drawBoard() {
+    const canvas = host.querySelector('#st-board-canvas');
+    if (!canvas) return;
+    const width = canvas.clientWidth || canvas.parentElement?.clientWidth || 0, height = canvas.clientHeight || 360;
+    if (!width) return;
     const scale = window.devicePixelRatio || 1;
     canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
     const ctx = canvas.getContext('2d'); ctx.scale(scale, scale); ctx.clearRect(0, 0, width, height);
-    const history = result.history.slice(-36);
-    const path = result.available ? (result.path || []) : [];
-    const predictions = result.available ? predictionCandles(result, path) : [];
-    const left = 8, right = 8, top = 10, bottom = height - 8;
-    const split = left + (width - left - right) * (predictions.length ? 0.62 : 1);
-    const values = [...history.flatMap(p => [p.low, p.high]), ...predictions.flatMap(p => [p.open, p.close])];
-    let low = Math.min(...values), high = Math.max(...values); const pad = (high - low) * 0.08 || 1; low -= pad; high += pad;
-    const y = v => top + (high - v) / (high - low) * (bottom - top);
-    const step = (split - left) / Math.max(history.length, 1);
-    history.forEach((p, i) => {
-      const x = left + (i + 0.5) * step, body = Math.max(1, Math.min(6, step * 0.62));
-      const color = p.close > p.open ? '#b9384c' : p.close < p.open ? '#167459' : '#6d7785';
-      ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(x, y(p.high)); ctx.lineTo(x, y(p.low)); ctx.stroke();
-      ctx.fillRect(x - body / 2, Math.min(y(p.open), y(p.close)), body, Math.max(1, Math.abs(y(p.open) - y(p.close))));
-    });
-    if (predictions.length) {
-      ctx.fillStyle = '#edf3ff'; ctx.fillRect(split, top, width - right - split, bottom - top);
-      const fx = t => split + (t - predictions[0].timestamp) / Math.max(1, predictions.at(-1).end_timestamp - predictions[0].timestamp) * (width - right - split);
-      predictions.forEach(p => {
-        const center = fx((p.timestamp + p.end_timestamp) / 2), body = Math.max(1, Math.min(8, (fx(p.end_timestamp) - fx(p.timestamp)) * 0.6));
-        ctx.strokeStyle = p.close > p.open ? '#b9384c' : p.close < p.open ? '#167459' : '#6d7785'; ctx.lineWidth = 1.4;
-        ctx.strokeRect(center - body / 2, Math.min(y(p.open), y(p.close)), body, Math.max(1, Math.abs(y(p.open) - y(p.close))));
-      });
+    const series = boardRows.map(boardSeries).filter(Boolean);
+    const left = 52, right = 16, top = 18, bottom = height - 28;
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, width, height);
+    if (!series.length) {
+      ctx.fillStyle = '#616977'; ctx.font = '13px sans-serif'; ctx.fillText('正在读取行情并计算…', left, top + 24);
+      return;
     }
-  }
-  function drawBoard() {
-    host.querySelectorAll('[data-board-chart]').forEach(canvas => {
-      const row = boardRows.find(item => item.key === canvas.dataset.boardChart);
-      if (row?.result) drawMini(canvas, row.result);
+    const stamps = series.flatMap(item => item.points.map(point => point.timestamp));
+    const values = series.flatMap(item => item.points.map(point => point.pct));
+    const t0 = Math.min(...stamps), t1 = Math.max(...stamps);
+    let low = Math.min(0, ...values), high = Math.max(0, ...values);
+    const pad = (high - low) * 0.12 || 0.4; low -= pad; high += pad;
+    const x = stamp => left + (stamp - t0) / Math.max(1, t1 - t0) * (width - left - right);
+    const y = value => top + (high - value) / (high - low) * (bottom - top);
+    const selected = q('st-target').value.trim().toUpperCase();
+    ctx.font = '12px sans-serif'; ctx.strokeStyle = '#e0e4eb'; ctx.fillStyle = '#616977'; ctx.lineWidth = 1;
+    for (let i = 0; i < 5; i++) {
+      const value = low + (high - low) * i / 4;
+      ctx.beginPath(); ctx.moveTo(left, y(value)); ctx.lineTo(width - right, y(value)); ctx.stroke();
+      ctx.fillText(percent(value), 4, y(value) + 4);
+    }
+    ctx.strokeStyle = '#c5ccd6'; ctx.beginPath(); ctx.moveTo(left, y(0)); ctx.lineTo(width - right, y(0)); ctx.stroke();
+    const historyEnd = Math.max(...series.map(item => item.points.filter(point => !point.forecast).at(-1)?.timestamp || t0));
+    if (historyEnd > t0 && historyEnd < t1) {
+      ctx.fillStyle = '#edf3ff'; ctx.fillRect(x(historyEnd), top, width - right - x(historyEnd), bottom - top);
+      ctx.fillStyle = '#616977';
+    }
+    const ordered = [...series].sort((a, b) => Number(a.key === selected) - Number(b.key === selected));
+    ordered.forEach(item => {
+      const history = item.points.filter(point => !point.forecast);
+      const forecast = item.points.filter(point => point.forecast);
+      ctx.strokeStyle = item.color; ctx.lineWidth = item.key === selected ? 2.6 : 1.6; ctx.setLineDash([]);
+      ctx.beginPath();
+      history.forEach((point, index) => index ? ctx.lineTo(x(point.timestamp), y(point.pct)) : ctx.moveTo(x(point.timestamp), y(point.pct)));
+      ctx.stroke();
+      if (forecast.length) {
+        ctx.setLineDash([5, 4]); ctx.beginPath();
+        ctx.moveTo(x(history.at(-1).timestamp), y(history.at(-1).pct));
+        forecast.forEach(point => ctx.lineTo(x(point.timestamp), y(point.pct)));
+        ctx.stroke(); ctx.setLineDash([]);
+      }
     });
+    ctx.fillStyle = '#616977'; ctx.textAlign = 'left'; ctx.fillText(time(t0), left, height - 8);
+    ctx.textAlign = 'center'; ctx.fillText(time(t0 + (t1 - t0) / 2), (left + width - right) / 2, height - 8);
+    ctx.textAlign = 'right'; ctx.fillText(time(t1), width - right, height - 8); ctx.textAlign = 'left';
+    const readout = host.querySelector('#st-board-readout');
+    const describe = stamp => series.map(item => {
+      const point = item.points.reduce((best, current) => Math.abs(current.timestamp - stamp) < Math.abs(best.timestamp - stamp) ? current : best);
+      return `${item.key} ${percent(point.pct)}`;
+    }).join(' · ');
+    if (readout) readout.textContent = `${time(t1)} · ${describe(t1)}`;
+    canvas.onpointermove = event => {
+      if (!readout) return;
+      const px = event.clientX - canvas.getBoundingClientRect().left;
+      const stamp = t0 + (px - left) / Math.max(1, width - left - right) * (t1 - t0);
+      readout.textContent = `${time(stamp)} · ${describe(stamp)}`;
+    };
+    canvas.onpointerleave = () => { if (readout) readout.textContent = `${time(t1)} · ${describe(t1)}`; };
   }
   function scheduleBoardDraw() {
     requestAnimationFrame(() => requestAnimationFrame(drawBoard));
@@ -305,8 +354,8 @@
     if (holding) {
       q('st-target').value = holding;
       targetTouched = true;
-      const card = host.querySelector(`[data-board="${holding}"]`);
-      if (card) card.scrollIntoView({block: 'nearest'});
+      targets();
+      if (host.querySelector('#st-board-canvas')) drawBoard();
       else { invalidate(); targets(); }
       return;
     }
@@ -435,7 +484,7 @@
         await Promise.all([next(), next()]);
         if (id !== sequence) return;
         data = rows.find(row => row.response)?.response || null;
-        q('st-status').textContent = `已生成 ${rows.length} 只持仓的短线预测 · 1分钟K线`;
+        q('st-status').textContent = `已生成 ${rows.length} 只持仓的分时对比 · 实线为已有走势，虚线为短线预测`;
         q('st-export').disabled = !data;
         return;
       }

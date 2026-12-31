@@ -81,6 +81,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .desktop-shell .window-controls,.desktop-shell .topbar-actions,.desktop-shell .connection-strip { -webkit-app-region: no-drag; app-region: no-drag; }
 .desktop-shell.window-inactive .window-control::before { background: #c6c9ce; }
 .brand { display: block; flex: none; color: #222933; }
+.topbar > .brand { grid-column: 4; justify-self: end; align-self: center; }
+.desktop-shell .topbar > .brand { -webkit-app-region: no-drag; app-region: no-drag; }
 .nav-list { display: grid; gap: 5px; min-height: 0; overflow-y: auto; }
 .nav-item {
   width: 100%;
@@ -135,11 +137,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   background: #eceef0;
   border-bottom: 1px solid #d4d7dc;
   display: grid;
-  grid-template-columns: max-content minmax(90px, 1fr) auto;
+  grid-template-columns: max-content minmax(90px, 1fr) auto max-content;
   align-items: center;
   gap: 16px;
 }
-.topbar.social-header { grid-template-columns: max-content minmax(90px, 1fr) auto; }
+.topbar.social-header { grid-template-columns: max-content minmax(90px, 1fr) auto max-content; }
+.topbar.social-header > .brand { grid-column: 4; }
 .page-heading p, .section-label { display: none; }
 .page-heading { min-width: 0; width: 100%; max-width: 620px; justify-self: center; text-align: center; container-type: inline-size; }
 .page-heading h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -185,7 +188,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 @media (prefers-reduced-transparency: reduce) { .market-mood { background: #f9fafb; backdrop-filter: none; } }
 @media (prefers-contrast: more) { .market-mood { background: var(--surface); box-shadow: inset 0 0 0 1px var(--muted); } }
-.topbar-actions { grid-column: 4; justify-self: end; display: flex; align-items: center; gap: 8px; }
+.topbar-actions { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 8px; }
 .topbar-actions > :is(button,a) { min-height: 32px; padding: 0 11px; font-size: 12px; border-radius: 6px; }
 .topbar-actions .secondary-button { background: #fafbfc; border-color: #c7ccd3; }
 .topbar-actions .secondary-button:hover { background: #ffffff; border-color: var(--line-strong); }
@@ -1299,10 +1302,11 @@ button.movement-company-name:hover { color: var(--info); }
   .nav-item.active { box-shadow: none; }
   .nav-icon { width: 18px; height: 18px; flex-basis: 18px; }
   .main-area { min-height: calc(100dvh - 52px); display: block; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
-  .topbar, .topbar.social-header { position: sticky; top: 0; z-index: 45; min-height: 52px; padding: env(safe-area-inset-top) 15px 0; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 0 16px; }
+  .topbar, .topbar.social-header { position: sticky; top: 0; z-index: 45; min-height: 52px; padding: env(safe-area-inset-top) 15px 0; display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 0 12px; }
   .window-identity { gap: 12px; min-height: 52px; }
   .brand { width: 58px; height: 16px; }
-  .topbar .page-heading { text-align: right; }
+  .topbar > .brand { grid-column: 3; grid-row: 1; }
+  .topbar .page-heading { text-align: right; grid-column: 2; }
   .topbar-actions { grid-column: 1 / -1; width: 100%; display: flex; padding: 0 0 8px; }
   .topbar-actions > a { min-height: 44px; }
   .topbar-actions > button { width: 44px; min-height: 44px; padding: 0; flex: 0 0 44px; }

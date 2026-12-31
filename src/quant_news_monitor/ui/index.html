@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/market_overlay.css">
   <link rel="stylesheet" href="/investment.css">
   <link rel="stylesheet" href="/valuation.css">
-  <link rel="stylesheet" href="/short_term.css?v=1.7.3">
+  <link rel="stylesheet" href="/short_term.css?v=1.7.5">
   <link rel="stylesheet" href="/portfolio_trades.css">
 </head>
 <body>
@@ -30,13 +30,6 @@
           <button type="button" class="window-control window-minimize" data-window-action="minimize" aria-label="最小化窗口" title="最小化窗口"><span data-ui-icon="minus" aria-hidden="true"></span></button>
           <button type="button" class="window-control window-maximize" data-window-action="toggleMaximize" aria-label="最大化窗口" title="最大化窗口"><span data-ui-icon="plus" aria-hidden="true"></span></button>
         </div>
-        <svg class="brand" role="img" aria-label="STock" width="64" height="18" viewBox="0 0 164 45" fill="currentColor">
-          <path d="M34 15H23.2C22.8 12.1 21 10.8 17.8 10.8C14.2 10.8 12.6 12.1 12.6 14.5C12.6 16.7 14.9 17.5 21.6 19C30 20.9 35 24.2 35 31.5C35 39.3 28.8 43.9 17.8 43.9C7.4 43.9 1.4 39.2.7 31.2H11.5C12.2 34.3 14.5 35.6 18.2 35.6C21.8 35.6 23.7 34.2 23.7 31.8C23.7 29.4 21.5 28.5 15.3 27.2C6.5 25.2 1.4 22.5 1.4 15C1.4 7 8.2 2.1 17.9 2.1C27.2 2.1 33.2 6.7 34 15Z"/>
-          <path d="M36.3 3.5H69.9V12.7H58.9V42.9H47.1V12.7H36.3Z"/>
-          <path fill-rule="evenodd" d="M82 11.5C92.6 11.5 98.2 17.7 98.2 27.6S92.6 43.7 82 43.7S65.9 37.3 65.9 27.6S71.7 11.5 82 11.5ZM82 20.5C78.3 20.5 77.1 23.3 77.1 27.6S78.3 34.9 82 34.9S86.8 32.1 86.8 27.6S85.6 20.5 82 20.5Z"/>
-          <path d="M128.8 23.8H118.5C118 21.6 116.5 20.4 114.2 20.4C110.9 20.4 109.5 23.1 109.5 27.6S111 34.9 114.2 34.9C116.8 34.9 118.2 33.4 118.6 31.1H129C127.8 39.3 122.6 43.7 114 43.7C104.2 43.7 98.4 37.3 98.4 27.6S104.5 11.5 114 11.5C122.7 11.5 127.8 15.8 128.8 23.8Z"/>
-          <path d="M131.1 1.1H142V24.1L149.9 12.1H162.3L152.3 25.2L163 42.9H149.9L143.2 32L142 33.5V42.9H131.1Z"/>
-        </svg>
         <time id="header-clock" class="header-clock" title="北京时间（UTC+8）">
           <svg width="22" height="22" viewBox="-11 -11 22 22" aria-hidden="true">
             <circle r="10.6" fill="white" stroke="#c9cdd2" stroke-width=".7"/>
@@ -82,6 +75,13 @@
         <button class="primary-button" id="scan-button" type="button" title="立即检测" aria-label="立即检测"><span class="scan-symbol" aria-hidden="true" data-ui-icon="refresh-cw"></span><span class="window-action-label">立即检测</span></button>
         <button class="secondary-button" id="refresh-version-button" type="button" title="重新加载本机最新界面；未保存的输入不会保留" aria-label="刷新当前版本"><span aria-hidden="true" data-ui-icon="refresh-cw"></span><span class="window-action-label">刷新版本</span></button>
       </div>
+      <svg class="brand" role="img" aria-label="STock" width="64" height="18" viewBox="0 0 164 45" fill="currentColor">
+        <path d="M34 15H23.2C22.8 12.1 21 10.8 17.8 10.8C14.2 10.8 12.6 12.1 12.6 14.5C12.6 16.7 14.9 17.5 21.6 19C30 20.9 35 24.2 35 31.5C35 39.3 28.8 43.9 17.8 43.9C7.4 43.9 1.4 39.2.7 31.2H11.5C12.2 34.3 14.5 35.6 18.2 35.6C21.8 35.6 23.7 34.2 23.7 31.8C23.7 29.4 21.5 28.5 15.3 27.2C6.5 25.2 1.4 22.5 1.4 15C1.4 7 8.2 2.1 17.9 2.1C27.2 2.1 33.2 6.7 34 15Z"/>
+        <path d="M36.3 3.5H69.9V12.7H58.9V42.9H47.1V12.7H36.3Z"/>
+        <path fill-rule="evenodd" d="M82 11.5C92.6 11.5 98.2 17.7 98.2 27.6S92.6 43.7 82 43.7S65.9 37.3 65.9 27.6S71.7 11.5 82 11.5ZM82 20.5C78.3 20.5 77.1 23.3 77.1 27.6S78.3 34.9 82 34.9S86.8 32.1 86.8 27.6S85.6 20.5 82 20.5Z"/>
+        <path d="M128.8 23.8H118.5C118 21.6 116.5 20.4 114.2 20.4C110.9 20.4 109.5 23.1 109.5 27.6S111 34.9 114.2 34.9C116.8 34.9 118.2 33.4 118.6 31.1H129C127.8 39.3 122.6 43.7 114 43.7C104.2 43.7 98.4 37.3 98.4 27.6S104.5 11.5 114 11.5C122.7 11.5 127.8 15.8 128.8 23.8Z"/>
+        <path d="M131.1 1.1H142V24.1L149.9 12.1H162.3L152.3 25.2L163 42.9H149.9L143.2 32L142 33.5V42.9H131.1Z"/>
+      </svg>
       <span class="status-dot warning" id="sidebar-status-dot" role="button" tabindex="0" aria-label="数据未同步，正在连接 · 点击重试" title="数据未同步，正在连接 · 点击重试"></span>
       <span id="indices-caption" class="indices-caption" role="status" hidden>等待指数行情</span>
     </header>
@@ -1644,7 +1644,7 @@
   <link rel="stylesheet" href="/chart_tools.css">
   <script src="/social.js"></script>
   <script src="/research.js"></script>
-  <script src="/short_term.js?v=1.7.3"></script>
+  <script src="/short_term.js?v=1.7.5"></script>
   <script src="/earnings.js"></script>
   <script src="/workbench.js"></script>
   <script src="/analysis_skills.js"></script>
