@@ -72,7 +72,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .clock-zone { padding: 0 0 0 9px; border: 0; border-left: 1px solid #d2d5d9; background: transparent; color: #545a63; font: 400 11.5px/1 var(--font-ui); cursor: pointer; }
 .clock-zone:hover, .clock-zone[aria-expanded="true"] { color: #22262c; }
 .clock-zone:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
-.clock-zone-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 60; min-width: 188px; padding: 6px; border: 1px solid #d4d7dc; border-radius: 8px; background: #fff; box-shadow: 0 8px 20px rgba(32,40,52,.12); }
+.topbar:has(#clock-zone-menu:not([hidden])) { z-index: 1400; }
+.clock-zone-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 1400; min-width: 188px; padding: 6px; border: 1px solid #d4d7dc; border-radius: 8px; background: #fff; box-shadow: 0 8px 20px rgba(32,40,52,.12); }
 .clock-zone-menu button { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: #22262c; font: 400 12px/1 var(--font-ui); text-align: left; cursor: pointer; }
 .clock-zone-menu button:hover, .clock-zone-menu button[aria-selected="true"] { background: #edf3ff; }
 .clock-zone-menu small { color: #656b74; font-size: 11px; }
@@ -139,6 +140,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .connection-strip .text-button { min-height: 30px; flex-shrink: 0; }
 .topbar {
   position: relative;
+  z-index: 80;
   grid-column: 1 / -1;
   min-width: 0;
   padding: 0 22px;
@@ -1313,6 +1315,7 @@ button.movement-company-name:hover { color: var(--info); }
   .nav-icon { width: 18px; height: 18px; flex-basis: 18px; }
   .main-area { min-height: calc(100dvh - 52px); display: block; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
   .topbar, .topbar.social-header { position: sticky; top: 0; z-index: 45; min-height: 52px; padding: env(safe-area-inset-top) 15px 0; display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 0 12px; }
+  .topbar:has(#clock-zone-menu:not([hidden])), .topbar.social-header:has(#clock-zone-menu:not([hidden])) { z-index: 1400; }
   .window-identity { gap: 12px; min-height: 52px; }
   .brand { width: 58px; height: 16px; }
   .topbar > .brand { grid-column: 3; grid-row: 1; }

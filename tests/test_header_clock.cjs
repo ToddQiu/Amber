@@ -13,6 +13,7 @@ test('header clock stays in the identity group and the brand sits at the top rig
   assert.match(header, /<div class="window-identity">[\s\S]*<time id="header-clock"/);
   assert.ok(header.indexOf('class="brand"') > header.indexOf('class="topbar-actions"'));
   assert.match(fs.readFileSync(path.join(ui, 'styles.css'), 'utf8'), /\.topbar > \.brand \{ grid-column: 4;/);
+  assert.match(fs.readFileSync(path.join(ui, 'styles.css'), 'utf8'), /\.topbar:has\(#clock-zone-menu:not\(\[hidden\]\)\) \{ z-index: 1400; \}/);
   assert.equal([...html.matchAll(/id="header-clock"/g)].length, 1);
   assert.doesNotMatch(html, /id="local-clock"|id="runtime-strip"/);
   assert.equal([...app.matchAll(/setInterval\(updateClock, 1000\)/g)].length, 1);
