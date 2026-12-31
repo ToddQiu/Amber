@@ -62,7 +62,7 @@ const research={settings:{enabled:true},runtime:{},summary:{total:0,pending:0,ev
     await page.keyboard.press('Escape');
     await page.evaluate(()=>updateScanButton(true));
     assert.equal(await page.locator('#scan-button').isDisabled(),true);
-    assert.match(await page.locator('#scan-button .window-action-label').innerText(),/检测中/);
+    assert.equal(await page.locator('#scan-button').getAttribute('aria-label'),'检测中');
     await page.evaluate(()=>updateScanButton(false));
     assert.equal(await page.locator('#scan-button').isEnabled(),true);
     assert.equal(await page.locator('#metric-watch').count(),0);

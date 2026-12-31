@@ -1594,6 +1594,7 @@ function renderRuntime(data) {
   renderHeaderStatus();
   updateScanButton(Boolean(runtime.scan_in_progress));
   updateMovementButton(Boolean(runtime.movement_scan_in_progress));
+  if (runtime.scan_in_progress && !state.scanPoller) pollScanStatus();
 }
 
 function renderMovements(data) {
@@ -2086,9 +2087,11 @@ function openMovementDetail(item) {
 
 function updateScanButton(running) {
   const button = document.getElementById("scan-button");
+  if (!button) return;
   button.disabled = running;
-  button.lastChild.textContent = running ? " 检测中" : " 立即检测";
-  button.querySelector(".scan-symbol").classList.toggle("spinning", running);
+  button.setAttribute("aria-label", running ? "检测中" : "刷新");
+  button.title = running ? "检测中" : "检测最新消息并重新加载本机界面；未保存的输入不会保留";
+  button.querySelector(".scan-symbol")?.classList.toggle("spinning", running);
 }
 
 function updateMovementButton(running) {
@@ -2103,17 +2106,10 @@ async function runScan() {
   updateScanButton(true);
   try {
     await api("/api/scan", { method: "POST", body: { offline: false } });
-    showToast("检测任务已开始", "success");
-    pollScanStatus();
   } catch (error) {
-    if (error.status === 409) {
-      showToast("检测已经在进行中");
-      pollScanStatus();
-    } else {
-      updateScanButton(false);
-      showToast(error.message, "error");
-    }
+    if (error.status !== 409) showToast(error.message, "error");
   }
+  window.location.reload();
 }
 
 function pollScanStatus() {
@@ -3246,7 +3242,6 @@ function bindControls() {
       refreshDashboard({ silent: true });
     }
   });
-  document.getElementById("refresh-version-button").addEventListener("click", () => window.location.reload());
   document.getElementById("news-language").addEventListener("change", event => {
     state.newsLanguage = event.target.value;
     state.liveNews = null;

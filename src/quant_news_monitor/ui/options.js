@@ -3,7 +3,7 @@
   const host = document.getElementById('options-workspace');
   if (!host) return;
   const C = window.STockOptions, L = window.STockOptionsLearning;
-  if (!C || !L) { host.textContent = '期权模块未能加载，请刷新版本后重试。'; return; }
+  if (!C || !L) { host.textContent = '期权模块未能加载，请刷新后重试。'; return; }
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const money = value => Number.isFinite(value) ? '$' + value.toLocaleString('en-US', {minimumFractionDigits:2,maximumFractionDigits:2}) : '无上限';
   const q = id => document.getElementById(id);
