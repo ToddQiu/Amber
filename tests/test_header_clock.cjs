@@ -9,7 +9,7 @@ const clockFunction = app.slice(app.indexOf('const clockFormatter'), app.indexOf
 
 test('header clock sits beside brand and reuses the existing one-second timer', () => {
   const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
-  assert.match(html, /<svg class="brand" role="img" aria-label="STock"[^>]*>[\s\S]*?<\/svg>\s*<time id="header-clock"/);
+  assert.match(html, /<img class="brand" src="\/logo\.svg\?v=ribbon-20261231" alt="STock"[^>]*>\s*<time id="header-clock"/);
   assert.equal([...html.matchAll(/id="header-clock"/g)].length, 1);
   assert.doesNotMatch(html, /id="local-clock"|id="runtime-strip"/);
   assert.equal([...app.matchAll(/setInterval\(updateClock, 1000\)/g)].length, 1);

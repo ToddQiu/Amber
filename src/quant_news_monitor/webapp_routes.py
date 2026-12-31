@@ -1095,9 +1095,10 @@ class DashboardRoutesMixin:
             "/portfolio_books.css": "portfolio_books.css",
             "/investment.css": "investment.css",
             "/logo.svg": "logo.svg",
+            "/logo.png": "logo.png",
             "/trash.svg": "trash.svg",
             "/icons.svg": "icons.svg",
-            "/favicon.ico": "logo.svg",
+            "/favicon.ico": "logo.ico",
         }
         filename = routes.get(request_path)
         if filename is None:

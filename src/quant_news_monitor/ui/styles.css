@@ -80,7 +80,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .desktop-shell .topbar { -webkit-app-region: drag; app-region: drag; user-select: none; }
 .desktop-shell .window-controls,.desktop-shell .topbar-actions,.desktop-shell .connection-strip { -webkit-app-region: no-drag; app-region: no-drag; }
 .desktop-shell.window-inactive .window-control::before { background: #c6c9ce; }
-.brand { display: block; flex: none; color: #222933; }
+.brand { display: block; flex: none; width: 32px; height: 32px; object-fit: contain; }
 .nav-list { display: grid; gap: 5px; min-height: 0; overflow-y: auto; }
 .nav-item {
   width: 100%;
@@ -1301,7 +1301,7 @@ button.movement-company-name:hover { color: var(--info); }
   .main-area { min-height: calc(100dvh - 52px); display: block; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
   .topbar, .topbar.social-header { position: sticky; top: 0; z-index: 45; min-height: 52px; padding: env(safe-area-inset-top) 15px 0; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 0 16px; }
   .window-identity { gap: 12px; min-height: 52px; }
-  .brand { width: 58px; height: 16px; }
+  .brand { width: 28px; height: 28px; }
   .topbar .page-heading { text-align: right; }
   .topbar-actions { grid-column: 1 / -1; width: 100%; display: flex; padding: 0 0 8px; }
   .topbar-actions > a { min-height: 44px; }

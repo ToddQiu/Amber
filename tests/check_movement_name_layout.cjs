@@ -20,11 +20,12 @@ const examples=[
     const page=await browser.newPage();let baseline=false;
     await page.route('http://stock-layout.test/**',route=>{
       const name=path.basename(new URL(route.request().url()).pathname)||'index.html';
-      if(!['index.html','styles.css','logo.svg','icons.svg'].includes(name))return route.abort();
+      if(!['index.html','styles.css','logo.svg','logo.png','icons.svg'].includes(name))return route.abort();
       const folder=baseline&&name==='styles.css'?path.resolve(__dirname,'../.qa-runtime/movement-name-before'):ui;
-      let body=fs.readFileSync(path.join(folder,name),'utf8');
-      if(name==='index.html')body=body.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
-      return route.fulfill({contentType:name.endsWith('.css')?'text/css':name.endsWith('.svg')?'image/svg+xml':'text/html',body});
+      let body=fs.readFileSync(path.join(folder,name));
+      if(name==='index.html')body=body.toString('utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+      const contentType=name.endsWith('.css')?'text/css':name.endsWith('.svg')?'image/svg+xml':name.endsWith('.png')?'image/png':'text/html';
+      return route.fulfill({contentType,body});
     });
     async function render(width,height,zoom=1){
       await page.setViewportSize({width,height});await page.goto('http://stock-layout.test/index.html');

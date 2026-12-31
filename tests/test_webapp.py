@@ -580,8 +580,9 @@ class DashboardServerTests(unittest.TestCase):
     def test_brand_assets_have_matching_bytes_and_content_types(self):
         ui = Path(__file__).resolve().parents[1] / "src" / "quant_news_monitor" / "ui"
         for route, filename, content_type in (
-            ("/logo.svg?v=signal-v3-20261004", "logo.svg", "image/svg+xml"),
-            ("/favicon.ico?v=signal-v3-20261004", "logo.svg", "image/svg+xml"),
+            ("/logo.svg?v=ribbon-20261231", "logo.svg", "image/svg+xml"),
+            ("/logo.png?v=ribbon-20261231", "logo.png", "image/png"),
+            ("/favicon.ico?v=ribbon-20261231", "logo.ico", "image/x-icon"),
             ("/startup_memory.js", "startup_memory.js", "text/javascript; charset=utf-8"),
             ("/earnings.js", "earnings.js", "text/javascript; charset=utf-8"),
             ("/watchlist.js", "watchlist.js", "text/javascript; charset=utf-8"),
