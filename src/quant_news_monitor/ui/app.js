@@ -3273,21 +3273,116 @@ function bindControls() {
   });
 }
 
-const clockFormatter = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-});
+const CLOCK_ZONE_KEY = "stock.headerClockZone";
+const CLOCK_ZONES = [
+  {id: "Asia/Shanghai", name: "北京时间"},
+  {id: "Asia/Hong_Kong", name: "香港时间"},
+  {id: "Asia/Seoul", name: "首尔时间"},
+  {id: "Asia/Tokyo", name: "东京时间"},
+  {id: "America/New_York", name: "美东时间"},
+  {id: "Europe/London", name: "伦敦时间"},
+  {id: "UTC", name: "UTC"},
+  {id: "local", name: "本机时间"},
+];
+let clockZone = "Asia/Shanghai";
+function resolvedClockZone() {
+  return clockZone === "local" ? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC") : clockZone;
+}
+function clockZoneName() {
+  return CLOCK_ZONES.find(zone => zone.id === clockZone)?.name || "北京时间";
+}
+function clockOffsetLabel(date, timeZone) {
+  const raw = new Intl.DateTimeFormat("en-US", {timeZone, timeZoneName: "shortOffset"}).formatToParts(date)
+    .find(part => part.type === "timeZoneName")?.value || "GMT";
+  const label = raw.replace("GMT", "UTC");
+  return label === "UTC" || label === "UTC+0" || label === "UTC-0" ? "UTC" : label;
+}
+function makeClockFormatter() {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: resolvedClockZone(), hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+}
+let clockFormatter = makeClockFormatter();
+function readClockZone() {
+  try {
+    const saved = window.localStorage.getItem(CLOCK_ZONE_KEY);
+    if (CLOCK_ZONES.some(zone => zone.id === saved)) clockZone = saved;
+  } catch (_) { /* Keep Beijing time when storage is unavailable. */ }
+  clockFormatter = makeClockFormatter();
+}
+function setClockZone(zone) {
+  if (!CLOCK_ZONES.some(item => item.id === zone)) return;
+  clockZone = zone;
+  clockFormatter = makeClockFormatter();
+  try { window.localStorage.setItem(CLOCK_ZONE_KEY, zone); } catch (_) { /* Session-only choice. */ }
+  updateClock();
+  renderClockZoneMenu();
+}
+function renderClockZoneMenu() {
+  const menu = document.getElementById("clock-zone-menu");
+  const button = document.getElementById("clock-zone");
+  if (!menu || !button) return;
+  const now = new Date();
+  menu.replaceChildren(...CLOCK_ZONES.map(zone => {
+    const timeZone = zone.id === "local" ? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC") : zone.id;
+    const option = document.createElement("button");
+    option.type = "button";
+    option.dataset.zone = zone.id;
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", zone.id === clockZone ? "true" : "false");
+    option.append(document.createTextNode(zone.name), Object.assign(document.createElement("small"), {textContent: clockOffsetLabel(now, timeZone)}));
+    return option;
+  }));
+}
+function closeClockZoneMenu() {
+  const menu = document.getElementById("clock-zone-menu");
+  const button = document.getElementById("clock-zone");
+  if (!menu || !button) return;
+  menu.hidden = true;
+  button.setAttribute("aria-expanded", "false");
+}
+function bindClockZone() {
+  readClockZone();
+  const button = document.getElementById("clock-zone");
+  const menu = document.getElementById("clock-zone-menu");
+  if (!button || !menu) return;
+  renderClockZoneMenu();
+  button.addEventListener("click", event => {
+    event.stopPropagation();
+    const open = menu.hidden;
+    menu.hidden = !open;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) renderClockZoneMenu();
+  });
+  menu.addEventListener("click", event => {
+    const option = event.target.closest("button[data-zone]");
+    if (!option) return;
+    setClockZone(option.dataset.zone);
+    closeClockZoneMenu();
+  });
+  document.addEventListener("click", event => {
+    if (!event.target.closest(".clock-zone-wrap")) closeClockZoneMenu();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeClockZoneMenu();
+  });
+}
 
 function updateClock() {
   const now = new Date();
   const time = clockFormatter.format(now);
   const [hour, minute, second] = time.split(":").map(Number);
   const headerClock = document.getElementById("header-clock");
+  const offset = clockOffsetLabel(now, resolvedClockZone());
   document.getElementById("clock-hm").textContent = time.slice(0, 5);
   document.getElementById("clock-seconds").textContent = time.slice(5);
   document.getElementById("clock-hour-hand").setAttribute("transform", `rotate(${(hour % 12) * 30 + minute / 2 + second / 120})`);
   document.getElementById("clock-minute-hand").setAttribute("transform", `rotate(${minute * 6 + second / 10})`);
   document.getElementById("clock-second-hand").setAttribute("transform", `rotate(${second * 6})`);
-  headerClock.setAttribute("aria-label", `北京时间 ${time} UTC+8`);
+  const zoneButton = document.getElementById("clock-zone");
+  if (zoneButton) zoneButton.textContent = offset;
+  headerClock.title = `${clockZoneName()}（${offset}）`;
+  headerClock.setAttribute("aria-label", `${clockZoneName()} ${time} ${offset}`);
   headerClock.dateTime = now.toISOString();
 }
 
@@ -3305,6 +3400,7 @@ async function init() {
   positionForm.addEventListener("input", syncPositionWhitelist);
   positionForm.addEventListener("change", syncPositionWhitelist);
   document.getElementById("manual-watch-select").addEventListener("change", event => briefAfterTitle("manual-watch-select", event.target.value));
+  bindClockZone();
   updateClock();
   window.setInterval(updateClock, 1000);
   if (typeof restoreStartupMemory === "function") await restoreStartupMemory();

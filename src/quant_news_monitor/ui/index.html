@@ -43,7 +43,10 @@
             <circle r="1" fill="#db7139"/>
           </svg>
           <span class="clock-digits"><span id="clock-hm">--:--</span><span id="clock-seconds">:--</span></span>
-          <span class="clock-zone">UTC+8</span>
+          <span class="clock-zone-wrap">
+            <button type="button" id="clock-zone" class="clock-zone" aria-haspopup="listbox" aria-expanded="false" aria-controls="clock-zone-menu" title="变更时区">UTC+8</button>
+            <div id="clock-zone-menu" class="clock-zone-menu" role="listbox" aria-label="选择时区" hidden></div>
+          </span>
         </time>
       </div>
       <div class="page-heading">

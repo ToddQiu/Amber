@@ -67,7 +67,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .clock-digits { display: inline-flex; align-items: baseline; }
 #clock-seconds { color: #656b74; font-size: 13px; font-weight: 400; }
-.clock-zone { padding-left: 9px; border-left: 1px solid #d2d5d9; color: #545a63; font-size: 11.5px; font-weight: 400; }
+.header-clock { position: relative; }
+.clock-zone-wrap { position: relative; display: inline-flex; }
+.clock-zone { padding: 0 0 0 9px; border: 0; border-left: 1px solid #d2d5d9; background: transparent; color: #545a63; font: 400 11.5px/1 var(--font-ui); cursor: pointer; }
+.clock-zone:hover, .clock-zone[aria-expanded="true"] { color: #22262c; }
+.clock-zone:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.clock-zone-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 60; min-width: 188px; padding: 6px; border: 1px solid #d4d7dc; border-radius: 8px; background: #fff; box-shadow: 0 8px 20px rgba(32,40,52,.12); }
+.clock-zone-menu button { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: #22262c; font: 400 12px/1 var(--font-ui); text-align: left; cursor: pointer; }
+.clock-zone-menu button:hover, .clock-zone-menu button[aria-selected="true"] { background: #edf3ff; }
+.clock-zone-menu small { color: #656b74; font-size: 11px; }
 .window-controls { display: flex; align-items: center; flex: 0 0 auto; }
 .window-control { position: relative; display: grid; place-items: center; width: 24px; height: 32px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: #3c2419; }
 .window-control::before { content: ""; position: absolute; width: 13px; height: 13px; border: 1px solid rgba(0,0,0,.13); border-radius: 50%; background: #ff5f57; }
@@ -78,7 +86,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .window-controls:hover [data-ui-icon],.window-control:focus-visible [data-ui-icon] { opacity: 1; }
 .window-control:active::before { filter: brightness(.88); }
 .desktop-shell .topbar { -webkit-app-region: drag; app-region: drag; user-select: none; }
-.desktop-shell .window-controls,.desktop-shell .topbar-actions,.desktop-shell .connection-strip { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop-shell .window-controls,.desktop-shell .topbar-actions,.desktop-shell .connection-strip,.desktop-shell .header-clock { -webkit-app-region: no-drag; app-region: no-drag; }
 .desktop-shell.window-inactive .window-control::before { background: #c6c9ce; }
 .brand { display: block; flex: none; color: #222933; }
 .topbar > .brand { grid-column: 4; justify-self: end; align-self: center; }
