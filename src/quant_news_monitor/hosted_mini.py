@@ -36,7 +36,7 @@ def context(handler, user):
     accounts = handler.server.accounts
     group = accounts.shared_workspace_group(user)
     display = "admin" if user == "stock" else next(
-        (row["display_name"] for row in accounts.members() if row["id"] == user), "STock")
+        (row["display_name"] for row in accounts.members() if row["id"] == user), "Amber")
     return {"user": user, "display_name": display, "group": str(group) if group else "personal",
             "workspace_name": "MH 共用工作台" if group else "管理员工作台" if user == "stock" else "个人工作台",
             "is_admin": user == "stock"}
@@ -51,7 +51,7 @@ def session(handler):
     try:
         if handler.command == "GET":
             if not user:
-                handler._send_json({"error": "请登录 STock"}, status=HTTPStatus.UNAUTHORIZED)
+                handler._send_json({"error": "请登录 Amber"}, status=HTTPStatus.UNAUTHORIZED)
                 return
             handler._send_json(context(handler, user))
             return

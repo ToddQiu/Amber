@@ -322,7 +322,7 @@ def build_workbook(account, snapshot, whitelist, *, portfolio_id, captured_at, p
     workbook = Workbook()
     workbook.remove(workbook.active)
     workbook.properties.title = f"{name} · 组合复盘快照"
-    workbook.properties.creator = "STock"
+    workbook.properties.creator = "Amber"
     holding_extra = QUOTE_HEADERS + ["计价币种", "持仓市值（计价币）", "持仓总成本（原币）", "持仓总成本（计价币）", "浮动盈亏（计价币）", "当日盈亏估算（计价币）", "估值可用性", "涨跌幅", "买入分析", "标的用法", "当前区间", "估值依据", "当前 PE", "PE 资料时间", "PE 来源", "导出时间（北京时间）"]
     holding_extra += ["清仓日期", "清仓收益率状态"]
     holding_notes = {"持仓编号": "组合编号:市场:证券代码，作为本快照中的稳定关联键。", "持仓成本": "原币平均成本单价；已计入均价的买入费用不再重复扣除。", "仓位占比": "按计价币持仓市值计算，分母不含现金；缺报价或汇率时留空。", "仓位限制": "个股自设上限，未设置时沿用组合单一持仓上限。", "浮动盈亏": "持仓市值减持仓总成本，不是清仓后扣除全部费用的已实现净盈亏。", "清仓后总收益率": "当前持仓尚未清仓；不以浮动盈亏比代替。", "建仓日期": "仅用手动记录的真实建仓日期，不以软件登记日期代替。"}

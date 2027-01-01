@@ -1,4 +1,4 @@
-STock Windows 本地版
+Amber Windows 本地版
 
 双击 STock.exe 即可打开本地工作台，无需另外安装 Python 或 Node.js。
 启动时会在本机启动专属服务，仅监听 127.0.0.1。关闭窗口后，程序会停止该服务。
@@ -11,6 +11,6 @@ STock Windows 本地版
 首次安装不会自动从网站导入数据。安装包不包含个人持仓、账号、密钥或历史账本。
 
 备份和更新
-完整退出 STock 后再备份配置与 data 文件夹。更换设备或恢复备份时请保留原始副本。
-本地版不向 STock 网站查询更新。更新前请核对发布的 SHA-256，再运行新版安装包。
+完整退出 Amber 后再备份配置与 data 文件夹。更换设备或恢复备份时请保留原始副本。
+本地版不向 Amber 网站查询更新。更新前请核对发布的 SHA-256，再运行新版安装包。
 启动失败时，可查看 %APPDATA%\STock 下的 desktop-service.log 和 desktop-launch.log。

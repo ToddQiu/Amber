@@ -136,7 +136,7 @@ def installer(
     version = package["version"]
     dest_dir = (out_dir or (ROOT / "dist")).resolve()
     dest_dir.mkdir(parents=True, exist_ok=True)
-    exe_name = f"STock-Setup-{version}-x64.exe"
+    exe_name = f"Amber-Setup-{version}-x64.exe"
     target = dest_dir / exe_name
     if target.exists():
         raise FileExistsError(target)
@@ -166,7 +166,7 @@ def installer(
         "released_at": datetime.now().astimezone().replace(microsecond=0).isoformat(),
         "signed": signed,
         "notes": [
-            "桌面工作台和数据库在本机运行，无需登录 STock 云端。",
+            "桌面工作台和数据库在本机运行，无需登录 Amber 云端。",
             "安装包包含本地翻译模型，实时行情和新闻仍需联网。",
         ],
     }
@@ -201,7 +201,7 @@ def build(node: Path, *, out_dir: Path | None = None):
     assert sys.platform == "win32" and sys.maxsize > 2**32, "Build on Windows x64"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     work = ROOT / ".qa-runtime" / ("desktop-build-" + stamp)
-    folder = (out_dir or ROOT / "dist").resolve() / ("STock-Windows-x64-" + stamp)
+    folder = (out_dir or ROOT / "dist").resolve() / ("Amber-Windows-x64-" + stamp)
     backend = freeze_backend(work)
     return assemble_desktop(node, work, folder, backend)
 
@@ -220,7 +220,7 @@ def assemble_desktop(node: Path, work: Path, folder: Path, backend: Path, *, lic
     for name in LOCAL_FILES:
         copy(ROOT / "desktop" / name, app / name)
     version = json.loads((ROOT / "desktop/package.json").read_text(encoding="utf-8"))["version"]
-    (app / "package.json").write_text(json.dumps({"name": "stock-desktop", "productName": "STock", "version": version, "main": "main.cjs", "private": True}), encoding="utf-8")
+    (app / "package.json").write_text(json.dumps({"name": "stock-desktop", "productName": "Amber", "version": version, "main": "main.cjs", "private": True}), encoding="utf-8")
     copy(ROOT / "src/quant_news_monitor/ui/logo.ico", app / "logo.ico")
     shutil.copytree(backend, app / "backend")
     copy(node, app / "runtime/node.exe")

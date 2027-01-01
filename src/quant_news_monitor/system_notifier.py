@@ -13,7 +13,7 @@ _DISPLAY_ACK = "STOCK_NOTIFICATION_SHOWN"
 
 
 class WindowsSystemNotifier:
-    def __init__(self, app_name: str = "STock") -> None:
+    def __init__(self, app_name: str = "Amber") -> None:
         self.app_name = app_name
         self._powershell = shutil.which("powershell.exe") if os.name == "nt" else None
 

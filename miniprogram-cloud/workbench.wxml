@@ -1,5 +1,5 @@
 <view class="page">
-  <view class="page-head"><view><view class="small-brand">STock</view><view class="muted">{{session.workspace_name}}</view></view><view class="pill">{{session.display_name}}</view></view>
+  <view class="page-head"><view><view class="small-brand">Amber</view><view class="muted">{{session.workspace_name}}</view></view><view class="pill">{{session.display_name}}</view></view>
   <view wx:if="{{error}}" class="error">{{error}}</view>
   <view class="status-row muted"><view class="status-dot {{error?'warning':''}}"/><text>{{loading?'同步中…':(synced?'同步于 '+synced:'等待连接')}}</text></view>
 
@@ -64,7 +64,7 @@
     </block>
   </block>
 
-  <block wx:elif="{{view==='settings'}}"><view class="section-title">账号与同步</view><view class="card"><view class="card-title">{{session.display_name}}</view><view>{{session.workspace_name}}</view><view class="divider"/><view class="prose">网页、桌面和小程序使用同一份云端记录。修改在云端保存后，其他端刷新即可看到。</view><view class="footnote">STock {{version}}</view></view>
+  <block wx:elif="{{view==='settings'}}"><view class="section-title">账号与同步</view><view class="card"><view class="card-title">{{session.display_name}}</view><view>{{session.workspace_name}}</view><view class="divider"/><view class="prose">网页、桌面和小程序使用同一份云端记录。修改在云端保存后，其他端刷新即可看到。</view><view class="footnote">Amber {{version}}</view></view>
     <view class="toolbar"><button wx:if="{{!session.is_admin}}" bindtap="changePassword">修改密码</button><button class="danger" bindtap="logout">退出登录</button></view>
     <view class="section-title">旧版手机记录</view><view class="card"><view class="muted">原手机本地资料仍保留，未自动覆盖云端持仓。</view><button bindtap="legacyBackup">导出旧版本地备份</button></view>
   </block>

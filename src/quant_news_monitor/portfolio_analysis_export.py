@@ -110,7 +110,7 @@ def analysis_workbook(account, payload, *, captured_at):
     book = Workbook()
     book.remove(book.active)
     book.properties.title = f'{name} · {year}年组合分析'
-    book.properties.creator = 'STock'
+    book.properties.creator = 'Amber'
     metrics = [
         ('组合名称', name, '当前选定组合'),
         ('统计年份', year, '当年只统计至最近有效的共同收盘日'),

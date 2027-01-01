@@ -387,7 +387,7 @@ def build_digest(report):
     day = str(report.get("session_date") or "")
     headline = "；".join(f"{row['name']}{row['change']}" for row in [row for row in markets if row["change"]][:3])
     headline = _short(headline, 140) if headline else "本期未取得有效指数涨跌数据"
-    return {"version": 3, "title": "STock 早报" if kind == "morning" else "STock 晚报", "kind": kind,
+    return {"version": 3, "title": "Amber 早报" if kind == "morning" else "Amber 晚报", "kind": kind,
             "session_date": day, "generated_at": _stamp(report.get("generated_at")),
             "market_title": "隔夜行情" if kind == "morning" else "今日行情",
             "market_note": ("休市 · 展示最近已完成交易日，各行注明交易日" if closed else

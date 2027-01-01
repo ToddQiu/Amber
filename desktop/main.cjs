@@ -8,7 +8,7 @@ const { isAppUrl: trustedAppUrl, isExternalUrl, isBriefingPdfUrl, isDownloadUrl 
 const { openReportPdf } = require("./report-window.cjs");
 const root = path.resolve(__dirname, "..");
 const smokeTest = process.argv.includes("--smoke-test");
-app.setName("STock");
+app.setName("Amber");
 const profile = smokeTest
   ? (process.env.STOCK_QA_PROFILE ? path.resolve(process.env.STOCK_QA_PROFILE)
     : fs.mkdtempSync(path.join(app.getPath("temp"), "STock-qa-")))
@@ -34,7 +34,7 @@ function logLaunchFailure(stage, error) {
 
 async function createWindow() {
   window = new BrowserWindow({
-    title: "STock", width: 1440, height: 940, minWidth: 800, minHeight: 560,
+    title: "Amber", width: 1440, height: 940, minWidth: 800, minHeight: 560,
     frame: false, show: false, focusable: !smokeTest, skipTaskbar: smokeTest, backgroundColor: "#f6f7f9",
     icon: app.isPackaged ? path.join(__dirname, "logo.ico") : path.join(root, "src/quant_news_monitor/ui/logo.ico"),
     webPreferences: {
@@ -121,14 +121,14 @@ if (!smokeTest && !app.requestSingleInstanceLock()) {
     backend.done.then(code => {
       if (quitting) return;
       logLaunchFailure("本地服务已退出", new Error(String(code)));
-      if (!smokeTest) dialog.showErrorBox("STock", "本地服务已停止，请重新打开 STock。\n" + launchLog);
+      if (!smokeTest) dialog.showErrorBox("Amber", "本地服务已停止，请重新打开 Amber。\n" + launchLog);
       app.quit();
     });
     await createWindow();
   }).catch(error => {
     if (quitting) return;
     logLaunchFailure("本地启动失败", error);
-    if (!smokeTest) dialog.showErrorBox("STock", "无法启动本地工作台。\n" + error.message + "\n" + launchLog);
+    if (!smokeTest) dialog.showErrorBox("Amber", "无法启动本地工作台。\n" + error.message + "\n" + launchLog);
     app.quit();
   });
   app.on("window-all-closed", () => app.quit());

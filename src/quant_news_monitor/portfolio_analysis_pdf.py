@@ -166,11 +166,11 @@ def _render(book):
         canvas.setStrokeColor(colors.HexColor('#CFD8E6'))
         canvas.line(18*mm, 15*mm, A4[0]-18*mm, 15*mm)
         canvas.setFont(face, 8)
-        canvas.drawString(18*mm, 10*mm, 'STock | Portfolio Analysis')
+        canvas.drawString(18*mm, 10*mm, 'Amber | Portfolio Analysis')
         canvas.drawRightString(A4[0]-18*mm, 10*mm, str(doc.page))
         canvas.restoreState()
 
     doc = SimpleDocTemplate(output, pagesize=A4, leftMargin=18*mm, rightMargin=18*mm,
-                           topMargin=16*mm, bottomMargin=21*mm, title=f'{name} · {year}年持仓组合分析报告', author='STock')
+                           topMargin=16*mm, bottomMargin=21*mm, title=f'{name} · {year}年持仓组合分析报告', author='Amber')
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return output.getvalue()

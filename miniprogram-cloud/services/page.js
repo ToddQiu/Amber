@@ -86,7 +86,7 @@ function createPage(view) {return {
       this.setData({form:null});wx.showToast({title:'已保存到云端',icon:'success'});await this.refresh();
     }catch(error){this.fail(error);}finally{this.setData({saving:false});}},
   changePassword(){this.setData({form:{kind:'password',title:'修改账号密码',fields:[field('current','当前密码','','password'),field('next','新密码（至少 12 个字符）','','password')]},error:''});},
-  async logout(){const result=await modal({title:'退出 STock？',content:'不会删除云端资料或之前的手机本地记录。'});if(!result.confirm)return;
+  async logout(){const result=await modal({title:'退出 Amber？',content:'不会删除云端资料或之前的手机本地记录。'});if(!result.confirm)return;
     try{await cloud.logout();}catch(error){wx.showToast({title:'已退出本机，云端会话未能撤销',icon:'none'});}wx.reLaunch({url:'/pages/login/index'});},
   async openReport(e){const id=e.currentTarget.dataset.id;try{const record=await cloud.request('/api/briefings/report?id='+encode(id));const r=record.report||{};
       this.setData({report:{...record,title:r.title||'早晚报',summary:r.summary||record.error||'本期内容尚未完成',time:p.time(r.generated_at),sentiment:(r.sentiment_snapshot||{}).rows||[],sources:r.sources||[]},error:''});}catch(error){this.fail(error);}},

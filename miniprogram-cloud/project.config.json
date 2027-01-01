@@ -1,7 +1,7 @@
 {
-  "description": "STock 云端工作台",
+  "description": "Amber 云端工作台",
   "appid": "wxc4a019c56f77fadc",
-  "projectname": "STock 云端版",
+  "projectname": "Amber 云端版",
   "compileType": "miniprogram",
   "miniprogramRoot": "./",
   "setting": {"urlCheck": true, "es6": true, "enhance": true, "minified": true, "postcss": true},

@@ -25,7 +25,7 @@ function headers(scope, authenticated = true) {
 }
 function request(path, {method='GET', data, scope, authenticated=true} = {}) {
   if (!/^\/api\/[A-Za-z0-9/_?.=&%:-]+$/.test(path)) return Promise.reject(new Error('接口路径无效'));
-  if (authenticated && !read()) return Promise.reject(Object.assign(new Error('请先登录 STock'), {status:401}));
+  if (authenticated && !read()) return Promise.reject(Object.assign(new Error('请先登录 Amber'), {status:401}));
   const generation = epoch;
   return new Promise((resolve,reject) => wx.request({url:config.apiBase+path,method,data,header:headers(scope,authenticated),timeout:20000,
     success(response) {
@@ -36,7 +36,7 @@ function request(path, {method='GET', data, scope, authenticated=true} = {}) {
       }
       resolve(response.data);
     }, fail(error) {
-      reject(new Error(/not in domain|不在.*域名/.test(error.errMsg || '') ? '微信后台尚未允许 STock 服务域名' : '网络未连接。数据未同步，请稍后重试。'));
+      reject(new Error(/not in domain|不在.*域名/.test(error.errMsg || '') ? '微信后台尚未允许 Amber 服务域名' : '网络未连接。数据未同步，请稍后重试。'));
     }}));
 }
 async function login(name,password) {
@@ -46,7 +46,7 @@ async function login(name,password) {
 }
 async function identify() {
   const prior=read();
-  if (!prior) throw Object.assign(new Error('请先登录 STock'), {status:401});
+  if (!prior) throw Object.assign(new Error('请先登录 Amber'), {status:401});
   // Session endpoint resolves the current group; stale group headers are not used there.
   const result = await request('/api/mini/session');
   if (prior.user !== result.user || prior.group !== result.group) {epoch++; selected=null;}

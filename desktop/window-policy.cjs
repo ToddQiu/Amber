@@ -45,7 +45,7 @@ function isDesktopInstallerUrl(value, appUrl) {
     const localHost = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
     const schemeOk = url.protocol === "https:" || (localHost && url.protocol === "http:");
     return schemeOk && url.origin === origin.origin && !url.username && !url.password
-      && /^\/downloads\/STock-Setup-[0-9A-Za-z._-]+\.exe$/.test(url.pathname);
+      && /^\/downloads\/Amber-Setup-[0-9A-Za-z._-]+\.exe$/.test(url.pathname);
   } catch { return false; }
 }
 
