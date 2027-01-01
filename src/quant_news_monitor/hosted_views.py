@@ -40,18 +40,18 @@ def page(title, body, *, signed=False, message="", signin=False):
     if signin:
         return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width,initial-scale=1">'
-                f'<title>{e(title)} · STock</title><link rel="stylesheet" href="/account/style.css">'
+                f'<title>{e(title)} · Amber</title><link rel="stylesheet" href="/account/style.css">'
                 '<link rel="stylesheet" href="/account/desktop.css"></head>'
                 '<body class="signin-page"><main class="signin-main">'
                 f'{LOGIN_BRAND}<h1 class="signin-title">{e(title)}</h1>{notice}{body}</main></body></html>')
     return ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{e(title)} · STock</title><link rel="stylesheet" href="/account/style.css">'
-            f'<header><b>STock</b>{nav}</header><main><h1>{e(title)}</h1>{notice}{body}</main></html>')
+            f'<title>{e(title)} · Amber</title><link rel="stylesheet" href="/account/style.css">'
+            f'<header><b>Amber</b>{nav}</header><main><h1>{e(title)}</h1>{notice}{body}</main></html>')
 
 
 # The same outlined wordmark used by the workbench, independent of installed fonts.
-LOGIN_BRAND = '''<svg class="signin-brand" role="img" aria-label="STock" width="328" height="90" viewBox="0 0 164 45" fill="currentColor">
+LOGIN_BRAND = '''<svg class="signin-brand" role="img" aria-label="Amber" width="328" height="90" viewBox="0 0 164 45" fill="currentColor">
 <path d="M34 15H23.2C22.8 12.1 21 10.8 17.8 10.8C14.2 10.8 12.6 12.1 12.6 14.5C12.6 16.7 14.9 17.5 21.6 19C30 20.9 35 24.2 35 31.5C35 39.3 28.8 43.9 17.8 43.9C7.4 43.9 1.4 39.2.7 31.2H11.5C12.2 34.3 14.5 35.6 18.2 35.6C21.8 35.6 23.7 34.2 23.7 31.8C23.7 29.4 21.5 28.5 15.3 27.2C6.5 25.2 1.4 22.5 1.4 15C1.4 7 8.2 2.1 17.9 2.1C27.2 2.1 33.2 6.7 34 15Z"/>
 <path d="M36.3 3.5H69.9V12.7H58.9V42.9H47.1V12.7H36.3Z"/>
 <path fill-rule="evenodd" d="M82 11.5C92.6 11.5 98.2 17.7 98.2 27.6S92.6 43.7 82 43.7S65.9 37.3 65.9 27.6S71.7 11.5 82 11.5ZM82 20.5C78.3 20.5 77.1 23.3 77.1 27.6S78.3 34.9 82 34.9S86.8 32.1 86.8 27.6S85.6 20.5 82 20.5Z"/>
@@ -69,7 +69,7 @@ def signin(activation=False, error="", *, code="", ticket=""):
         return page("激活邀请", f'{hint}<form method="post" action="/account/activate">{fields}<button>激活并登录</button></form>'
                     '<a href="/account/login">返回登录</a><script src="/account/activate.js"></script>',message=error)
     fields = field("账号 ID","name",complete="username",extra='maxlength="80"') + field("密码","password","password",complete="current-password",extra='maxlength="256"')
-    return page("登录 STock", f'<form method="post" action="/account/login">{fields}<button>登录</button></form>'
+    return page("登录 Amber", f'<form method="post" action="/account/login">{fields}<button>登录</button></form>'
                 + desktop_download(), message=error, signin=True)
 
 

@@ -6,7 +6,7 @@ const {isBriefingPdfUrl, isExternalUrl} = require('./window-policy.cjs');
 async function openReportPdf({BrowserWindow, appUrl, url, parent, session, hidden = false, openExternal = () => {}}) {
   if (!isBriefingPdfUrl(url, appUrl)) throw new Error('Untrusted report PDF URL');
   const report = new BrowserWindow({
-    title: 'STock · 报告 PDF', width: 1000, height: 800,
+    title: 'Amber · 报告 PDF', width: 1000, height: 800,
     show: !hidden, focusable: !hidden, skipTaskbar: hidden, parent,
     autoHideMenuBar: true, backgroundColor: '#f6f7f9',
     webPreferences: {session, plugins: true, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true},

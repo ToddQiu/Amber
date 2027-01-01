@@ -33,7 +33,7 @@ from .hosted_portfolio import SharedPortfolioState
 
 RELEASE_NOTICE = {
     "id": "2026-11-22-daily-sentiment",
-    "title": "STock 更新简讯",
+    "title": "Amber 更新简讯",
     "date": "2026年11月22日",
     "items": [
         {"title": "新增日频情绪曲线", "text": "在「市场监测 → SentimenTrader」查看 Smart Money、Dumb Money 与标普 500 曲线及每日明细。公开数据每日采集，注明来源日期，无需配置 API。"},
@@ -533,7 +533,7 @@ class HostedHandler(DashboardHandler):
         elif self.command == "GET" and urlsplit(self.path).path in {"/", "/index.html"}:
             self._html(views.signin(), 401)
         else:
-            self._send_json({"error":"请登录 STock"}, status=HTTPStatus.UNAUTHORIZED)
+            self._send_json({"error":"请登录 Amber"}, status=HTTPStatus.UNAUTHORIZED)
         return False
 
     def _account_analysis_allowed(self):

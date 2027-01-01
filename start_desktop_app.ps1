@@ -132,7 +132,7 @@ try {
 
     if ($Browser) { Start-Process $url }
     if ($ServiceOnly) {
-        Write-Output "STock service ready: $url"
+        Write-Output "Amber service ready: $url"
         exit 0
     }
 
@@ -149,8 +149,8 @@ catch {
     else {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show(
-            "STock could not start.`n$message`n`nDetails: $launcherError",
-            "STock"
+            "Amber could not start.`n$message`n`nDetails: $launcherError",
+            "Amber"
         ) | Out-Null
     }
     exit 1

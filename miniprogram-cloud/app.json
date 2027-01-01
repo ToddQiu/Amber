@@ -1,6 +1,6 @@
 {
   "pages": ["pages/login/index", "pages/overview/index", "pages/portfolio/index", "pages/market/index", "pages/research/index", "pages/settings/index"],
-  "window": {"navigationBarTitleText": "STock", "navigationBarBackgroundColor": "#ffffff", "navigationBarTextStyle": "black", "backgroundColor": "#f6f7f9", "enablePullDownRefresh": true},
+  "window": {"navigationBarTitleText": "Amber", "navigationBarBackgroundColor": "#ffffff", "navigationBarTextStyle": "black", "backgroundColor": "#f6f7f9", "enablePullDownRefresh": true},
   "tabBar": {"color": "#616977", "selectedColor": "#285bb1", "backgroundColor": "#ffffff", "list": [
     {"pagePath": "pages/overview/index", "text": "总览"},
     {"pagePath": "pages/portfolio/index", "text": "持仓"},

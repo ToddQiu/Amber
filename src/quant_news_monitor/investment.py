@@ -67,7 +67,7 @@ def _text(value, limit=10000):
 
 def validate_plan(value):
     if not isinstance(value, dict) or value.get("schema") != 1:
-        raise ValueError("不是 STock 配置方案")
+        raise ValueError("不是 Amber 配置方案")
     p = copy.deepcopy(value)
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(p.get("id", ""))) or not _text(p.get("name"), 120):
         raise ValueError("方案标识或名称无效")
@@ -201,7 +201,7 @@ def _optional(value):
 def parse_workbook(data, filename):
     from openpyxl import load_workbook
     if Path(filename).suffix.lower() not in {".xlsx", ".xlsm"}:
-        raise ValueError("请选择 XLSX / XLSM 配置表或 STock 方案 JSON")
+        raise ValueError("请选择 XLSX / XLSM 配置表或 Amber 方案 JSON")
     try:
         with ZipFile(io.BytesIO(data)) as archive:
             if len(archive.infolist()) > 1000 or sum(i.file_size for i in archive.infolist()) > 20_000_000:
@@ -290,7 +290,7 @@ def parse_payload(payload):
         except (UnicodeError, json.JSONDecodeError):
             raise ValueError("方案 JSON 无法读取") from None
         if not isinstance(value, dict) or value.get("format") != "stock-investment-plan":
-            raise ValueError("请选择 STock 导出的配置方案")
+            raise ValueError("请选择 Amber 导出的配置方案")
         return validate_plan(value.get("plan")), ["仅导入本地方案，不覆盖个人资产。"]
     return parse_workbook(data, filename)
 

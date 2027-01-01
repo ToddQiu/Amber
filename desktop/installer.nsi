@@ -14,7 +14,7 @@ Unicode true
   !define VERSION "1.3.1"
 !endif
 
-Name "STock"
+Name "Amber"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\STock"
 InstallDirRegKey HKCU "${REG_KEY}" "InstallDir"
@@ -24,10 +24,10 @@ SetDatablockOptimize on
 ShowInstDetails show
 ShowUninstDetails show
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=1033 "ProductName" "STock"
-VIAddVersionKey /LANG=1033 "FileDescription" "STock Windows desktop installer"
+VIAddVersionKey /LANG=1033 "ProductName" "Amber"
+VIAddVersionKey /LANG=1033 "FileDescription" "Amber Windows desktop installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
-VIAddVersionKey /LANG=1033 "LegalCopyright" "STock"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "Amber"
 
 !define MUI_ICON "${PAYLOAD}\resources\app\logo.ico"
 !define MUI_UNICON "${PAYLOAD}\resources\app\logo.ico"
@@ -46,7 +46,7 @@ Var NoShortcuts
 Function .onInit
   SetShellVarContext current
   ${IfNot} ${RunningX64}
-    MessageBox MB_ICONSTOP "STock requires 64-bit Windows." /SD IDOK
+    MessageBox MB_ICONSTOP "Amber requires 64-bit Windows." /SD IDOK
     Abort
   ${EndIf}
   ${GetParameters} $0
@@ -65,7 +65,7 @@ Function CheckProgramFile
   System::Call 'kernel32::CreateFileW(w r0, i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r1'
   ${If} $1 == -1
     IfSilent check_failed 0
-    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "无法更新程序文件，请完全退出 STock 后重试（包括后台窗口）。若仍失败，请检查安装目录权限。$\r$\n$0" IDRETRY check_retry
+    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "无法更新程序文件，请完全退出 Amber 后重试（包括后台窗口）。若仍失败，请检查安装目录权限。$\r$\n$0" IDRETRY check_retry
     check_failed:
     SetErrorLevel 1
     Abort
@@ -74,7 +74,7 @@ Function CheckProgramFile
   check_done:
 FunctionEnd
 
-Section "STock" Main
+Section "Amber" Main
   Push "$INSTDIR\STock.exe"
   Call CheckProgramFile
   Push "$INSTDIR\resources\app\backend\STockServer.exe"
@@ -86,7 +86,7 @@ Section "STock" Main
   ClearErrors
   File /r "${PAYLOAD}\*"
   ${If} ${Errors}
-    MessageBox MB_ICONSTOP "程序文件未能完整更新，请退出 STock 后重新运行安装包。原有用户数据保留。" /SD IDOK
+    MessageBox MB_ICONSTOP "程序文件未能完整更新，请退出 Amber 后重新运行安装包。原有用户数据保留。" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -99,7 +99,7 @@ Section "STock" Main
     CreateShortCut "$DESKTOP\STock.lnk" "$INSTDIR\STock.exe"
     WriteRegDWORD HKCU "${REG_KEY}" "Shortcuts" 1
   ${EndIf}
-  WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayName" "STock"
+  WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayName" "Amber"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayIcon" "$INSTDIR\STock.exe"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "InstallLocation" "$INSTDIR"

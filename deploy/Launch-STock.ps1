@@ -8,8 +8,8 @@ param(
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
-$archive = Join-Path $PSScriptRoot 'STock-release.tar.gz'
-$checksumFile = Join-Path $PSScriptRoot 'STock-release.sha256'
+$archive = Join-Path $PSScriptRoot 'Amber-release.tar.gz'
+$checksumFile = Join-Path $PSScriptRoot 'Amber-release.sha256'
 foreach ($file in @($archive, $checksumFile)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing release file: $file" }
 }
