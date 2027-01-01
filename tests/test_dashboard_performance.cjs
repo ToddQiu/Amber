@@ -9,7 +9,7 @@ function setup(sharedBook) {
   const node = id => {
     if (!nodes.has(id)) nodes.set(id, {
       id, dataset: {}, textContent: '', hidden: false, checked: false,
-      classList: {toggle() {}, add() {}, remove() {}},
+      classList: {toggle() {}, add() {}, remove() {}, contains() { return false; }},
       setAttribute() {}, removeAttribute() {},
       querySelector: selector => selector === 'summary' ? node(`${id}-summary`) : null,
       querySelectorAll: () => [],
