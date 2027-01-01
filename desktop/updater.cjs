@@ -151,7 +151,7 @@ async function launchVerifiedInstaller(installerPath, expectedSha256, { allowedD
   const resolved = path.resolve(installerPath);
   if (allowedDir) {
     const allowedRoot = path.resolve(allowedDir);
-    if (path.dirname(resolved) !== allowedRoot || !/^STock-Setup-[0-9A-Za-z._-]+\.exe$/.test(path.basename(resolved))) {
+    if (path.dirname(resolved) !== allowedRoot || !/^Amber-Setup-[0-9A-Za-z._-]+\.exe$/.test(path.basename(resolved))) {
       throw new Error("拒绝启动受限目录之外的安装包");
     }
   }
