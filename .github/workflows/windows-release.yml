@@ -118,7 +118,7 @@ jobs:
           $version = (Get-Content desktop/package.json | ConvertFrom-Json).version
           $releaseVersion = "$version-build.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
           $tag = "v$releaseVersion"
-          $name = "STock-Setup-$releaseVersion-x64.exe"
+          $name = "Amber-Setup-$releaseVersion-x64.exe"
           $setup = Get-ChildItem dist/*-x64.exe | Select-Object -First 1
           Copy-Item -LiteralPath $setup.FullName -Destination "dist/$name"
           $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -138,14 +138,14 @@ jobs:
           - 桌面端在本机启动工作台，配置和持仓记录保存在本机。退出桌面端时会关闭它启动的本地服务。
           - 回到已打开的页面时优先显示已有内容，同一组合、研究页及走势对比可在后台刷新。
           - 本地账本增加跨进程写入保护。新增的大份预测依据采用无损压缩，原有记录保留。升级前请备份工作区，旧版无法读取新增的压缩记录。
-          - 本版不连接 STock 云服务器，不会自动同步此前的云端持仓。安装包不含个人账本或密钥。
+          - 本版不连接 Amber 云服务器，不会自动同步此前的云端持仓。安装包不含个人账本或密钥。
           - 行情、新闻和第三方在线服务仍需联网。
           - 安装、隐藏窗口启动、重启读取及卸载保留数据的检查均已通过。
           - 安装包$signature。本次源码为 $env:GITHUB_SHA。
 
           SHA-256 验证值为 $hash
           "@ | Set-Content .qa-runtime/release-notes.md -Encoding utf8
-          gh release create $tag "dist/$name" "dist/$name.sha256" "dist/release.json" --target $env:GITHUB_SHA --title "STock $releaseVersion · Windows 本地版" --notes-file .qa-runtime/release-notes.md --draft
+          gh release create $tag "dist/$name" "dist/$name.sha256" "dist/release.json" --target $env:GITHUB_SHA --title "Amber $releaseVersion · Windows 本地版" --notes-file .qa-runtime/release-notes.md --draft
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release edit $tag --draft=false --latest
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
