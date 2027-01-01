@@ -55,8 +55,8 @@ class DesktopReleaseApiTests(unittest.TestCase):
         self.assertEqual(headers.get("Cache-Control"), "no-store")
         payload = json.loads(body)
         self.assertEqual(payload["version"], "1.2.0")
-        self.assertEqual(payload["filename"], "STock-Setup-1.2.0-x64.exe")
-        self.assertEqual(payload["download_url"], "https://stock.example.com/downloads/STock-Setup-1.2.0-x64.exe")
+        self.assertEqual(payload["filename"], "Amber-Setup-1.2.0-x64.exe")
+        self.assertEqual(payload["download_url"], "https://stock.example.com/downloads/Amber-Setup-1.2.0-x64.exe")
         self.assertFalse(payload["signed"])
 
         conn = HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
@@ -69,7 +69,7 @@ class DesktopReleaseApiTests(unittest.TestCase):
 
         login_status, _, login_body = self._get("/account/login")
         self.assertEqual(login_status, 200)
-        self.assertIn(b"/downloads/STock-Setup-1.2.0-x64.exe", login_body)
+        self.assertIn(b"/downloads/Amber-Setup-1.2.0-x64.exe", login_body)
         self.assertIn(b"v1.2.0", login_body)
 
     def test_release_file_env_override_applies_to_api_and_views(self):
