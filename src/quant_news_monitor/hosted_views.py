@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 from .desktop_release import desktop_release_metadata
 
-DESKTOP_DOWNLOAD_URL = "/downloads/STock-Setup-1.2.0-x64.exe"
+DESKTOP_DOWNLOAD_URL = "/downloads/Amber-Setup-1.2.0-x64.exe"
 
 
 def desktop_download(sidebar=False):
