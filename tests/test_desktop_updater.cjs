@@ -21,12 +21,12 @@ test('compareVersions orders numeric semvers cleanly', () => {
 });
 
 test('isDesktopInstallerUrl allows only same-origin official installer executables', () => {
-  assert.equal(isDesktopInstallerUrl('https://stock.example.com/downloads/STock-Setup-1.2.0-x64.exe','https://stock.example.com'), true);
-  assert.equal(isDesktopInstallerUrl('http://127.0.0.1:8080/downloads/STock-Setup-1.2.0-x64.exe', 'http://127.0.0.1:8080/'), true);
+  assert.equal(isDesktopInstallerUrl('https://stock.example.com/downloads/Amber-Setup-1.2.0-x64.exe','https://stock.example.com'), true);
+  assert.equal(isDesktopInstallerUrl('http://127.0.0.1:8080/downloads/Amber-Setup-1.2.0-x64.exe', 'http://127.0.0.1:8080/'), true);
   for (const bad of [
-    'https://evil.example/downloads/STock-Setup-1.2.0-x64.exe',
-    'http://stockfortodd.kdns.fr/downloads/STock-Setup-1.2.0-x64.exe',
-    'https://u:p@stockfortodd.kdns.fr/downloads/STock-Setup-1.2.0-x64.exe',
+    'https://evil.example/downloads/Amber-Setup-1.2.0-x64.exe',
+    'http://stockfortodd.kdns.fr/downloads/Amber-Setup-1.2.0-x64.exe',
+    'https://u:p@stockfortodd.kdns.fr/downloads/Amber-Setup-1.2.0-x64.exe',
     'https://stockfortodd.kdns.fr/downloads/other.exe',
     'https://stockfortodd.kdns.fr/api/desktop/release',
   ]) {
@@ -41,8 +41,8 @@ test('checkForUpdate compares latest cloud version against current client versio
       ok: true,
       json: async () => ({
         version: '1.2.0',
-        filename: 'STock-Setup-1.2.0-x64.exe',
-        download_path: '/downloads/STock-Setup-1.2.0-x64.exe',
+        filename: 'Amber-Setup-1.2.0-x64.exe',
+        download_path: '/downloads/Amber-Setup-1.2.0-x64.exe',
         sha256: 'a'.repeat(64),
         signed: false,
       }),
@@ -64,7 +64,7 @@ test('downloadAndVerifyUpdate validates SHA-256, rejects mismatches without keep
 
     // Valid download succeeds and writes verified file
     const okResult = await downloadAndVerifyUpdate(
-      { version: '1.2.0', download_path: '/downloads/STock-Setup-1.2.0-x64.exe', sha256: validSha },
+      { version: '1.2.0', download_path: '/downloads/Amber-Setup-1.2.0-x64.exe', sha256: validSha },
       {
         serverOrigin: 'https://stock.example.com',
         downloadDir: tmp,
@@ -82,7 +82,7 @@ test('downloadAndVerifyUpdate validates SHA-256, rejects mismatches without keep
     // Web ReadableStream (getReader without Symbol.asyncIterator, e.g. electron.net.fetch) also streams cleanly
     const readerDir = path.join(tmp, 'reader');
     const readerRes = await downloadAndVerifyUpdate(
-      { version: '1.2.0', download_path: '/downloads/STock-Setup-1.2.0-x64.exe', sha256: validSha },
+      { version: '1.2.0', download_path: '/downloads/Amber-Setup-1.2.0-x64.exe', sha256: validSha },
       {
         serverOrigin: 'https://stock.example.com',
         downloadDir: readerDir,
@@ -112,7 +112,7 @@ test('downloadAndVerifyUpdate validates SHA-256, rejects mismatches without keep
     const badDir = path.join(tmp, 'bad');
     await assert.rejects(
       downloadAndVerifyUpdate(
-        { version: '1.2.0', download_path: '/downloads/STock-Setup-1.2.0-x64.exe', sha256: 'b'.repeat(64) },
+        { version: '1.2.0', download_path: '/downloads/Amber-Setup-1.2.0-x64.exe', sha256: 'b'.repeat(64) },
         {
           serverOrigin: 'https://stock.example.com',
           downloadDir: badDir,
@@ -125,14 +125,14 @@ test('downloadAndVerifyUpdate validates SHA-256, rejects mismatches without keep
       ),
       /SHA-256 校验失败/,
     );
-    assert.equal(fs.existsSync(path.join(badDir, 'STock-Setup-1.2.0-x64.exe')), false);
-    assert.equal(fs.existsSync(path.join(badDir, 'STock-Setup-1.2.0-x64.exe.part')), false);
+    assert.equal(fs.existsSync(path.join(badDir, 'Amber-Setup-1.2.0-x64.exe')), false);
+    assert.equal(fs.existsSync(path.join(badDir, 'Amber-Setup-1.2.0-x64.exe.part')), false);
 
     // Oversized stream rejected and .part removed
     const bigDir = path.join(tmp, 'big');
     await assert.rejects(
       downloadAndVerifyUpdate(
-        { version: '1.2.0', download_path: '/downloads/STock-Setup-1.2.0-x64.exe', sha256: validSha },
+        { version: '1.2.0', download_path: '/downloads/Amber-Setup-1.2.0-x64.exe', sha256: validSha },
         {
           serverOrigin: 'https://stock.example.com',
           downloadDir: bigDir,
@@ -146,7 +146,7 @@ test('downloadAndVerifyUpdate validates SHA-256, rejects mismatches without keep
       ),
       /超出允许上限/,
     );
-    assert.equal(fs.existsSync(path.join(bigDir, 'STock-Setup-1.2.0-x64.exe.part')), false);
+    assert.equal(fs.existsSync(path.join(bigDir, 'Amber-Setup-1.2.0-x64.exe.part')), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -155,7 +155,7 @@ test('downloadAndVerifyUpdate validates SHA-256, rejects mismatches without keep
 test('launchVerifiedInstaller re-verifies SHA-256 on disk before spawning interactive installer', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stock-launch-'));
   try {
-    const exe = path.join(tmp, 'STock-Setup-1.2.0-x64.exe');
+    const exe = path.join(tmp, 'Amber-Setup-1.2.0-x64.exe');
     fs.writeFileSync(exe, 'installer-bytes');
     const sha = crypto.createHash('sha256').update('installer-bytes').digest('hex');
 
