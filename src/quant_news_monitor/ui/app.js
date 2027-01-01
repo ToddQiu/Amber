@@ -2616,6 +2616,56 @@ function pollPortfolioStatus() {
   }, 1000);
 }
 
+function isNavExpanded() {
+  return document.querySelector(".app-shell")?.classList.contains("nav-expanded") ?? false;
+}
+
+function setNavExpanded(expanded, { persist = true } = {}) {
+  const shell = document.querySelector(".app-shell");
+  const toggle = document.getElementById("nav-expand-toggle");
+  if (!shell || !toggle) return;
+  shell.classList.toggle("nav-expanded", expanded);
+  toggle.setAttribute("aria-expanded", String(expanded));
+  toggle.setAttribute("aria-label", expanded ? "收起导航" : "展开导航");
+  toggle.title = expanded ? "收起导航" : "展开导航";
+  const label = toggle.querySelector(".nav-expand-label");
+  if (label) label.textContent = expanded ? "收起" : "展开";
+  if (persist) {
+    try { localStorage.setItem("quantify.nav.expanded", expanded ? "1" : "0"); } catch { /* private mode */ }
+  }
+}
+
+function bindNavRail() {
+  const toggle = document.getElementById("nav-expand-toggle");
+  if (toggle) {
+    try {
+      if (localStorage.getItem("quantify.nav.expanded") === "1") setNavExpanded(true, { persist: false });
+    } catch { /* private mode */ }
+    toggle.addEventListener("click", () => {
+      document.querySelectorAll(".nav-market").forEach(group => { group.open = false; });
+      setNavExpanded(!isNavExpanded());
+    });
+  }
+  // In rail mode a group opens as a flyout: opening one closes the others,
+  // clicking outside the sidebar (or Escape) closes any open flyout.
+  document.querySelectorAll(".nav-market > summary").forEach(summary => {
+    summary.addEventListener("click", () => {
+      const group = summary.parentElement;
+      document.querySelectorAll(".nav-market").forEach(other => { if (other !== group) other.open = false; });
+    });
+  });
+  document.addEventListener("click", event => {
+    if (!event.target.closest(".sidebar")) {
+      document.querySelectorAll(".nav-market").forEach(group => { group.open = false; });
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      document.querySelectorAll(".nav-market").forEach(group => { group.open = false; });
+    }
+  });
+}
+
 function setView(view, { refresh = true } = {}) {
   if(view === "trump") { view="social";setSocialView("trump"); }
   if (sharedBookId && view !== "portfolio") {
@@ -2643,16 +2693,16 @@ function setView(view, { refresh = true } = {}) {
   const marketGroup = document.getElementById("nav-market");
   const inMarket = inEvents || view === "korea-stocks" || Boolean(marketGroup.querySelector(`[data-view-target="${view}"]`));
   marketGroup.querySelector("summary").classList.toggle("has-current",inMarket);
-  marketGroup.open = inMarket && window.innerWidth > 760;
+  marketGroup.open = inMarket && window.innerWidth > 760 && isNavExpanded();
   const researchGroup = document.getElementById("nav-research");
   if (researchGroup) {
     researchGroup.querySelector("summary").classList.toggle("has-current", view === "research" && !inValidation);
-    researchGroup.open = view === "research" && !inValidation && window.innerWidth > 760;
+    researchGroup.open = view === "research" && !inValidation && window.innerWidth > 760 && isNavExpanded();
   }
   const backtestGroup = document.getElementById("nav-backtest");
   if (backtestGroup) {
     backtestGroup.querySelector("summary").classList.toggle("has-current", inBacktest || view === "short-term");
-    backtestGroup.open = (inBacktest || view === "short-term") && window.innerWidth > 760;
+    backtestGroup.open = (inBacktest || view === "short-term") && window.innerWidth > 760 && isNavExpanded();
     if (view === "backtest") window.BacktestWorkspace?.select(window.BacktestWorkspace.tab);
   }
   const eventTabs = document.getElementById("event-center-tabs");
@@ -3088,6 +3138,7 @@ function bindControls() {
     if (!button.hasAttribute("aria-label")) button.setAttribute("aria-label", button.title || "关闭");
   });
   document.querySelectorAll("[data-view-target]").forEach((button) => button.addEventListener("click", () => setView(button.dataset.viewTarget)));
+  bindNavRail();
   document.getElementById("scan-button").addEventListener("click", runScan);
   document.getElementById("movement-scan-button").addEventListener("click", runMovementScan);
   document.getElementById("asset-refresh-button").addEventListener("click", runAssetRefresh);

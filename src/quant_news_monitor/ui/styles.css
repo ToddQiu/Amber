@@ -23,9 +23,15 @@
   --nav-accent-strong: #5b21b6;
   --nav-accent-soft: #efe9fd;
   --nav-accent-hover: #f6f2fe;
+  --nav-glass: rgba(255, 255, 255, .48);
+  --nav-glass-hover: rgba(255, 255, 255, .68);
+  --nav-glass-active: rgba(109, 40, 217, .16);
   --sidebar: #ffffff;
   --shadow: 0 8px 24px rgba(23, 32, 37, 0.08);
   --font-ui: "Times New Roman", "Liberation Serif", "KaiTi", "STKaiti", "Kaiti SC", "BiauKai", serif;
+  /* Sidebar nav only: Kaiti. Windows ships KaiTi, macOS ships Kaiti SC;
+     systems with neither fall back to serif — no webfont is bundled. */
+  --font-nav: "Kaiti SC", "KaiTi", "STKaiti", serif;
   font-family: var(--font-ui);
   color: var(--ink);
   background: var(--bg);
@@ -62,6 +68,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   flex-direction: column;
   border-right: 1px solid var(--line);
 }
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  .sidebar { background: rgba(255, 255, 255, .66); -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8); }
+}
 .window-identity { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .header-clock {
   display: inline-flex; align-items: center; gap: 8px; flex: none; height: 34px;
@@ -89,22 +98,24 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .nav-item {
   width: 100%;
   min-height: 44px;
-  border: 0;
+  border: 1px solid rgba(255, 255, 255, .55);
   border-radius: 10px;
-  background: transparent;
+  background: rgba(255, 255, 255, .88);
   color: var(--muted);
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 0 12px;
   text-align: left;
-  font-size: 14px;
+  font-family: var(--font-nav); /* sidebar nav only — Kaiti, see --font-nav */
+  font-size: 13px;
   font-weight: 600;
-  transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .65), 0 1px 2px rgba(23, 32, 37, .05);
+  transition: background .15s ease, color .15s ease, box-shadow .15s ease, border-color .15s ease;
 }
-.nav-item:hover { background: var(--nav-accent-hover); color: var(--ink); }
+.nav-item:hover { background: rgba(255, 255, 255, .96); border-color: rgba(109, 40, 217, .28); color: var(--ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 2px 8px rgba(109, 40, 217, .10); }
 .nav-item:focus-visible { outline: 2px solid var(--nav-accent); outline-offset: 2px; }
-.nav-item.active { background: var(--nav-accent-soft); color: var(--nav-accent-strong); font-weight: 700; box-shadow: inset 3px 0 0 var(--nav-accent); }
+.nav-item.active { background: rgba(109, 40, 217, .14); border-color: rgba(109, 40, 217, .32); color: var(--nav-accent-strong); box-shadow: inset 3px 0 0 var(--nav-accent), inset 0 1px 0 rgba(255, 255, 255, .55), 0 1px 4px rgba(109, 40, 217, .12); }
 .nav-icon { width: 32px; height: 32px; flex: 0 0 32px; display: grid; place-items: center; border-radius: 9px; background: transparent; transition: background .15s ease; }
 .nav-icon .ui-icon { width: 20px; height: 20px; flex-basis: 20px; stroke-width: 2.2; }
 .nav-item:hover .nav-icon { background: rgba(109, 40, 217, .08); }
@@ -1304,6 +1315,7 @@ button.movement-company-name:hover { color: var(--info); }
   .nav-list { height: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(62px, 1fr); grid-template-columns: none; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .nav-list::-webkit-scrollbar { display: none; }
   .nav-item { min-width: 0; min-height: 48px; padding: 3px 1px; justify-content: center; flex-direction: column; gap: 3px; font-size: 10px; }
+  .nav-tip, .nav-rail-bottom, .cnn-gauge { display: none; }
   .nav-item > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-item.active { box-shadow: inset 0 -3px 0 var(--nav-accent); }
   .nav-icon { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 7px; }
@@ -1504,10 +1516,80 @@ button.movement-company-name:hover { color: var(--info); }
 .nav-market > summary { list-style: none; cursor: pointer; }
 .nav-market > summary::-webkit-details-marker { display: none; }
 .nav-market > summary::after { display: none; }
-.nav-market > summary.has-current { color: var(--nav-accent-strong); background: var(--nav-accent-soft); font-weight: 700; box-shadow: inset 3px 0 0 var(--nav-accent); }
+.nav-market > summary.has-current { color: var(--nav-accent-strong); background: rgba(109, 40, 217, .14); border-color: rgba(109, 40, 217, .32); box-shadow: inset 3px 0 0 var(--nav-accent), inset 0 1px 0 rgba(255, 255, 255, .55), 0 1px 4px rgba(109, 40, 217, .12); }
 .nav-sublist { display: grid; gap: 3px; margin: 2px 0 2px 27px; padding: 4px 0 4px 10px; border-left: 2px solid #e7e0fb; }
-.nav-sublist .nav-item { font-size: 13px; min-height: 38px; border-radius: 8px; }
+.nav-sublist .nav-item { font-size: 12px; min-height: 38px; border-radius: 8px; }
 .nav-sublist .nav-item.active { box-shadow: none; }
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  .nav-item { background: var(--nav-glass); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
+  .nav-item:hover { background: var(--nav-glass-hover); }
+  .nav-item.active { background: var(--nav-glass-active); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
+  .nav-market > summary.has-current { background: var(--nav-glass-active); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .sidebar { background: var(--sidebar); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .nav-item, .nav-item.active, .nav-market > summary.has-current { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .nav-item.active, .nav-market > summary.has-current { background: var(--nav-accent-soft); }
+}
+
+/* Narrow icon rail (desktop default): 72px, icons only; the hamburger toggle
+   (.nav-expand-toggle) widens it back to the 224px labelled sidebar.
+   Grouped items open as a 208px glass flyout to the right of the rail. */
+@media (min-width: 761px) {
+  .app-shell { grid-template-columns: 72px minmax(0, 1fr); }
+  .app-shell.nav-expanded { grid-template-columns: 224px minmax(0, 1fr); }
+  .sidebar { padding: 14px 10px; align-items: center; }
+  .app-shell.nav-expanded .sidebar { padding: 18px 16px; align-items: stretch; }
+  .nav-list { width: 100%; align-items: center; }
+  .nav-market { position: relative; width: 100%; display: grid; justify-items: center; }
+  .app-shell.nav-expanded .nav-market { justify-items: stretch; }
+  .nav-item { position: relative; width: 48px; height: 48px; min-height: 48px; padding: 0; justify-content: center; gap: 0; border-radius: 14px; }
+  .nav-list > .nav-item > span:nth-child(2), .nav-market > summary > span:nth-child(2), .nav-market > summary .nav-disclosure { display: none; }
+  .nav-list > .nav-item.active:first-child { border-radius: 50%; }
+  .nav-tip { display: none; }
+  .nav-item:hover .nav-tip, .nav-item:focus-visible .nav-tip {
+    display: block; position: absolute; left: 60px; top: 50%; z-index: 5;
+    transform: translateY(-50%); padding: 6px 12px; border-radius: 8px; white-space: nowrap; pointer-events: none;
+    background: rgba(255, 255, 255, .92); border: 1px solid rgba(255, 255, 255, .7);
+    box-shadow: 0 4px 14px rgba(23, 32, 37, .14);
+    font-family: var(--font-nav); font-size: 13px; font-weight: 600; color: var(--ink);
+  }
+  .nav-market[open] > .nav-sublist {
+    position: absolute; left: calc(100% + 12px); top: 0; z-index: 60; width: 208px;
+    display: grid; gap: 3px; margin: 0; padding: 10px;
+    background: rgba(255, 255, 255, .92); border: 1px solid rgba(255, 255, 255, .7); border-left: 0;
+    border-radius: 16px; box-shadow: 0 12px 32px rgba(23, 32, 37, .16);
+  }
+  .nav-market[open] > .nav-sublist .nav-item {
+    width: 100%; height: auto; min-height: 38px; padding: 0 12px;
+    justify-content: flex-start; font-size: 12px; border-radius: 8px;
+  }
+  .nav-market[open] > .nav-sublist .nav-item.active { box-shadow: inset 3px 0 0 var(--nav-accent); }
+  @supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+    .nav-market[open] > .nav-sublist { -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .nav-market[open] > .nav-sublist { background: var(--sidebar); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  .nav-rail-bottom { margin-top: auto; display: grid; gap: 6px; width: 100%; justify-items: center; }
+  .nav-divider { width: 28px; border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+  .nav-expand-toggle { flex: none; }
+  .cnn-gauge { display: none; }
+  /* Expanded (labelled) mode: restore the wide sidebar. */
+  .app-shell.nav-expanded .nav-item { width: 100%; height: 44px; min-height: 44px; padding: 0 12px; justify-content: flex-start; gap: 12px; border-radius: 10px; }
+  .app-shell.nav-expanded .nav-list > .nav-item > span:nth-child(2), .app-shell.nav-expanded .nav-market > summary > span:nth-child(2) { display: inline; }
+  .app-shell.nav-expanded .nav-market > summary .nav-disclosure { display: inline-flex; }
+  .app-shell.nav-expanded .nav-list > .nav-item.active:first-child { border-radius: 10px; }
+  .app-shell.nav-expanded .nav-item:hover .nav-tip, .app-shell.nav-expanded .nav-item:focus-visible .nav-tip { display: none; }
+  .app-shell.nav-expanded .nav-market[open] > .nav-sublist {
+    position: static; width: auto; padding: 4px 0 4px 10px; margin: 2px 0 2px 27px;
+    background: transparent; border: 0; border-left: 2px solid #e7e0fb; border-radius: 0; box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  .app-shell.nav-expanded .nav-rail-bottom { justify-items: stretch; }
+  .app-shell.nav-expanded .nav-divider { width: auto; }
+  .app-shell.nav-expanded .cnn-gauge { display: block; }
+}
 .freshness-band { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 0 0 18px; gap: 20px; }
 .freshness-band > div { min-width: 0; }
 .freshness-band strong,.freshness-band small { display: block; margin-top: 6px; }
