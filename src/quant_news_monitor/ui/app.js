@@ -1200,6 +1200,14 @@ function renderPortfolio(data) {
   const pnlPctNode = document.getElementById("portfolio-total-pnl-pct");
   pnlPctNode.textContent = pnlPercent(pnlPct);
   pnlPctNode.className = pnlPct > 0 ? "positive" : pnlPct < 0 ? "negative" : "";
+  const fxPnl = summary.fx_pnl_base;
+  const fxCount = summary.fx_pnl_count ?? 0;
+  const fxTotal = summary.fx_pnl_total_count ?? 0;
+  setPortfolioMetric("portfolio-fx-pnl", formatPortfolioMoney(fxPnl, baseCurrency, true), fxPnl > 0 ? "positive" : fxPnl < 0 ? "negative" : "neutral");
+  document.getElementById("portfolio-fx-pnl-note").textContent = !fxTotal ? "无外币持仓"
+    : summary.fx_pnl_status === "loading" ? "正在获取买入日汇率"
+    : fxCount < fxTotal ? `可计 ${fxCount}/${fxTotal} · ${fxTotal - fxCount} 项待补汇率` : "按买入日汇率";
+  document.getElementById("portfolio-fx-pnl").title = "外币持仓成本 ×（当前参考汇率 − 买入日人民币汇率加权均值）；导入的初始持仓无买入日，列为待补汇率";
   document.getElementById('portfolio-market-value').title += ` · 已估值 ${summary.valued_count ?? summary.priced_count ?? 0}/${summary.position_count || 0}${summary.valuation_complete === false ? ' · 部分汇总' : ''}${summary.stale_valued_count ? ` · ${summary.stale_valued_count} 项报价或汇率待确认` : ''}`;
 
   const dot = document.getElementById("portfolio-live-dot");

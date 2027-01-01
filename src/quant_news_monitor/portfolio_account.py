@@ -10,7 +10,7 @@ from .portfolio_alerts import _time as quote_time_utc
 from .portfolio_alerts import conversion_current, quote_usable
 from .portfolio_dividends import summarize, position_reduction
 from .portfolio_trades import summarize as summarize_trades
-from . import portfolio_cash
+from . import portfolio_cash, portfolio_fx
 
 
 _CALENDAR = SessionCalendar()
@@ -468,6 +468,7 @@ def apply_account(result, snapshot, account, *, now=None):
             not current or not conversion_current(snapshot, principal_currency, base, now)):
         summary.update(principal_return_pct=None, principal_loss_pct=None,
                        principal_pnl_cny=None, principal_status="unavailable")
+    portfolio_fx.summarize(result, account, rates, convert)
     result.update(base_currency=base, fx_rates=rates, fx_details=snapshot.get("fx_details") or {}, account={
         "base_currency": base, "principal": principal, "principal_currency": principal_currency,
         "cash": account.get("cash"), "cash_currency": cash_currency, "cash_mode": cash_mode,

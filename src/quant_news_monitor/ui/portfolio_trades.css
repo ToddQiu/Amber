@@ -1,4 +1,4 @@
-.portfolio-metric-band.has-realized { grid-template-columns: repeat(4, minmax(118px, 1fr)) repeat(3, minmax(158px, 1.25fr)); overflow-x: auto; }
+.portfolio-metric-band.has-realized { grid-template-columns: repeat(4, minmax(118px, 1fr)); grid-auto-flow: column; grid-auto-columns: minmax(150px, 1.25fr); overflow-x: auto; }
 .portfolio-metric-band.has-realized > div { display: block; grid-column: auto; border-bottom: 0; border-right: 1px solid var(--line); padding: 14px 10px; }
 .portfolio-metric-band.has-realized > div:last-child { border-right: 0; }
 .portfolio-metric-band.has-realized > div strong { margin-top: 5px; font-size: clamp(15px, 1.25vw, 20px); white-space: nowrap; overflow: visible; overflow-wrap: normal; text-overflow: clip; font-variant-numeric: tabular-nums; }
