@@ -98,7 +98,8 @@ test('nav icons are distinct, modern weight, and resolve to symbols', async (t) 
   for (const name of icons.concat(['chevron-down'])) {
     assert.ok(svg.includes(`id="${name}"`), `icons.svg defines ${name}`);
   }
-  // Icons render as 20px SVGs with the heavier 2.2 stroke inside a 32px tile.
+  // Icons render as 20px SVGs with the heavier 2.2 stroke inside a 32px
+  // transparent container — no inner tile behind the glyph.
   const box = await page.locator('.nav-list > .nav-item .nav-icon').first().boundingBox();
   assert.equal(Math.round(box.width), 32);
   const stroke = await page.$eval('.nav-list > .nav-item .nav-icon svg.ui-icon',
@@ -123,11 +124,18 @@ test('active nav uses the purple accent, not only colour', async (t) => {
   assert.equal(style.fontSize, '13px'); // font restored to pre-PR #13 (was 14px in PR #13)
   assert.ok(style.backdropFilter.includes('blur(14px)'), 'active button is frosted glass');
   assert.ok(style.boxShadow.includes('109, 40, 217'), 'active has the purple left indicator bar');
+  // No inner tile behind the icon: the glyph sits directly on the button,
+  // so the .nav-icon container itself stays transparent even when active.
+  const iconBg = await active.evaluate(el => getComputedStyle(el.querySelector('.nav-icon')).backgroundColor);
+  assert.equal(iconBg, 'rgba(0, 0, 0, 0)');
   // Hover state brightens the glass, not the old grey surface.
   const other = page.locator('.nav-list > .nav-item[data-view-target="portfolio"]');
   await other.hover();
   const hoverBg = await other.evaluate(el => getComputedStyle(el).backgroundColor);
   assert.equal(hoverBg, 'rgba(255, 255, 255, 0.68)'); // --nav-glass-hover
+  // Hovering also leaves no inner tile behind the icon.
+  const hoverIconBg = await other.evaluate(el => getComputedStyle(el.querySelector('.nav-icon')).backgroundColor);
+  assert.equal(hoverIconBg, 'rgba(0, 0, 0, 0)');
   // Screenshot the sidebar for visual review.
   await page.locator('.sidebar').screenshot({path: path.join(artifacts, 'sidebar-after.png')});
 });
