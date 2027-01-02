@@ -11,10 +11,10 @@
   commandbar.remove();
   while (portfolio.firstChild) original.append(portfolio.firstChild);
   const tabs = document.createElement('div'); tabs.className='investment-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','组合栏目');
-  const sections = [['holdings','我的资产','investment-original'], ['analysis','组合分析','portfolio-insights'],
-    ['exposure','ETF穿透','investment-assets'], ['trades','交易记录','investment-assets'],
-    ['whitelist','白名单','investment-whitelist']];
-  tabs.innerHTML = sections.map(([id,label,panel])=>`<button type="button" role="tab" id="investment-tab-${id}" data-section="${id}" aria-controls="${panel}" aria-selected="${id==='holdings'}" aria-pressed="${id==='holdings'}" tabindex="${id==='holdings'?0:-1}" ${id==='whitelist'?'hidden':''}>${label}</button>`).join('');
+  const sections = [['holdings','我的资产','investment-original','investment-holdings'], ['analysis','组合分析','portfolio-insights','investment-analysis'],
+    ['exposure','ETF穿透','investment-assets','investment-exposure'], ['trades','交易记录','investment-assets','investment-trades'],
+    ['whitelist','白名单','investment-whitelist','']];
+  tabs.innerHTML = sections.map(([id,label,panel,icon])=>`<button type="button" role="tab" id="investment-tab-${id}" data-section="${id}" aria-controls="${panel}" aria-selected="${id==='holdings'}" aria-pressed="${id==='holdings'}" tabindex="${id==='holdings'?0:-1}" aria-label="${label}" data-name="${label}" ${id==='whitelist'?'hidden':''}>${icon?`<svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#${icon}"></use></svg>`:label}</button>`).join('');
   original.setAttribute('role','tabpanel'); original.setAttribute('aria-labelledby','investment-tab-holdings');
   const root = document.createElement('section'); root.className='investment-surface'; root.hidden=true; root.id='investment-assets';
   root.setAttribute('role','tabpanel');
